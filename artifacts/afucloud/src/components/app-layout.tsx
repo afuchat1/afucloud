@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Menu } from 'lucide-react';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { Sidebar } from '@/components/sidebar';
+import { AiCopilot } from '@/components/ai-copilot';
 
 export function AppLayout({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -27,6 +28,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           {children}
         </div>
       </main>
+      <AiCopilot />
     </div>
   );
 }

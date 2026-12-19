@@ -1,0 +1,153 @@
+import { Hono, type Context } from "hono";
+import type { AuthVariables, DbClient, Env } from "../types";
+import { createDbClient } from "../lib/db";
+import { getEntitlements } from "../lib/billing";
+import {
+  AI_MODEL,
+  AiUnavailableError,
+  copilotMessages,
+  deployDoctorMessages,
+  extractJson,
+  normalizeHistory,
+  projectStarterMessages,
+  runAi,
+  type AccountSnapshot,
+  type DeployDoctorAnswer,
+  type ProjectStarterAnswer,
+} from "../lib/ai";
+import { requireAccountAuth, requireAuth } from "../middleware/auth";
+
+const ai = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
+ai.use("*", requireAuth, requireAccountAuth);
+
+function aiFailure(c: Context<{ Bindings: Env; Variables: AuthVariables }>, error: unknown) {
+  if (error instanceof AiUnavailableError) {
+    return c.json({ error: error.message }, 503);
+  }
+  const message = error instanceof Error ? error.message : "The AI request failed.";
+  console.error("[ai]", message);
+  return c.json({ error: message }, 502);
+}
+
+/** Account facts the Copilot may use; every lookup soft-fails so a missing
+ * table never takes the assistant down. */
+async function buildSnapshot(
+  db: DbClient,
+  env: Env,
+  userId: string,
+  organizationId: string | undefined,
+): Promise<AccountSnapshot> {
+  const [entitlements, projects, containers, apiKeys, hosting] = await Promise.all([
+    getEntitlements(db, env, userId).catch(() => null),
+    db.getProjects(userId).catch(() => [] as any[]),
+    db.getStorageContainers(userId).catch(() => [] as any[]),
+    db.getApiKeyCountForUser(userId).catch(() => 0),
+    organizationId ? db.getHostingProjects(organizationId).catch(() => [] as any[]) : Promise.resolve([] as any[]),
+  ]);
+
+  return {
+    plan: entitlements
+      ? { name: entitlements.tier.name, limits: entitlements.tier.limits as unknown as Record<string, number> }
+      : null,
+    usage: {
+      projects: projects.length,
+      storageContainers: containers.length,
+      apiKeys,
+    },
+    ecosystem: {
+      subscription: entitlements?.ecosystem?.subscription ?? null,
+      products: (entitlements?.ecosystem?.products ?? []).map((product: { name: string }) => product.name),
+    },
+    projects: projects.slice(0, 12).map((project: any) => ({
+      name: project.name,
+      description: project.description ?? null,
+    })),
+    hosting: hosting.slice(0, 12).map((project: any) => ({
+      name: project.name,
+      repository: project.repository_full_name,
+      url: project.provider_project_name ? `https://${project.provider_project_name}.pages.dev` : null,
+    })),
+  };
+}
+
+// POST /v1/ai/copilot — dashboard assistant.
+ai.post("/copilot", async c => {
+  const body = await c.req.json().catch(() => ({} as any));
+  const history = normalizeHistory(body?.messages);
+  if (history.length === 0 || history[history.length - 1].role !== "user") {
+    return c.json({ error: "A user message is required." }, 400);
+  }
+  const db = createDbClient(c.env);
+  const snapshot = await buildSnapshot(db, c.env, c.get("userId"), c.get("organizationId"));
+  const page = typeof body?.page === "string" ? body.page.slice(0, 120) : undefined;
+  try {
+    const reply = await runAi(c.env, copilotMessages(snapshot, history, page));
+    return c.json({ reply, model: AI_MODEL });
+  } catch (error) {
+    return aiFailure(c, error);
+  }
+});
+
+// POST /v1/ai/deploy-doctor — explains a failed deployment from its build log.
+ai.post("/deploy-doctor", async c => {
+  const body = await c.req.json().catch(() => ({} as any));
+  const deploymentId = typeof body?.deploymentId === "string" ? body.deploymentId : "";
+  if (!deploymentId) return c.json({ error: "deploymentId is required." }, 400);
+
+  const db = createDbClient(c.env);
+  const organizationId = c.get("organizationId")!;
+  const deployment = await db.getHostingDeployment(deploymentId, organizationId);
+  if (!deployment) return c.json({ error: "Deployment not found." }, 404);
+  const project = await db.getHostingProject(deployment.project_id, organizationId);
+  if (!project) return c.json({ error: "Hosting project not found." }, 404);
+
+  const logs = await db.getHostingDeploymentLogs(deployment.id).catch(() => [] as any[]);
+  try {
+    const text = await runAi(c.env, deployDoctorMessages({
+      projectName: project.name,
+      repository: project.repository_full_name ?? null,
+      branch: deployment.branch,
+      status: deployment.status,
+      errorMessage: deployment.error_message ?? null,
+      buildCommand: project.build_command ?? null,
+      logs: logs.map((log: any) => ({ level: log.level, stage: log.stage, message: log.message })),
+    }));
+    const answer = extractJson<DeployDoctorAnswer>(text);
+    return c.json({
+      model: AI_MODEL,
+      cause: answer?.cause ?? null,
+      explanation: answer?.explanation ?? text,
+      fixes: Array.isArray(answer?.fixes) ? answer!.fixes.slice(0, 4).map(String) : [],
+      severity: answer?.severity === "warning" ? "warning" : "blocking",
+    });
+  } catch (error) {
+    return aiFailure(c, error);
+  }
+});
+
+// POST /v1/ai/project-starter — turns one line into a project draft.
+ai.post("/project-starter", async c => {
+  const body = await c.req.json().catch(() => ({} as any));
+  const idea = typeof body?.idea === "string" ? body.idea.trim() : "";
+  if (idea.length < 4) return c.json({ error: "Describe the project in a few words." }, 400);
+
+  try {
+    const text = await runAi(c.env, projectStarterMessages(idea));
+    const answer = extractJson<ProjectStarterAnswer>(text);
+    if (!answer?.name) {
+      return c.json({ error: "The AI could not draft that project. Try rephrasing the idea." }, 502);
+    }
+    return c.json({
+      model: AI_MODEL,
+      name: String(answer.name).slice(0, 80),
+      tagline: String(answer.tagline ?? "").slice(0, 120),
+      description: String(answer.description ?? "").slice(0, 400),
+      features: Array.isArray(answer.features) ? answer.features.slice(0, 5).map(String) : [],
+      stack: Array.isArray(answer.stack) ? answer.stack.slice(0, 4).map(String) : [],
+    });
+  } catch (error) {
+    return aiFailure(c, error);
+  }
+});
+
+export default ai;

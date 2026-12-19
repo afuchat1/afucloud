@@ -1,5 +1,5 @@
 import { Link } from '@/lib/navigation';
-import { Image, Database, Globe2, Code2, ArrowRight, Check } from 'lucide-react';
+import { Image, Database, Globe2, Code2, ArrowRight, Check, Sparkles, Stethoscope, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { CompanyFooter } from '@/components/company-footer';
@@ -87,6 +87,7 @@ export default function LandingPage() {
           </div>
           <nav className="hidden md:flex items-center gap-6 text-sm text-muted-foreground">
             <a href="#features" className="hover:text-foreground transition-colors">Features</a>
+            <a href="#ai" className="hover:text-foreground transition-colors">AI</a>
             <a href="#api" className="hover:text-foreground transition-colors">API</a>
             <a href="#pricing" className="hover:text-foreground transition-colors">Pricing</a>
             <Link href="/docs" className="hover:text-foreground transition-colors">Docs</Link>
@@ -167,6 +168,48 @@ export default function LandingPage() {
               </Link>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* AI built in */}
+      <section id="ai" className="border-y border-border bg-card py-20">
+        <div className="mx-auto max-w-6xl px-6">
+          <div className="mb-14 text-center">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-primary">AI built in</p>
+            <h2 className="mb-3 text-3xl font-bold tracking-tight">An AI teammate on every screen</h2>
+            <p className="mx-auto max-w-xl text-muted-foreground">
+              Running on your own account data, so answers match the projects, deployments and plan you actually have.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            <div className="space-y-3 rounded-xl border border-border bg-background p-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Sparkles className="h-4.5 w-4.5 text-primary" strokeWidth={2} />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">Dashboard Copilot</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Ask about your projects, hosting, limits or what to build next — it already knows your account.
+              </p>
+            </div>
+            <div className="space-y-3 rounded-xl border border-border bg-background p-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Stethoscope className="h-4.5 w-4.5 text-primary" strokeWidth={2} />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">Deploy Doctor</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                When a build fails, it reads the log and names the cause with the exact fix, in plain English.
+              </p>
+            </div>
+            <div className="space-y-3 rounded-xl border border-border bg-background p-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Wand2 className="h-4.5 w-4.5 text-primary" strokeWidth={2} />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">Project starter</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Describe an idea in one line and get a named project with a description and feature list.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
