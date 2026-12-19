@@ -8,11 +8,21 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { formatDate } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
 import { customFetchResponse } from '@workspace/api-client-react';
-import { ExternalLink, Github, Globe, ListChecks, Plus, RefreshCw, Rocket, Monitor } from 'lucide-react';
+import { ExternalLink, Github, Globe, ListChecks, Plus, RefreshCw, Rocket, Monitor, Trash2 } from 'lucide-react';
 import {
   HostingProjectPanel,
   type HostingDeployment as Deployment,
@@ -79,6 +89,7 @@ export default function HostingPage() {
   const [rootDirectory, setRootDirectory] = useState('.');
   const [activeProject, setActiveProject] = useState<HostingProject | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
+  const [deleteTarget, setDeleteTarget] = useState<HostingProject | null>(null);
 
   const installationsQuery = useQuery({
     queryKey: ['hosting', 'installations'],
@@ -182,6 +193,20 @@ export default function HostingPage() {
     },
     onError: (error: Error) => {
       toast({ title: 'Could not queue the deployment', description: error.message, variant: 'destructive' });
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (projectId: string) =>
+      jsonFetch<{ message: string }>(`/v1/hosting/projects/${projectId}`, { method: 'DELETE' }),
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
+      toast({ title: 'Site deleted', description: data.message ?? 'The site and its history were removed.' });
+      setActiveProject(null);
+      setDeleteTarget(null);
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Could not delete the site', description: error.message, variant: 'destructive' });
     },
   });
 
@@ -370,6 +395,17 @@ export default function HostingPage() {
                     <Globe className="h-3.5 w-3.5" />
                     Domains
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto gap-1.5 text-destructive hover:text-destructive"
+                    onClick={() => setDeleteTarget(project)}
+                    disabled={deleteMutation.isPending}
+                    data-testid={`button-delete-${project.id}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </Button>
                   {openUrl && (
                     <a
                       href={openUrl}
@@ -397,6 +433,9 @@ export default function HostingPage() {
         }}
         onDeploy={(projectId) => deployMutation.mutate(projectId)}
         deploying={deployMutation.isPending}
+        onDelete={() => {
+          if (activeProject) setDeleteTarget(activeProject);
+        }}
       />
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -558,6 +597,43 @@ export default function HostingPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(next) => {
+          if (!next && !deleteMutation.isPending) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent data-testid="delete-site-confirmation">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleteTarget?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes the Cloudflare Pages project, every deployment and build log, custom
+              domains, and environment variables. The site URL stops working immediately and this cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-md bg-muted p-3">
+            <p className="text-xs text-muted-foreground">Repository</p>
+            <code className="mt-1 block break-all text-xs">{deleteTarget?.repositoryFullName}</code>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="cancel-delete-site" disabled={deleteMutation.isPending}>
+              Keep site
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deleteMutation.isPending}
+              data-testid="confirm-delete-site"
+            >
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete site'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

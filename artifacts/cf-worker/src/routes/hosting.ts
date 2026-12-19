@@ -982,7 +982,13 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
     const token = await cloudflareTokenForProject(db, c.get("userId"), c.env);
-    await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
+    try {
+      await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
+    } catch (error) {
+      // A Pages project that was already removed upstream must not block
+      // deleting the AfuCloud record the user owns.
+      if (!(error instanceof CloudflareRequestError && error.status === 404)) throw error;
+    }
     await db.deleteHostingProject(project.id, c.get("userId"));
     await db.logActivity({
       user_id: c.get("userId"),

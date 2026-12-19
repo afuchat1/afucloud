@@ -15,7 +15,7 @@ import {
 import { HostingBuildsTab } from '@/components/hosting-builds-tab';
 import { HostingPreviewTab } from '@/components/hosting-preview-tab';
 import { HostingDomainsTab } from '@/components/hosting-domains-tab';
-import { Copy, ExternalLink, Globe } from 'lucide-react';
+import { Copy, ExternalLink, Globe, Trash2 } from 'lucide-react';
 
 export { statusStyles };
 
@@ -51,9 +51,10 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   onDeploy: (projectId: string) => void;
   deploying: boolean;
+  onDelete?: () => void;
 };
 
-export function HostingProjectPanel({ project, open, initialTab, onOpenChange, onDeploy, deploying }: Props) {
+export function HostingProjectPanel({ project, open, initialTab, onOpenChange, onDeploy, deploying, onDelete }: Props) {
   const { toast } = useToast();
   const [tab, setTab] = useState('builds');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -180,6 +181,24 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 </TabsContent>
               </div>
             </Tabs>
+
+            {onDelete && (
+              <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-muted-foreground">
+                  Deleting removes this Pages project, its deployments, domains, and environment variables.
+                </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0 gap-1.5 self-start text-destructive hover:text-destructive sm:self-auto"
+                  onClick={onDelete}
+                  data-testid="button-delete-site"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete site
+                </Button>
+              </div>
+            )}
           </>
         )}
       </DialogContent>
