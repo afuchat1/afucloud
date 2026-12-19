@@ -19,6 +19,7 @@ import {
   Image as ImageIcon,
   Globe2,
   HardDrive,
+  Rocket,
   Database,
   ChevronDown,
   LogOut,
@@ -30,6 +31,7 @@ type NavigationItem = { name: string; href: string; icon: LucideIcon };
 const platformNavigation = [
   { name: 'Analytics', href: '/analytics', icon: BarChart3 },
   { name: 'Activity', href: '/activity', icon: Activity },
+  { name: 'Hosting', href: '/hosting', icon: Rocket },
 ];
 
 const developerNavigation = [
