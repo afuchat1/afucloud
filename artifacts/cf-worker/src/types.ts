@@ -52,6 +52,9 @@ export interface Env {
 export interface AuthVariables {
   userId: string;
   email: string;
+  // The refresh-token row this dashboard session belongs to, so account
+  // settings can end one device without signing out the others.
+  sessionId?: string;
   authKind: "dashboard_session" | "personal_token" | "project_key";
   projectId?: string;
   scopes: string[];

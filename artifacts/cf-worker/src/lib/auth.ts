@@ -4,6 +4,9 @@ import type { Env } from "../types";
 export interface TokenPayload extends JWTPayload {
   userId: string;
   email: string;
+  // The refresh-token row this session belongs to. Sessions issued before this
+  // claim existed keep working until they expire.
+  sessionId?: string;
 }
 
 function getSecret(env: Env): Uint8Array {
@@ -11,10 +14,14 @@ function getSecret(env: Env): Uint8Array {
 }
 
 export async function signAccessToken(
-  payload: { userId: string; email: string },
+  payload: { userId: string; email: string; sessionId?: string },
   env: Env,
 ): Promise<string> {
-  return new SignJWT({ userId: payload.userId, email: payload.email })
+  return new SignJWT({
+    userId: payload.userId,
+    email: payload.email,
+    ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("15m")

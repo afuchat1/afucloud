@@ -142,10 +142,31 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
-    async createRefreshToken(data: { user_id: string; token_hash: string; expires_at: string }) {
+    async createRefreshToken(data: {
+      user_id: string;
+      token_hash: string;
+      expires_at: string;
+      ip?: string | null;
+      user_agent?: string | null;
+    }) {
       const r = await request("/refresh_tokens", "POST", data, { Prefer: "return=representation" });
       const rows = await r.json() as any[];
       return rows[0];
+    },
+    async getRefreshTokenById(id: string) {
+      const r = await request(`/refresh_tokens?id=eq.${encodeURIComponent(id)}&limit=1`);
+      if (!r.ok) throw new Error(`Session lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async deleteRefreshTokensByDevice(userId: string, ip: string, userAgent: string | null) {
+      const device = userAgent === null
+        ? "user_agent=is.null"
+        : `user_agent=eq.${encodeURIComponent(userAgent)}`;
+      await request(
+        `/refresh_tokens?user_id=eq.${encodeURIComponent(userId)}&ip=eq.${encodeURIComponent(ip)}&${device}`,
+        "DELETE",
+      );
     },
     async deleteRefreshToken(id: string) {
       await request(`/refresh_tokens?id=eq.${id}`, "DELETE");
@@ -167,14 +188,42 @@ export function createDbClient(env: Env) {
       location_country_code?: string | null;
     }) {
       const r = await request(
-        "/login_ips?on_conflict=user_id,ip",
+        "/login_ips?on_conflict=user_id,ip,user_agent",
         "POST",
         data,
         { Prefer: "resolution=ignore-duplicates,return=representation" },
       );
       if (!r.ok) throw new Error(`Sign-in address could not be recorded: HTTP ${r.status}`);
       const rows = await r.json() as any[];
+      if (rows[0]) return rows[0];
+      // A known device signed in again: keep it in the list, but mark it seen.
+      const device = data.user_agent === null
+        ? "user_agent=is.null"
+        : `user_agent=eq.${encodeURIComponent(data.user_agent)}`;
+      await request(
+        `/login_ips?user_id=eq.${encodeURIComponent(data.user_id)}&ip=eq.${encodeURIComponent(data.ip)}&${device}`,
+        "PATCH",
+        { last_seen_at: new Date().toISOString() },
+      );
+      return null;
+    },
+    async getLoginIps(userId: string, limit = 10) {
+      const r = await request(
+        `/login_ips?user_id=eq.${encodeURIComponent(userId)}&order=last_seen_at.desc&limit=${limit}`,
+      );
+      if (!r.ok) throw new Error(`Sign-in history lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
+    },
+    async getLoginIp(id: string, userId: string) {
+      const r = await request(
+        `/login_ips?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+      );
+      if (!r.ok) throw new Error(`Sign-in lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
       return rows[0] ?? null;
+    },
+    async deleteLoginIp(id: string) {
+      await request(`/login_ips?id=eq.${encodeURIComponent(id)}`, "DELETE");
     },
 
     // ── Projects ────────────────────────────────────────────────────────────

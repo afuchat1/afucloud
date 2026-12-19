@@ -38,6 +38,17 @@ async function authenticateDashboardCookie(c: AuthContext): Promise<{ error: str
     return { error: "A valid dashboard CSRF token is required", status: 403 };
   }
 
+  if (payload.sessionId) {
+    // A session ends as soon as its refresh token is gone, so terminating a
+    // device in account settings cuts that device off immediately.
+    const db = createDbClient(c.env);
+    const session = await db.getRefreshTokenById(payload.sessionId);
+    if (!session || new Date(session.expires_at) <= new Date()) {
+      return { error: "Dashboard session ended", status: 401 };
+    }
+    c.set("sessionId", payload.sessionId);
+  }
+
   c.set("userId", payload.userId);
   c.set("email", payload.email);
   c.set("authKind", "dashboard_session");
