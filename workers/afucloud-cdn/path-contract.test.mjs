@@ -4,7 +4,7 @@ import test from "node:test";
 import cdnWorker, { objectKeyFromPath } from "./src/index.ts";
 import { publicStorageObjectUrl as apiStorageObjectUrl } from "../../artifacts/api-server/src/lib/public-storage-url.ts";
 import { publicStorageObjectUrl as workerStorageObjectUrl } from "../../artifacts/cf-worker/src/lib/public-storage-url.ts";
-import { resolveImageUrl, resolveStorageObjectUrl } from "../../artifacts/afucloud/src/lib/api-base.ts";
+import { getStorageFileUrl, resolveImageUrl, resolveStorageObjectUrl } from "../../artifacts/afucloud/src/lib/api-base.ts";
 
 test("API and production Worker generate the canonical object bucket URL", () => {
   const objectKey = "containers/user-id/container-id/folder/my file.png";
@@ -39,6 +39,18 @@ test("storage file previews and copied links normalize old API/storage paths to 
     expected,
   );
   assert.equal(resolveStorageObjectUrl(expected), expected);
+});
+
+test("image URLs always resolve to the public CDN, never the storage endpoint", () => {
+  const key = "user-id/project-id/image-id.jpg";
+  const expected = "https://cdn.afuchat.com/cloud/images/user-id/project-id/image-id.jpg";
+  const encoded = encodeURIComponent(key);
+
+  assert.equal(resolveImageUrl(`/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`/api/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`/afucloud/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`https://api.afuchat.com/api/v1/storage/${encoded}`), expected);
+  assert.equal(getStorageFileUrl(key), expected);
 });
 
 test("image previews remain on the image CDN path, not the API gateway", () => {
