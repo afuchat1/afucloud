@@ -175,20 +175,35 @@ export async function getGitHubUser(token: string): Promise<{ id: number; login:
   return { id: user.id as number, login: user.login };
 }
 
+export async function listGitHubUserInstallations(token: string): Promise<GitHubInstallation[]> {
+  const installations: GitHubInstallation[] = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const result = await githubJson<{
+      installations?: Array<{ id?: number; account?: { login?: string; type?: string } }>;
+    }>(
+      `https://api.github.com/user/installations?per_page=100&page=${page}`,
+      token,
+    );
+    const pageItems = Array.isArray(result.installations) ? result.installations : [];
+    for (const item of pageItems) {
+      if (Number.isSafeInteger(item.id) && item.account?.login && item.account?.type) {
+        installations.push({
+          id: item.id as number,
+          account: { login: item.account.login, type: item.account.type },
+        });
+      }
+    }
+    if (pageItems.length < 100) break;
+  }
+  return installations;
+}
+
 export async function userCanAccessGitHubInstallation(
   token: string,
   installationId: string,
 ): Promise<boolean> {
-  for (let page = 1; page <= 10; page += 1) {
-    const result = await githubJson<{ installations?: Array<{ id?: number }> }>(
-      `https://api.github.com/user/installations?per_page=100&page=${page}`,
-      token,
-    );
-    const installations = Array.isArray(result.installations) ? result.installations : [];
-    if (installations.some(item => String(item.id) === installationId)) return true;
-    if (installations.length < 100) return false;
-  }
-  return false;
+  const installations = await listGitHubUserInstallations(token);
+  return installations.some(item => String(item.id) === installationId);
 }
 
 export async function createGitHubInstallationToken(
