@@ -9,7 +9,7 @@ import { PasswordInput } from '@/components/ui/password-input';
 import { useToast } from '@/hooks/use-toast';
 import { CreditCard, Copy, ExternalLink, RefreshCw, User, Shield, LogOut, Monitor } from 'lucide-react';
 import { deviceLabel, signInTime } from '@/lib/device-label';
-import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, type DashboardUser } from '@/lib/auth-session';
+import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, prepareDashboardCsrf, type DashboardUser } from '@/lib/auth-session';
 import { customFetch } from '@workspace/api-client-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -48,11 +48,13 @@ type BillingSummary = {
 };
 
 type SignIn = {
+  id: string;
   ip: string;
   userAgent: string | null;
   location: string | null;
   firstSeenAt: string;
   lastSeenAt: string;
+  current: boolean;
 };
 
 function billingLimitLabel(plan: BillingPlan): string[] {
@@ -81,6 +83,7 @@ export default function SettingsPage() {
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const [offerPlanKey, setOfferPlanKey] = useState<Exclude<BillingPlan['key'], 'free'> | null>(null);
+  const [terminateTarget, setTerminateTarget] = useState<SignIn | null>(null);
   const [offerCodeCopied, setOfferCodeCopied] = useState(false);
   const [billingReturnStartedAt] = useState<number | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -98,6 +101,20 @@ export default function SettingsPage() {
     queryKey: ['dashboard-session', 'sign-ins'],
     queryFn: () => dashboardSessionRequest<{ signIns: SignIn[] }>('sign-ins'),
     retry: false,
+  });
+  const terminateSignInMutation = useMutation({
+    mutationFn: (id: string) =>
+      dashboardSessionRequest<{ message: string }>(`sign-ins/${id}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      setTerminateTarget(null);
+      await queryClient.invalidateQueries({ queryKey: ['dashboard-session', 'sign-ins'] });
+      toast({ title: 'Device signed out', description: 'That device no longer has access to your account.' });
+    },
+    onError: (error: Error) => toast({
+      title: 'Could not sign out device',
+      description: error.message,
+      variant: 'destructive',
+    }),
   });
   const billingQuery = useQuery({
     queryKey: ['billing', 'subscription'],
@@ -212,6 +229,7 @@ export default function SettingsPage() {
     mutationFn: () => dashboardSessionRequest('logout', { method: 'POST' }),
     onSuccess: () => {
       clearAuthTokens();
+      void prepareDashboardCsrf();
       queryClient.clear();
       setLocation('/login');
     },
@@ -582,7 +600,7 @@ export default function SettingsPage() {
               <ul className="divide-y divide-border/60">
                 {signInsQuery.data?.signIns.map(signIn => (
                   <li
-                    key={`${signIn.ip}-${signIn.firstSeenAt}`}
+                    key={signIn.id}
                     className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                   >
                     <div className="min-w-0">
@@ -592,7 +610,24 @@ export default function SettingsPage() {
                         <span className="font-mono">{signIn.ip}</span>
                       </p>
                     </div>
-                    <p className="shrink-0 text-xs text-muted-foreground">{signInTime(signIn.lastSeenAt)}</p>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <p className="text-xs text-muted-foreground">{signInTime(signIn.lastSeenAt)}</p>
+                      {signIn.current ? (
+                        <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          This device
+                        </span>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          data-testid="terminate-sign-in"
+                          onClick={() => setTerminateTarget(signIn)}
+                        >
+                          Terminate
+                        </Button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -712,6 +747,47 @@ export default function SettingsPage() {
                   {checkoutMutation.isPending && checkoutMutation.variables === offerPlanKey
                     ? 'Opening checkout…'
                     : 'Start 7-day trial'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={!!terminateTarget}
+        onOpenChange={open => {
+          if (!open && !terminateSignInMutation.isPending) setTerminateTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Sign out this device?</DialogTitle>
+          </DialogHeader>
+          {terminateTarget && (
+            <div className="space-y-5">
+              <p className="text-sm text-muted-foreground">
+                {deviceLabel(terminateTarget.userAgent)} at{' '}
+                <span className="font-mono">{terminateTarget.ip}</span>
+                {terminateTarget.location ? ` (${terminateTarget.location})` : ''} loses access to this account right away.
+                Your other devices, including this one, stay signed in.
+              </p>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setTerminateTarget(null)}
+                  disabled={terminateSignInMutation.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  data-testid="confirm-terminate-sign-in"
+                  onClick={() => terminateTarget && terminateSignInMutation.mutate(terminateTarget.id)}
+                  disabled={terminateSignInMutation.isPending}
+                >
+                  {terminateSignInMutation.isPending ? 'Signing out…' : 'Sign out device'}
                 </Button>
               </div>
             </div>

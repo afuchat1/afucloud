@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from '@/lib/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { clearAuthTokens, dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
+import { clearAuthTokens, dashboardSessionRequest, prepareDashboardCsrf, type DashboardUser } from '@/lib/auth-session';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
@@ -81,6 +81,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
     mutationFn: () => dashboardSessionRequest('logout', { method: 'POST' }),
     onSuccess: () => {
       clearAuthTokens();
+      void prepareDashboardCsrf();
       queryClient.clear();
       setLocation('/login');
       onClose?.();

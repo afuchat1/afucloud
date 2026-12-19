@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { apiKeysTable, db, personalTokensTable, projectsTable } from "@workspace/db";
+import { apiKeysTable, db, personalTokensTable, projectsTable, refreshTokensTable } from "@workspace/db";
 import { hashToken, verifyAccessToken } from "../lib/auth";
 
 export const DASHBOARD_ACCESS_COOKIE = "afucloud_dashboard_access";
@@ -12,6 +12,7 @@ export const DASHBOARD_CSRF_HEADER = "x-afu-csrf";
 export interface AuthRequest extends Request {
   userId?: string;
   userEmail?: string;
+  sessionId?: string;
   authKind?: "dashboard_session" | "personal_token" | "project_key";
   projectId?: string;
   scopes?: string[];
@@ -114,8 +115,21 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
   }
   try {
     const payload = verifyAccessToken(sessionToken);
+    if (payload.sessionId) {
+      // A session ends as soon as its refresh token is gone, so terminating a
+      // device in account settings cuts that device off immediately.
+      const [session] = await db.select({ expiresAt: refreshTokensTable.expiresAt })
+        .from(refreshTokensTable)
+        .where(eq(refreshTokensTable.id, payload.sessionId))
+        .limit(1);
+      if (!session || session.expiresAt <= new Date()) {
+        res.status(401).json({ error: "Dashboard session ended" });
+        return;
+      }
+    }
     req.userId = payload.userId;
     req.userEmail = payload.email;
+    req.sessionId = payload.sessionId;
     req.authKind = "dashboard_session";
     req.scopes = ["account:*"];
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !hasValidCsrf(req)) {

@@ -260,6 +260,9 @@ async function ensureAfuCloudProfile(
 }
 
 auth.get("/csrf", rejectDeveloperCredential, async (c) => {
+  // The token is only valid alongside the cookie set with this response, so it
+  // must never be cached by the browser or an intermediate proxy.
+  c.header("Cache-Control", "no-store");
   const existing = getCookie(c, DASHBOARD_CSRF_COOKIE);
   const csrfToken = typeof existing === "string" && /^[a-f0-9]{64}$/i.test(existing)
     ? existing

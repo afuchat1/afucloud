@@ -21,7 +21,7 @@ export const loginIpsTable = afucloudSchema.table("login_ips", {
   firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
-  userIpUnique: uniqueIndex("login_ips_user_id_ip_unique").on(table.userId, table.ip),
+  userDeviceUnique: uniqueIndex("login_ips_user_device_unique").on(table.userId, table.ip, table.userAgent),
   userIndex: index("login_ips_user_id_idx").on(table.userId),
 }));
 

@@ -1333,7 +1333,7 @@ hosting.post("/webhooks/github", async c => {
   if (contentLength > GITHUB_WEBHOOK_MAX_BYTES) return c.json({ error: "Webhook payload is too large." }, 413);
   const body = await c.req.text();
   if (body.length > GITHUB_WEBHOOK_MAX_BYTES) return c.json({ error: "Webhook payload is too large." }, 413);
-  if (!await verifyGitHubWebhookSignature(body, c.req.header("x-hub-signature-256"), secret)) {
+  if (!await verifyGitHubWebhookSignature(body, c.req.header("x-hub-signature-256") ?? null, secret)) {
     return c.json({ error: "Webhook signature is invalid." }, 401);
   }
 
@@ -1420,7 +1420,7 @@ hosting.post("/webhooks/github", async c => {
               branch,
               commitSha: sha,
               commitMessage: safeText(pullRequest?.title, 4000),
-              pullRequestNumber: Number.isInteger(pullRequest?.number) ? pullRequest.number : null,
+              pullRequestNumber: typeof pullRequest?.number === "number" ? pullRequest.number : null,
               sourceDeliveryId: deliveryId,
             });
             if (deployment) {

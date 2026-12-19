@@ -88,6 +88,9 @@ export async function hashPbkdf2Password(password: string): Promise<string> {
 export interface JwtPayload {
   userId: string;
   email: string;
+  // The refresh-token row this session belongs to. Sessions issued before this
+  // claim existed keep working until they expire.
+  sessionId?: string;
 }
 
 export function signAccessToken(payload: JwtPayload): string {
