@@ -50,6 +50,7 @@ WHOP_BUSINESS_PLAN_ID = "plan_rHNQbmHe5SLw1"
 # WHOP_API_KEY — server-side API key for the existing Whop account
 # TURNSTILE_SECRET_KEY — server-side Turnstile Siteverify secret
 # RESEND_API_KEY — first-party AfuCloud transactional email sender
+# GITHUB_WEBHOOK_SECRET — GitHub App webhook secret; without it /v1/hosting/webhooks/github answers 503
 
 [triggers]
 crons = ["*/5 * * * *", "0 6 * * *"]
