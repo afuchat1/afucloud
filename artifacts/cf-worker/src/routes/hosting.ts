@@ -30,6 +30,7 @@ import {
   isSafeRelativePath,
   listGitHubInstallationRepositories,
   listGitHubRepositoryBranches,
+  listGitHubUserInstallations,
   randomUrlSafeToken,
   readGitHubRepositoryFile,
   redactSecretValues,
@@ -493,6 +494,47 @@ hosting.get("/github/oauth/callback", async c => {
       ),
       expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
     });
+
+    // GitHub shows the installation settings page to an account that already
+    // installed the app, and that page never calls the setup callback. Link the
+    // existing installation here so the user lands back on the dashboard.
+    const userInstallations = await listGitHubUserInstallations(tokenResult.access_token);
+    const linkedInstallationIds: string[] = [];
+    let installationOwnedElsewhere = false;
+    for (const item of userInstallations) {
+      const installationId = String(item.id);
+      const existing = await db.getGithubInstallationByInstallationId(installationId);
+      if (existing) {
+        if (existing.user_id === stateRow.user_id) linkedInstallationIds.push(installationId);
+        else installationOwnedElsewhere = true;
+        continue;
+      }
+      await db.createGithubInstallation({
+        user_id: stateRow.user_id,
+        installation_id: installationId,
+        account_login: item.account.login,
+        account_type: item.account.type,
+        active: true,
+      });
+      await db.logActivity({
+        user_id: stateRow.user_id,
+        action: "connect",
+        resource: "hosting_github",
+        resource_id: installationId,
+        metadata: { accountLogin: item.account.login },
+      });
+      linkedInstallationIds.push(installationId);
+    }
+    if (linkedInstallationIds.length > 0) {
+      await db.clearHostingOAuthStateToken(await hashText(installState));
+      destination.searchParams.set("github", "connected");
+      return c.redirect(destination.toString(), 302);
+    }
+    if (installationOwnedElsewhere) {
+      destination.searchParams.set("github", "already-linked");
+      return c.redirect(destination.toString(), 302);
+    }
+
     const installationUrl = new URL(`https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new`);
     installationUrl.searchParams.set("state", installState);
     return c.redirect(installationUrl.toString(), 302);
