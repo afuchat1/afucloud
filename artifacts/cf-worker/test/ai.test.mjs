@@ -5,7 +5,9 @@ import {
   deployDoctorMessages,
   extractJson,
   normalizeHistory,
+  parseCopilotAction,
   projectStarterMessages,
+  resolveModel,
 } from "../src/lib/ai.ts";
 
 const snapshot = {
@@ -90,4 +92,43 @@ test("JSON is read out of a chatty answer", () => {
 test("A non-JSON answer yields no object instead of throwing", () => {
   assert.equal(extractJson("I cannot help with that."), null);
   assert.equal(extractJson("{ broken json"), null);
+});
+
+test("The Copilot is told which platform actions it can take", () => {
+  const messages = copilotMessages(snapshot, [{ role: "user", content: "Create a project" }]);
+  assert.match(messages[0].content, /create_project/);
+  assert.match(messages[0].content, /create_api_key/);
+});
+
+test("An action request is read out of the model answer", () => {
+  assert.deepEqual(
+    parseCopilotAction('{"action":"create_api_key","args":{"project":"Blog","environment":"production"}}'),
+    { action: "create_api_key", args: { project: "Blog", environment: "production" } },
+  );
+  assert.deepEqual(
+    parseCopilotAction('Sure — {"action":"list_projects","args":{}}'),
+    { action: "list_projects", args: {} },
+  );
+});
+
+test("Unknown actions and plain answers are not executed", () => {
+  assert.equal(parseCopilotAction('{"action":"delete_everything","args":{}}'), null);
+  assert.equal(parseCopilotAction("Your plan allows 10 projects."), null);
+  assert.equal(parseCopilotAction("{ broken json"), null);
+});
+
+test("A chosen model is honoured and unknown ones fall back", () => {
+  assert.equal(resolveModel("engagera-lite", "copilot", "hello"), "engagera-lite");
+  assert.equal(resolveModel("engagera-reason", "copilot", "hello"), "engagera-reason");
+  assert.equal(resolveModel("gpt-4o", "copilot", "hello"), "engagera-pro");
+  assert.equal(resolveModel(undefined, "deployDoctor", "hello"), "engagera-code");
+});
+
+test("Auto sends quick questions to the fast model", () => {
+  assert.equal(resolveModel("auto", "copilot", "What is my plan?"), "engagera-lite");
+  assert.equal(resolveModel("auto", "copilot", "Why did my build fail with this stack trace?"), "engagera-code");
+  assert.equal(
+    resolveModel("auto", "copilot", `Compare hosting architectures and plan a migration. ${"x".repeat(60)}`),
+    "engagera-reason",
+  );
 });

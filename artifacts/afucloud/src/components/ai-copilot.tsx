@@ -4,25 +4,31 @@ import { Loader2, Send, Sparkles } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { askCopilot, type CopilotMessage } from '@/lib/ai-client';
+import { askCopilot, type CopilotAction, type CopilotMessage, type CopilotModel } from '@/lib/ai-client';
 import { CopilotRichText } from '@/components/copilot-rich-text';
+import { CopilotModelPicker } from '@/components/copilot-model-picker';
+import { CopilotActionCard } from '@/components/copilot-action-card';
 
 const SUGGESTIONS = [
   'What can I do with my current plan?',
-  'How do I deploy a site?',
-  'What should I build next?',
+  'Create a project called My Blog',
+  'Create an API key for my project',
 ];
+
+type ChatTurn = CopilotMessage & { action?: CopilotAction | null };
 
 /**
  * The dashboard Copilot: a slide-over that answers questions about this
- * account. The API builds the account snapshot server-side, so the browser
- * never sends project or plan data to the model itself.
+ * account and can act on it — create projects, storage containers and API
+ * keys. The API builds the account snapshot server-side, so the browser never
+ * sends project or plan data to the model itself.
  */
 export function AiCopilot() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<CopilotMessage[]>([]);
+  const [messages, setMessages] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState('');
+  const [model, setModel] = useState<CopilotModel>('auto');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -34,14 +40,18 @@ export function AiCopilot() {
   async function send(text: string) {
     const content = text.trim();
     if (!content || pending) return;
-    const next: CopilotMessage[] = [...messages, { role: 'user', content }];
+    const next: ChatTurn[] = [...messages, { role: 'user', content }];
     setMessages(next);
     setInput('');
     setError(null);
     setPending(true);
     try {
-      const { reply } = await askCopilot(next, router.pathname);
-      setMessages([...next, { role: 'assistant', content: reply }]);
+      const { reply, action } = await askCopilot(
+        next.map(({ role, content: body }) => ({ role, content: body })),
+        router.pathname,
+        model,
+      );
+      setMessages([...next, { role: 'assistant', content: reply, action }]);
     } catch (sendError) {
       setError((sendError as Error).message);
     } finally {
@@ -68,20 +78,26 @@ export function AiCopilot() {
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
           <SheetHeader className="border-b border-border px-5 py-4 text-left">
-            <SheetTitle className="flex items-center gap-2 text-base">
-              <Sparkles className="h-4 w-4 text-primary" />
-              AfuCloud Copilot
-            </SheetTitle>
-            <SheetDescription className="text-xs">
-              Answers use your own projects, hosting and plan.
-            </SheetDescription>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <SheetTitle className="flex items-center gap-2 text-base">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  AfuCloud Copilot
+                </SheetTitle>
+                <SheetDescription className="text-xs">
+                  Uses your account and can create projects, containers and API keys.
+                </SheetDescription>
+              </div>
+              <CopilotModelPicker value={model} onChange={setModel} />
+            </div>
           </SheetHeader>
 
           <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4" data-testid="ai-copilot-messages">
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <p className="text-sm text-muted-foreground">
-                  Ask about your projects, deployments, limits or what to build next.
+                  Ask about your projects, deployments, limits or what to build next — or ask it to create
+                  something for you.
                 </p>
                 <div className="flex flex-col gap-2">
                   {SUGGESTIONS.map((suggestion) => (
@@ -109,7 +125,12 @@ export function AiCopilot() {
                   data-testid={`ai-copilot-message-${message.role}`}
                 >
                   {message.role === 'assistant' ? (
-                    <CopilotRichText content={message.content} onNavigate={() => setOpen(false)} />
+                    <>
+                      <CopilotRichText content={message.content} onNavigate={() => setOpen(false)} />
+                      {message.action && (
+                        <CopilotActionCard action={message.action} onNavigate={() => setOpen(false)} />
+                      )}
+                    </>
                   ) : (
                     <p className="whitespace-pre-wrap break-words">{message.content}</p>
                   )}

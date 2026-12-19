@@ -16,12 +16,16 @@ import {
   deployDoctorMessages,
   extractJson,
   normalizeHistory,
+  parseCopilotAction,
   projectStarterMessages,
+  resolveModel,
   runAi,
   type AccountSnapshot,
+  type AiMessage,
   type DeployDoctorAnswer,
   type ProjectStarterAnswer,
 } from "../lib/ai";
+import { executeCopilotAction, type CopilotActionResult } from "../lib/ai-actions";
 
 const router: IRouter = Router();
 
@@ -83,10 +87,32 @@ router.post("/v1/assistant/copilot", requireAuth, requireAccountAuth, async (req
     return;
   }
   const page = typeof req.body?.page === "string" ? req.body.page.slice(0, 120) : undefined;
+  const question = history[history.length - 1].content;
+  const model = resolveModel(req.body?.model, "copilot", question);
   try {
     const snapshot = await buildSnapshot(req.userId!);
-    const reply = await runAi(copilotMessages(snapshot, history, page), "copilot");
-    res.json({ reply, model: AI_MODELS.copilot });
+    const messages: AiMessage[] = copilotMessages(snapshot, history, page);
+    // The model may answer, or ask for one platform action at a time. Its
+    // result comes back as a summary only, so secrets stay in the app.
+    let action: CopilotActionResult | null = null;
+    for (let step = 0; step < 2; step += 1) {
+      const text = await runAi(messages, model);
+      const request = parseCopilotAction(text);
+      if (!request) {
+        res.json({ reply: text, model, action });
+        return;
+      }
+      action = await executeCopilotAction(request, { userId: req.userId! });
+      messages.push(
+        { role: "assistant", content: text },
+        { role: "user", content: `Result of ${request.action}: ${action.summary}` },
+      );
+    }
+    const reply = await runAi([
+      ...messages,
+      { role: "user", content: "Answer the user now in plain text. Do not request another action." },
+    ], model);
+    res.json({ reply, model, action });
   } catch (error) {
     aiFailure(res, error);
   }
@@ -132,7 +158,7 @@ router.post("/v1/assistant/deploy-doctor", requireAuth, requireAccountAuth, asyn
       errorMessage: deployment.errorMessage ?? null,
       buildCommand: project.buildCommand ?? null,
       logs: logs.reverse(),
-    }), "deployDoctor");
+    }), AI_MODELS.deployDoctor);
     const answer = extractJson<DeployDoctorAnswer>(text);
     res.json({
       model: AI_MODELS.deployDoctor,
@@ -154,7 +180,7 @@ router.post("/v1/assistant/project-starter", requireAuth, requireAccountAuth, as
     return;
   }
   try {
-    const text = await runAi(projectStarterMessages(idea), "projectStarter");
+    const text = await runAi(projectStarterMessages(idea), AI_MODELS.projectStarter);
     const answer = extractJson<ProjectStarterAnswer>(text);
     if (!answer?.name) {
       res.status(502).json({ error: "The AI could not draft that project. Try rephrasing the idea." });

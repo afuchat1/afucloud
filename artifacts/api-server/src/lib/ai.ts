@@ -7,7 +7,7 @@
 
 import Engagera from "@afuchat1/engagera";
 
-/** The strongest Engagera model for each surface. */
+/** The default Engagera model for each surface. */
 export const AI_MODELS = {
   copilot: "engagera-pro",
   deployDoctor: "engagera-code",
@@ -15,6 +15,38 @@ export const AI_MODELS = {
 } as const;
 
 export type AiSurface = keyof typeof AI_MODELS;
+
+/** Models the Copilot may be asked to use. "auto" picks one per question. */
+export const AI_MODEL_OPTIONS = [
+  { id: "auto", label: "Auto", description: "Fast for quick questions, Pro for the rest" },
+  { id: "engagera-lite", label: "Fast", description: "Instant answers for simple questions" },
+  { id: "engagera-pro", label: "Pro", description: "Best all-round answers" },
+  { id: "engagera-reason", label: "Reason", description: "Deep analysis and planning" },
+  { id: "engagera-code", label: "Code", description: "Code, builds and deployments" },
+] as const;
+
+export type AiModelChoice = (typeof AI_MODEL_OPTIONS)[number]["id"];
+export type AiModel = Exclude<AiModelChoice, "auto">;
+
+const MODEL_IDS = new Set<string>(AI_MODEL_OPTIONS.map(option => option.id));
+
+/** Picks a model for "auto": quick questions go to the fast model. */
+function autoModel(question: string): AiModel {
+  const text = question.toLowerCase();
+  if (/(code|error|stack trace|build|deploy|regex|sql|bug|typeerror|exception)/.test(text)) return "engagera-code";
+  if (/(compare|analyse|analyze|trade-?off|migrate|architecture|plan a|strategy|root cause|why does|why did)/.test(text)) {
+    return "engagera-reason";
+  }
+  return question.length <= 120 ? "engagera-lite" : "engagera-pro";
+}
+
+/** Validates a client-chosen model; unknown values fall back to the surface default. */
+export function resolveModel(requested: unknown, surface: AiSurface = "copilot", question = ""): AiModel {
+  const fallback = AI_MODELS[surface];
+  if (typeof requested !== "string" || !MODEL_IDS.has(requested)) return fallback;
+  if (requested === "auto") return surface === "copilot" ? autoModel(question) : fallback;
+  return requested as AiModel;
+}
 
 export type AiMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -26,12 +58,12 @@ export class AiUnavailableError extends Error {
 }
 
 /** Runs one chat completion and returns the assistant's text. */
-export async function runAi(messages: AiMessage[], surface: AiSurface = "copilot"): Promise<string> {
+export async function runAi(messages: AiMessage[], model: AiModel = AI_MODELS.copilot): Promise<string> {
   const apiKey = process.env.ENGAGERA_API_KEY;
   if (!apiKey) throw new AiUnavailableError();
 
   const client = new Engagera({ apiKey });
-  const reply = await client.chat.create({ messages, model: AI_MODELS[surface] });
+  const reply = await client.chat.create({ messages, model });
   const text = reply.content ?? "";
   if (!text.trim()) throw new Error("The AI model returned an empty answer.");
   return text.trim();
@@ -89,11 +121,25 @@ Rules:
 - Answer in at most 120 words, in short plain sentences or a compact list.
 - Format for a chat bubble: short paragraphs, "- " bullets, **bold** for key terms and \`code\` for commands, limits or paths.
 - Name a dashboard page by its route when you point the user to it, using only a route from the page list below; the app turns that route into a clickable page name.
+- You can act for the user, not only advise: create projects, storage containers and API keys, and list what they already have.
 - Stay on AfuCloud. Do not explain or promote other products.
 - Use only the account snapshot below for facts about this account. Never invent projects, numbers, URLs, prices or plan names.
 - If the snapshot does not hold the answer, say so and name the dashboard page that does.
 - Never ask for, repeat or guess secrets, API keys, tokens or passwords.
 - Be practical: prefer the next concrete action over general advice.`;
+
+/** The platform actions the Copilot may request instead of answering. */
+const COPILOT_ACTION_GUIDE = `Actions you can take for the user:
+When the user asks you to do one of these, answer with ONLY a JSON object and no prose:
+{"action":"<name>","args":{...}}
+- create_project {"name":"...","description":"..."} — creates an image delivery project.
+- list_projects {} — lists the account's projects.
+- create_api_key {"project":"...","name":"...","environment":"development"} — creates an API key for a project. environment is development, testing or production.
+- list_api_keys {"project":"..."} — lists a project's API key prefixes.
+- create_storage_container {"name":"...","description":"..."} — creates an object storage container.
+- list_storage_containers {} — lists the account's storage containers.
+Otherwise answer in plain text, never JSON. Use only these action names. After an action runs you get its result and then answer in plain text.
+Never write an API key, token or password yourself: the app shows a new key to the user directly.`;
 
 const DEPLOY_DOCTOR_PERSONA = `You are AfuCloud Deploy Doctor. A hosting deployment did not go live. Read its error message and build log and explain the most likely single cause, then the exact fixes.
 
@@ -115,6 +161,34 @@ Answer ONLY with a JSON object, no prose around it:
 - features: 3 to 5 short bullets describing what the project does.
 - stack: 2 to 4 technologies that run well on AfuCloud hosting.`;
 
+/** Action names the model may request; executed in ./ai-actions.ts. */
+const ACTION_NAMES = new Set([
+  "create_project",
+  "list_projects",
+  "create_api_key",
+  "list_api_keys",
+  "create_storage_container",
+  "list_storage_containers",
+]);
+
+export type CopilotActionRequest = { action: string; args: Record<string, unknown> };
+
+/** Reads an action request out of a model answer, if it is one. */
+export function parseCopilotAction(text: string): CopilotActionRequest | null {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1)) as { action?: unknown; args?: unknown };
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.action !== "string" || !ACTION_NAMES.has(parsed.action)) return null;
+    const args = parsed.args && typeof parsed.args === "object" ? (parsed.args as Record<string, unknown>) : {};
+    return { action: parsed.action, args };
+  } catch {
+    return null;
+  }
+}
+
 /** Trims untrusted client history before it reaches the model. */
 export function normalizeHistory(raw: unknown, limit = 12, maxChars = 2000): AiMessage[] {
   if (!Array.isArray(raw)) return [];
@@ -135,7 +209,7 @@ export function copilotMessages(snapshot: AccountSnapshot, history: AiMessage[],
     page ? `The user is currently on the dashboard page ${page}.` : "",
   ].filter(Boolean).join("\n");
   return [
-    { role: "system", content: `${COPILOT_PERSONA}\n\n${context}` },
+    { role: "system", content: `${COPILOT_PERSONA}\n\n${COPILOT_ACTION_GUIDE}\n\n${context}` },
     ...history,
   ];
 }

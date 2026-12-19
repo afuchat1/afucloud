@@ -9,12 +9,16 @@ import {
   deployDoctorMessages,
   extractJson,
   normalizeHistory,
+  parseCopilotAction,
   projectStarterMessages,
+  resolveModel,
   runAi,
   type AccountSnapshot,
+  type AiMessage,
   type DeployDoctorAnswer,
   type ProjectStarterAnswer,
 } from "../lib/ai";
+import { executeCopilotAction, type CopilotActionResult } from "../lib/ai-actions";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 
 const ai = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -80,9 +84,29 @@ ai.post("/copilot", async c => {
   const db = createDbClient(c.env);
   const snapshot = await buildSnapshot(db, c.env, c.get("userId"), c.get("organizationId"));
   const page = typeof body?.page === "string" ? body.page.slice(0, 120) : undefined;
+  const model = resolveModel(body?.model, "copilot", history[history.length - 1].content);
   try {
-    const reply = await runAi(c.env, copilotMessages(snapshot, history, page), "copilot");
-    return c.json({ reply, model: AI_MODELS.copilot });
+    const messages: AiMessage[] = copilotMessages(snapshot, history, page);
+    // The model may answer, or ask for one platform action at a time. Its
+    // result comes back as a summary only, so secrets stay in the app.
+    let action: CopilotActionResult | null = null;
+    for (let step = 0; step < 2; step += 1) {
+      const text = await runAi(c.env, messages, model);
+      const request = parseCopilotAction(text);
+      if (!request) {
+        return c.json({ reply: text, model, action });
+      }
+      action = await executeCopilotAction(request, { db, env: c.env, userId: c.get("userId") });
+      messages.push(
+        { role: "assistant", content: text },
+        { role: "user", content: `Result of ${request.action}: ${action.summary}` },
+      );
+    }
+    const reply = await runAi(c.env, [
+      ...messages,
+      { role: "user", content: "Answer the user now in plain text. Do not request another action." },
+    ], model);
+    return c.json({ reply, model, action });
   } catch (error) {
     return aiFailure(c, error);
   }
@@ -111,7 +135,7 @@ ai.post("/deploy-doctor", async c => {
       errorMessage: deployment.error_message ?? null,
       buildCommand: project.build_command ?? null,
       logs: logs.map((log: any) => ({ level: log.level, stage: log.stage, message: log.message })),
-    }), "deployDoctor");
+    }), AI_MODELS.deployDoctor);
     const answer = extractJson<DeployDoctorAnswer>(text);
     return c.json({
       model: AI_MODELS.deployDoctor,
@@ -132,7 +156,7 @@ ai.post("/project-starter", async c => {
   if (idea.length < 4) return c.json({ error: "Describe the project in a few words." }, 400);
 
   try {
-    const text = await runAi(c.env, projectStarterMessages(idea), "projectStarter");
+    const text = await runAi(c.env, projectStarterMessages(idea), AI_MODELS.projectStarter);
     const answer = extractJson<ProjectStarterAnswer>(text);
     if (!answer?.name) {
       return c.json({ error: "The AI could not draft that project. Try rephrasing the idea." }, 502);

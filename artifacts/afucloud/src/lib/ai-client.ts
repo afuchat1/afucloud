@@ -4,7 +4,18 @@ import { organizationHeaders } from '@/lib/active-organization';
 
 export type CopilotMessage = { role: 'user' | 'assistant'; content: string };
 
-export type CopilotReply = { reply: string; model: string };
+/** "auto" lets the server pick fast or pro per question. */
+export type CopilotModel = 'auto' | 'engagera-lite' | 'engagera-pro' | 'engagera-reason' | 'engagera-code';
+
+/** A platform action the Copilot ran. A new API key arrives here, once. */
+export type CopilotAction = {
+  kind: string;
+  summary: string;
+  secret?: string;
+  data?: Record<string, unknown>;
+};
+
+export type CopilotReply = { reply: string; model: string; action: CopilotAction | null };
 
 export type DeployDiagnosis = {
   cause: string | null;
@@ -37,8 +48,12 @@ async function aiPost<T>(path: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-export function askCopilot(messages: CopilotMessage[], page?: string): Promise<CopilotReply> {
-  return aiPost<CopilotReply>('/v1/assistant/copilot', { messages, page });
+export function askCopilot(
+  messages: CopilotMessage[],
+  page?: string,
+  model?: CopilotModel,
+): Promise<CopilotReply> {
+  return aiPost<CopilotReply>('/v1/assistant/copilot', { messages, page, model });
 }
 
 export function diagnoseDeployment(deploymentId: string): Promise<DeployDiagnosis> {
