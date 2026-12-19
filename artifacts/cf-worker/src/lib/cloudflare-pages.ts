@@ -7,6 +7,12 @@ import { normalizePagesLogs, type PagesLog } from "./pages-logs";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
 
+/**
+ * Cloudflare Pages build variable that disables the automatic frozen-lockfile
+ * install, so the install step AfuCloud puts in build_command is the one that runs.
+ */
+export const SKIP_DEPENDENCY_INSTALL = "SKIP_DEPENDENCY_INSTALL";
+
 export interface CloudflareAccount {
   id: string;
   name: string;
@@ -137,7 +143,7 @@ export async function createPagesProject(
   );
   if (buildSteps.length) buildConfig.build_command = buildSteps.join(" && ");
   if (input.outputDirectory) buildConfig.destination_dir = input.outputDirectory;
-  const body = {
+  const body: Record<string, unknown> = {
     name: input.projectName,
     production_branch: input.productionBranch,
     build_config: buildConfig,
@@ -157,6 +163,15 @@ export async function createPagesProject(
       },
     },
   };
+  // Cloudflare's automatic install runs with a frozen lockfile, so a repository
+  // whose lockfile lags package.json fails before the build ever starts and the
+  // site stays blank. When AfuCloud supplies the install step, skip it and let
+  // build_command install with the project's own command instead.
+  if (input.installCommand?.trim()) {
+    body.deployment_configs = {
+      production: { env_vars: { [SKIP_DEPENDENCY_INSTALL]: { type: "plain_text", value: "1" } } },
+    };
+  }
   return pagesApi<PagesProject>(
     accessToken,
     `accounts/${assertAccountId(input.accountId)}/pages/projects`,

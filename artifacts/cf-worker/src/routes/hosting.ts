@@ -14,6 +14,7 @@ import {
   listCloudflareAccounts,
   listPagesDomains,
   rollbackPagesDeployment,
+  SKIP_DEPENDENCY_INSTALL,
   updatePagesProject,
   type CloudflareAccount,
   type PagesDeployment,
@@ -395,7 +396,10 @@ async function configurePagesEnvironment(
     throw new Error("Hosting secret encryption is not configured on the AfuCloud API Worker.");
   }
   const stored = await db.getHostingEnvironmentVariables(project.id, project.organization_id);
-  const values: Record<DeploymentEnvironment, Record<string, { type: "secret_text"; value: string }>> = {
+  const values: Record<
+    DeploymentEnvironment,
+    Record<string, { type: "secret_text" | "plain_text"; value: string }>
+  > = {
     production: {},
     preview: {},
   };
@@ -406,6 +410,11 @@ async function configurePagesEnvironment(
       type: "secret_text",
       value: await decryptHostingSecret(variable.encrypted_value, env.HOSTING_ENCRYPTION_KEY),
     };
+  }
+  // Kept with every sync: AfuCloud installs in build_command, so Cloudflare's
+  // frozen-lockfile automatic install must stay off or stale lockfiles break builds.
+  if (typeof project.install_command === "string" && project.install_command.trim()) {
+    values.production[SKIP_DEPENDENCY_INSTALL] = { type: "plain_text", value: "1" };
   }
   if (changes) {
     if (changes.remove) delete values[changes.environment][changes.name];
