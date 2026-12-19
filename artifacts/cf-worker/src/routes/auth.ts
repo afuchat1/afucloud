@@ -1,5 +1,6 @@
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient, type DbClient } from "../lib/db";
 import { enqueueEmailForUser } from "../lib/email-outbox";
@@ -92,6 +93,34 @@ async function recordAfuCloudSignIn(
 
 function clientAddress(headers: { ip?: string; forwarded?: string }): string | null {
   return normalizeClientIp(headers.ip) ?? normalizeClientIp(headers.forwarded?.split(",")[0]);
+}
+
+type AuthContext = Context<{ Bindings: Env; Variables: AuthVariables }>;
+
+/** The address and device a dashboard session is created on. */
+function requestDevice(c: AuthContext): { ip: string | null; userAgent: string | null } {
+  return {
+    ip: clientAddress({ ip: c.req.header("CF-Connecting-IP"), forwarded: c.req.header("X-Forwarded-For") }),
+    userAgent: c.req.header("User-Agent")?.slice(0, 255) ?? null,
+  };
+}
+
+/** The address and device of the session making this request, when known. */
+async function currentSessionDevice(
+  db: DbClient,
+  sessionId: string | undefined,
+): Promise<{ ip: string | null; user_agent: string | null } | null> {
+  if (!sessionId) return null;
+  return db.getRefreshTokenById(sessionId);
+}
+
+function isCurrentSessionRow(
+  row: { ip: string; user_agent: string | null },
+  current: { ip: string | null; user_agent: string | null } | null,
+  requestIp: string | null,
+): boolean {
+  if (!current) return row.ip === requestIp;
+  return row.ip === current.ip && (row.user_agent ?? null) === (current.user_agent ?? null);
 }
 
 function confirmationRedirectUrl(env: Env): string {
@@ -347,13 +376,19 @@ auth.post("/register", rejectDeveloperCredential, requireCsrf, async (c) => {
     return c.json({ confirmationRequired: true, email: user.email }, 202);
   }
 
-  const accessToken = await signAccessToken({ userId: user.user_id, email: user.email }, c.env);
+  const device = requestDevice(c);
   const rawRefresh = generateSecureToken();
-  await db.createRefreshToken({
+  const session = await db.createRefreshToken({
     user_id: user.user_id,
     token_hash: await hashToken(rawRefresh),
     expires_at: refreshTokenExpiresAt(),
+    ip: device.ip,
+    user_agent: device.userAgent,
   });
+  const accessToken = await signAccessToken(
+    { userId: user.user_id, email: user.email, sessionId: session?.id },
+    c.env,
+  );
   setDashboardCookies(c, accessToken, rawRefresh);
   return c.json({ user: responseUser(user) }, 201);
 });
@@ -488,13 +523,19 @@ auth.post("/login", rejectDeveloperCredential, requireCsrf, async (c) => {
   } catch {
     console.error("[AfuCloud Auth] new sign-in notice could not be recorded");
   }
-  const accessToken = await signAccessToken({ userId: user.user_id, email: user.email }, c.env);
+  const device = requestDevice(c);
   const rawRefresh = generateSecureToken();
-  await db.createRefreshToken({
+  const session = await db.createRefreshToken({
     user_id: user.user_id,
     token_hash: await hashToken(rawRefresh),
     expires_at: refreshTokenExpiresAt(),
+    ip: device.ip,
+    user_agent: device.userAgent,
   });
+  const accessToken = await signAccessToken(
+    { userId: user.user_id, email: user.email, sessionId: session?.id },
+    c.env,
+  );
   await db.logActivity({ user_id: user.user_id, action: "login", resource: "user", resource_id: user.user_id });
 
   setDashboardCookies(c, accessToken, rawRefresh);
@@ -530,14 +571,19 @@ auth.post("/refresh", rejectDeveloperCredential, requireCsrf, async (c) => {
     return c.json({ error: "User not found" }, 401);
   }
 
-  const accessToken = await signAccessToken({ userId: user.user_id, email: user.email }, c.env);
   const newRaw = generateSecureToken();
   await db.deleteRefreshToken(record.id);
-  await db.createRefreshToken({
+  const session = await db.createRefreshToken({
     user_id: user.user_id,
     token_hash: await hashToken(newRaw),
     expires_at: refreshTokenExpiresAt(),
+    ip: record.ip ?? requestDevice(c).ip,
+    user_agent: record.user_agent ?? requestDevice(c).userAgent,
   });
+  const accessToken = await signAccessToken(
+    { userId: user.user_id, email: user.email, sessionId: session?.id },
+    c.env,
+  );
 
   setDashboardCookies(c, accessToken, newRaw);
   return c.json({ user: responseUser(user) });
@@ -575,6 +621,47 @@ auth.patch("/me/password", requireDashboardSession, async (c) => {
   const updated = await updatePasswordWithSupabase(c.env, user.user_id, newPassword);
   if (!updated) return c.json({ error: "Unable to update password right now" }, 502);
   return c.json({ message: "Password updated successfully" });
+});
+
+// GET /v1/dashboard/session/sign-ins — AfuCloud's own sign-in history for this account.
+auth.get("/sign-ins", requireDashboardSession, async (c) => {
+  const db = createDbClient(c.env);
+  const rows = await db.getLoginIps(c.get("userId"), 10);
+  const current = await currentSessionDevice(db, c.get("sessionId"));
+  const requestIp = requestDevice(c).ip;
+  return c.json({
+    signIns: rows.map((row) => ({
+      id: row.id,
+      ip: row.ip,
+      userAgent: row.user_agent,
+      location: formatIpLocation({ city: row.location_city, country: row.location_country }),
+      firstSeenAt: row.first_seen_at,
+      lastSeenAt: row.last_seen_at,
+      current: isCurrentSessionRow(row, current, requestIp),
+    })),
+  });
+});
+
+// DELETE /v1/dashboard/session/sign-ins/:id — ends every session on one device
+// and forgets it. The device making the request keeps its own session.
+auth.delete("/sign-ins/:id", requireDashboardSession, async (c) => {
+  const id = c.req.param("id");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return c.json({ error: "Sign-in not found" }, 404);
+  }
+  const db = createDbClient(c.env);
+  const userId = c.get("userId");
+  const row = await db.getLoginIp(id, userId);
+  if (!row) return c.json({ error: "Sign-in not found" }, 404);
+
+  const current = await currentSessionDevice(db, c.get("sessionId"));
+  if (isCurrentSessionRow(row, current, requestDevice(c).ip)) {
+    return c.json({ error: "This is the device you are using. Sign out instead." }, 409);
+  }
+
+  await db.deleteRefreshTokensByDevice(userId, row.ip, row.user_agent ?? null);
+  await db.deleteLoginIp(row.id);
+  return c.json({ message: "Device signed out" });
 });
 
 export default auth;
