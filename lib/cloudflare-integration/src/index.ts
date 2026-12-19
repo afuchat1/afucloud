@@ -4,7 +4,7 @@ const decoder = new TextDecoder();
 export const CLOUDFLARE_DASHBOARD_ORIGIN = "https://cloud.afuchat.com";
 
 export const CLOUDFLARE_OAUTH_SCOPES = [
-  "account.read",
+  "account-settings.read",
   "zone.read",
   "dns.read",
   "dns.write",
