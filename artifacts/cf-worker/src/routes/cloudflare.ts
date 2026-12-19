@@ -257,14 +257,26 @@ cloudflare.get("/callback", async c => {
   }
 });
 
+// Reports what actually works, not just whether a row exists: a stored
+// connection whose token can no longer be renewed is reported as needing a
+// reconnect, so the dashboard never shows a dead connection as connected.
 cloudflare.get("/connection", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const connection = await db.getCloudflareConnection(c.get("userId"));
-  return c.json({
-    connected: Boolean(connection),
-    expiresAt: connection?.access_expires_at ?? null,
-    scopes: connection?.scopes ?? [],
-  });
+  const userId = c.get("userId");
+  const connection = await db.getCloudflareConnection(userId);
+  if (!connection) {
+    return c.json({ connected: false, needsReconnect: false, expiresAt: null, scopes: [] });
+  }
+  const details = {
+    expiresAt: connection.access_expires_at ?? null,
+    scopes: connection.scopes ?? [],
+  };
+  try {
+    await getCloudflareUserAccessToken(db, userId, c.env);
+    return c.json({ connected: true, needsReconnect: false, ...details });
+  } catch {
+    return c.json({ connected: false, needsReconnect: true, ...details });
+  }
 });
 
 cloudflare.post("/connect", requireAuth, requireAccountAuth, async c => {
