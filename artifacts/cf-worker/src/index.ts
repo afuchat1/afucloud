@@ -25,6 +25,7 @@ import aiRoutes from "./routes/ai";
 import { cloudflareRoutes, cloudflareDnsRoutes } from "./routes/cloudflare";
 import { runScheduledEmailJobs } from "./lib/email-outbox";
 import { runScheduledHostingJobs } from "./lib/hosting-jobs";
+import { runCloudflareTokenKeepAlive } from "./lib/cloudflare-keepalive";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -156,9 +157,11 @@ export default {
     ctx.waitUntil(Promise.allSettled([
       runScheduledEmailJobs(controller.cron, env, db, sendTransactionalEmail),
       runScheduledHostingJobs(env, db),
+      runCloudflareTokenKeepAlive(env, db),
     ]).then((results) => {
       if (results[0].status === "rejected") console.error("[AfuCloud Email] scheduled email work failed");
       if (results[1].status === "rejected") console.error("[AfuCloud Hosting] scheduled deployment work failed");
+      if (results[2].status === "rejected") console.error("[AfuCloud Cloudflare] token keep-alive failed");
     }));
   },
 };

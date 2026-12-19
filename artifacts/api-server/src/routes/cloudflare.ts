@@ -16,6 +16,7 @@ import {
   isCloudflareOAuthConfigured,
   refreshCloudflareToken,
   revokeCloudflareToken,
+  tokenRefreshDue,
   verifyOAuthStateClaims,
 } from "@workspace/cloudflare-integration";
 import {
@@ -115,16 +116,33 @@ async function findConnection(userId: string) {
   return connection;
 }
 
-async function accessTokenFor(userId: string): Promise<string> {
-  requireConfiguration();
-  const connection = await findConnection(userId);
-  if (!connection) throw Object.assign(new Error("Cloudflare connection not found"), { status: 404 });
-  let accessToken = await decryptToken(connection.encryptedAccessToken, oauthEnv());
-  if (connection.accessExpiresAt.getTime() <= Date.now() + 60_000) {
-    if (!connection.encryptedRefreshToken) throw Object.assign(new Error("Cloudflare connection expired"), { status: 401 });
-    const refreshToken = await decryptToken(connection.encryptedRefreshToken, oauthEnv());
-    const refreshed = await refreshCloudflareToken(refreshToken, oauthEnv());
-    accessToken = refreshed.access_token;
+// Cloudflare rotates the refresh token on every exchange, so two refreshes for
+// the same connection running at once can leave the stored token unusable and
+// silently disconnect the account. Share one refresh per connection.
+const refreshesInFlight = new Map<string, Promise<string>>();
+
+function reconnectRequired(): Error {
+  return Object.assign(new Error("Cloudflare access expired. Reconnect Cloudflare."), { status: 401 });
+}
+
+async function refreshConnectionToken(connection: {
+  id: string;
+  encryptedAccessToken: string;
+  encryptedRefreshToken: string | null;
+  scopes: string[];
+}): Promise<string> {
+  if (!connection.encryptedRefreshToken) throw reconnectRequired();
+  const pending = refreshesInFlight.get(connection.id);
+  if (pending) return pending;
+
+  const task = (async () => {
+    let refreshed;
+    try {
+      const refreshToken = await decryptToken(connection.encryptedRefreshToken!, oauthEnv());
+      refreshed = await refreshCloudflareToken(refreshToken, oauthEnv());
+    } catch {
+      throw reconnectRequired();
+    }
     await db.update(cloudflareConnectionsTable).set({
       encryptedAccessToken: await encryptToken(refreshed.access_token, oauthEnv()),
       encryptedRefreshToken: refreshed.refresh_token
@@ -134,8 +152,25 @@ async function accessTokenFor(userId: string): Promise<string> {
       scopes: refreshed.scope?.split(/\s+/).filter(Boolean) ?? connection.scopes,
       updatedAt: new Date(),
     }).where(eq(cloudflareConnectionsTable.id, connection.id));
+    return refreshed.access_token;
+  })();
+
+  refreshesInFlight.set(connection.id, task);
+  try {
+    return await task;
+  } finally {
+    refreshesInFlight.delete(connection.id);
   }
-  return accessToken;
+}
+
+async function accessTokenFor(userId: string): Promise<string> {
+  requireConfiguration();
+  const connection = await findConnection(userId);
+  if (!connection) throw Object.assign(new Error("Cloudflare connection not found"), { status: 404 });
+  if (tokenRefreshDue(connection.accessExpiresAt.getTime())) {
+    return refreshConnectionToken(connection);
+  }
+  return decryptToken(connection.encryptedAccessToken, oauthEnv());
 }
 
 async function ownedDomain(req: Request, userId: string) {
@@ -326,13 +361,30 @@ router.post("/v1/cloudflare/connect", guarded(async (req, res) => {
   res.json({ authorizationUrl });
 }));
 
+// Reports what actually works, not just whether a row exists: a stored
+// connection whose token can no longer be renewed is reported as needing a
+// reconnect, so the dashboard never shows a dead connection as connected.
 router.get("/v1/cloudflare/connection", guarded(async (req, res) => {
-  const connection = await findConnection((req as AuthRequest).userId!);
-  res.json({
-    connected: Boolean(connection),
-    expiresAt: connection?.accessExpiresAt.toISOString() ?? null,
-    scopes: connection?.scopes ?? [],
-  });
+  const userId = (req as AuthRequest).userId!;
+  const connection = await findConnection(userId);
+  if (!connection) {
+    res.json({ connected: false, needsReconnect: false, expiresAt: null, scopes: [] });
+    return;
+  }
+  const details = {
+    expiresAt: connection.accessExpiresAt.toISOString(),
+    scopes: connection.scopes ?? [],
+  };
+  if (!isCloudflareOAuthConfigured(oauthEnv()) || !oauthStateSecret()) {
+    res.json({ connected: false, needsReconnect: true, ...details });
+    return;
+  }
+  try {
+    await accessTokenFor(userId);
+    res.json({ connected: true, needsReconnect: false, ...details });
+  } catch {
+    res.json({ connected: false, needsReconnect: true, ...details });
+  }
 }));
 
 router.delete("/v1/cloudflare/connection", guarded(async (req, res) => {

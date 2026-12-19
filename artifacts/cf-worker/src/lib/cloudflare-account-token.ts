@@ -6,6 +6,7 @@ import {
   getEncryptionKeyBytes,
   isCloudflareOAuthConfigured,
   refreshCloudflareToken,
+  tokenRefreshDue,
   type CloudflareTokenResponse,
   type OAuthEnvironment,
 } from "@workspace/cloudflare-integration";
@@ -48,7 +49,7 @@ export async function getCloudflareOrganizationAccessToken(
   if (!Number.isFinite(expiresAt)) {
     throw new CloudflareRequestError("Cloudflare connection is invalid. Reconnect Cloudflare.", 401);
   }
-  if (expiresAt <= Date.now() + 60_000) {
+  if (tokenRefreshDue(expiresAt)) {
     if (!connection.encrypted_refresh_token) {
       throw new CloudflareRequestError("Cloudflare access expired. Reconnect Cloudflare.", 401);
     }
@@ -89,7 +90,7 @@ export async function getCloudflareUserAccessToken(
   if (!Number.isFinite(expiresAt)) {
     throw new CloudflareRequestError("Cloudflare connection is invalid. Reconnect Cloudflare.", 401);
   }
-  if (expiresAt <= Date.now() + 60_000) {
+  if (tokenRefreshDue(expiresAt)) {
     if (!connection.encrypted_refresh_token) {
       throw new CloudflareRequestError("Cloudflare access expired. Reconnect Cloudflare.", 401);
     }

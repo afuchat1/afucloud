@@ -27,6 +27,18 @@ export interface OAuthEnvironment {
   CLOUDFLARE_TOKEN_ENCRYPTION_KEY?: string;
 }
 
+/**
+ * Access tokens are refreshed this long before they expire. Cloudflare access
+ * tokens last 15 minutes, so a five-minute margin means a scheduled refresh
+ * always renews the token before any request can find it expired.
+ */
+export const CLOUDFLARE_TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
+
+/** True when a stored access token is close enough to expiry to refresh now. */
+export function tokenRefreshDue(expiresAtMs: number, now = Date.now()): boolean {
+  return !Number.isFinite(expiresAtMs) || expiresAtMs - now <= CLOUDFLARE_TOKEN_REFRESH_MARGIN_MS;
+}
+
 export interface CloudflareTokenResponse {
   access_token: string;
   refresh_token?: string;
