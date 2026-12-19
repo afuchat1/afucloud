@@ -3,6 +3,7 @@ import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { getCloudflareUserAccessToken } from "../lib/cloudflare-account-token";
+import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
 import {
   addPagesDomain,
   createPagesDeployment,
@@ -674,8 +675,24 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
 hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
+    const userId = c.get("userId");
+    const connection = await db.getCloudflareConnection(userId);
+    const missingScopes = missingHostingScopes(connection?.scopes);
+    if (connection && missingScopes.length > 0) {
+      return c.json({
+        error: "This Cloudflare connection was authorized before Pages access was added. Reconnect Cloudflare to grant Pages and account access.",
+        reconnectRequired: true,
+        missingScopes,
+      }, 409);
+    }
+    const token = await getCloudflareUserAccessToken(db, userId, c.env);
     const accounts = await listCloudflareAccounts(token);
+    if (accounts.length === 0) {
+      return c.json({
+        error: "No Cloudflare account is available to the connected user. Reconnect Cloudflare and approve account access.",
+        reconnectRequired: true,
+      }, 409);
+    }
     return c.json(accounts.map((account: CloudflareAccount) => ({
       id: account.id,
       name: account.name,

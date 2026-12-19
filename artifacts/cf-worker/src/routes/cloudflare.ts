@@ -196,8 +196,11 @@ cloudflare.get("/callback", async c => {
   const returnOrigin = validReturnOrigin(claims?.returnOrigin ?? undefined, c.env);
   if (!claims || !returnOrigin) return c.text("Cloudflare authorization state is invalid or expired.", 400);
 
+  const returnPath = claims?.returnPath && /^\/(?!\/)[A-Za-z0-9\-._~/]*$/.test(claims.returnPath)
+    ? claims.returnPath
+    : "/domains";
   const redirect = (result: string) => {
-    const destination = new URL("/domains", returnOrigin);
+    const destination = new URL(returnPath, returnOrigin);
     destination.searchParams.set("cloudflare", result);
     return c.redirect(destination.toString(), 302);
   };
@@ -259,8 +262,12 @@ cloudflare.post("/connect", requireAuth, requireAccountAuth, async c => {
     const settings = oauthConfiguration(c.env);
     const origin = validReturnOrigin(CLOUDFLARE_DASHBOARD_ORIGIN, c.env);
     if (!origin) return c.json({ error: "Open Cloudflare authorization from the AfuCloud dashboard" }, 400);
+    const body = await c.req.json().catch(() => ({})) as { returnPath?: unknown };
+    const returnPath = typeof body?.returnPath === "string" && /^\/(?!\/)[A-Za-z0-9\-._~/]*$/.test(body.returnPath)
+      ? body.returnPath
+      : "/domains";
     const secret = oauthStateSecret(c.env);
-    const state = await createOAuthState(c.get("userId"), secret, origin);
+    const state = await createOAuthState(c.get("userId"), secret, origin, returnPath);
     const pkce = await createPkcePairForState(state, secret);
     return c.json({
       authorizationUrl: createCloudflareAuthorizationUrl({
