@@ -593,6 +593,32 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
+    // ── AfuChat plans (read-only, public schema) ────────────────────────────
+    // One AfuChat subscription covers every Afu product, so AfuCloud reads the
+    // plan catalog and the user's active plan instead of selling its own.
+    async getAfuchatPlans() {
+      const r = await request(
+        "/subscription_plans?select=id,name,description,acoin_price,duration_days,features,tier&is_active=eq.true&order=acoin_price.asc",
+        "GET",
+        undefined,
+        undefined,
+        "public",
+      );
+      if (!r.ok) throw new Error(`AfuChat plans lookup failed: HTTP ${r.status}`);
+      return await r.json() as any[];
+    },
+    async getAfuchatSubscriptions(userId: string) {
+      const now = encodeURIComponent(new Date().toISOString());
+      const r = await request(
+        `/user_subscriptions?user_id=eq.${encodeURIComponent(userId)}&is_active=eq.true&expires_at=gt.${now}&select=plan_id,started_at,expires_at&order=expires_at.desc`,
+        "GET",
+        undefined,
+        undefined,
+        "public",
+      );
+      if (!r.ok) throw new Error(`AfuChat subscription lookup failed: HTTP ${r.status}`);
+      return await r.json() as any[];
+    },
     async getApiKeyCountForUser(userId: string) {
       const projects = await fetchAllRows<{ id: string }>(
         `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,

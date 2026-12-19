@@ -1,5 +1,15 @@
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
+import {
+  AFUCLOUD_PLAN_LIMITS,
+  AFUCLOUD_PLAN_NAMES,
+  ECOSYSTEM_PRODUCTS,
+  FALLBACK_AFUCHAT_PLANS,
+  ecosystemPlan,
+  planKeyForRank,
+  tierRank,
+  type AfuchatPlanRow,
+} from "./ecosystem-plans";
 
 type Db = ReturnType<typeof createDbClient>;
 export type TierKey = "free" | "pro" | "business";
@@ -382,10 +392,64 @@ export async function resolveSubscription(db: Db, env: Env, userId: string): Pro
   );
 }
 
+async function subscriptionForEntitlements(db: Db, env: Env, userId: string) {
+  // Without Whop credentials the stored row is the last verified state.
+  if (!whopConfigured(env)) return db.getBillingSubscription(userId).catch(() => null);
+  return resolveSubscription(db, env, userId);
+}
+
+/**
+ * The single subscription a user holds across AfuChat, Engagera AI and
+ * AfuCloud. AfuChat's plans are the source of truth and are read read-only;
+ * AfuCloud adds its own features and quotas to each of them.
+ */
+export async function getEcosystemSummary(db: Db, userId: string) {
+  const [planRows, subscriptions] = await Promise.all([
+    db.getAfuchatPlans().catch(() => [] as AfuchatPlanRow[]),
+    db.getAfuchatSubscriptions(userId).catch(() => [] as any[]),
+  ]);
+  const rows: AfuchatPlanRow[] = planRows.length > 0 ? planRows : FALLBACK_AFUCHAT_PLANS;
+
+  let best: { row: AfuchatPlanRow; subscription: any } | null = null;
+  for (const subscription of subscriptions) {
+    const row = rows.find(candidate => candidate.id === subscription.plan_id);
+    if (!row) continue;
+    if (!best || tierRank(row.tier) > tierRank(best.row.tier)) best = { row, subscription };
+  }
+
+  return {
+    products: ECOSYSTEM_PRODUCTS,
+    plans: rows.map(ecosystemPlan),
+    subscription: best ? {
+      planKey: ecosystemPlan(best.row).key,
+      name: best.row.name,
+      tier: best.row.tier,
+      status: "active",
+      startedAt: best.subscription.started_at ?? null,
+      expiresAt: best.subscription.expires_at ?? null,
+      source: "afuchat",
+      covers: ECOSYSTEM_PRODUCTS.map(product => product.key),
+    } : null,
+    upgradeUrl: "https://www.afuchat.com",
+  };
+}
+
 export async function getEntitlements(db: Db, env: Env, userId: string) {
-  const subscription = await resolveSubscription(db, env, userId);
-  const tierKey = hasPaidAccess(subscription?.status) ? subscription.tier_key : "free";
-  return { subscription, tier: tierForKey(tierKey), tierKey };
+  const [subscription, ecosystem] = await Promise.all([
+    subscriptionForEntitlements(db, env, userId),
+    getEcosystemSummary(db, userId).catch(() => null),
+  ]);
+  // Whop plans stay honoured for existing subscribers; the highest of the two
+  // wins so one AfuChat plan never lowers an AfuCloud subscription.
+  const whopTierKey = hasPaidAccess(subscription?.status) ? subscription.tier_key : "free";
+  const rank = Math.max(tierRank(whopTierKey), tierRank(ecosystem?.subscription?.tier));
+  const tierKey = planKeyForRank(rank);
+  return {
+    subscription,
+    ecosystem,
+    tierKey,
+    tier: { key: tierKey, name: AFUCLOUD_PLAN_NAMES[tierKey], limits: AFUCLOUD_PLAN_LIMITS[tierKey] },
+  };
 }
 
 export function publicSubscription(subscription: any | null) {

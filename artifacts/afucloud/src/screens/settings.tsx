@@ -28,8 +28,33 @@ type BillingPlan = {
   };
 };
 
+type EcosystemPlan = {
+  key: 'standard' | 'pro' | 'platinum';
+  tier: string | null;
+  name: string;
+  description: string;
+  acoinPrice: number;
+  durationDays: number;
+  afuchatFeatures: string[];
+  afucloudFeatures: string[];
+  features: string[];
+  limits: BillingPlan['limits'];
+  products: string[];
+};
+
+type EcosystemSubscription = {
+  planKey: EcosystemPlan['key'];
+  name: string;
+  tier: string | null;
+  status: string;
+  startedAt: string | null;
+  expiresAt: string | null;
+  source: string;
+  covers: string[];
+};
+
 type BillingSummary = {
-  currentTier: BillingPlan['key'];
+  currentTier: string;
   subscription: null | {
     tierKey: Exclude<BillingPlan['key'], 'free'>;
     status: string;
@@ -45,6 +70,12 @@ type BillingSummary = {
     apiKeys: number;
   };
   plans: BillingPlan[];
+  ecosystem: null | {
+    products: { key: string; name: string }[];
+    plans: EcosystemPlan[];
+    subscription: EcosystemSubscription | null;
+    upgradeUrl: string;
+  };
 };
 
 type SignIn = {
@@ -57,7 +88,7 @@ type SignIn = {
   current: boolean;
 };
 
-function billingLimitLabel(plan: BillingPlan): string[] {
+function billingLimitLabel(plan: { limits: BillingPlan['limits'] }): string[] {
   return [
     `${plan.limits.projects} projects`,
     `${plan.limits.storageContainers} storage containers`,
@@ -126,8 +157,7 @@ export default function SettingsPage() {
       const checkoutFailed = summary?.subscription?.status === 'checkout_failed';
       return withinBillingReturnWindow
         && !checkoutFailed
-        && summary?.currentTier !== 'pro'
-        && summary?.currentTier !== 'business'
+        && !['standard', 'pro', 'platinum', 'business'].includes(summary?.currentTier ?? '')
         ? 5_000
         : false;
     },
@@ -168,7 +198,10 @@ export default function SettingsPage() {
   const pendingPlan = pendingSubscription
     ? billingQuery.data?.plans.find((plan: BillingPlan) => plan.key === pendingSubscription.tierKey)
     : null;
-  const currentPlan = billingQuery.data?.plans.find((plan: BillingPlan) => plan.key === billingQuery.data?.currentTier);
+  const ecosystem = billingQuery.data?.ecosystem ?? null;
+  const ecosystemSubscription = ecosystem?.subscription ?? null;
+  const currentPlan = ecosystem?.plans.find(plan => plan.key === billingQuery.data?.currentTier)
+    ?? billingQuery.data?.plans.find(plan => plan.key === billingQuery.data?.currentTier);
   const selectedOfferPlan = billingQuery.data?.plans.find((plan: BillingPlan) => plan.key === offerPlanKey);
   const checkoutMutation = useMutation({
     mutationFn: (planKey: Exclude<BillingPlan['key'], 'free'>) =>
@@ -305,7 +338,7 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">Subscription</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">Plans are billed monthly through Whop.</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">One subscription covers AfuChat, Engagera AI and AfuCloud.</p>
                 </div>
               </div>
               <Button
@@ -339,7 +372,7 @@ export default function SettingsPage() {
                       <p className="mt-1 text-lg font-semibold text-foreground">
                         {pendingSubscription
                           ? pendingPlan?.name ?? 'Paid plan'
-                          : currentPlan?.name ?? 'Free'}
+                          : ecosystemSubscription?.name ?? currentPlan?.name ?? 'Free'}
                       </p>
                     </div>
                     <div className="text-right">
@@ -355,6 +388,14 @@ export default function SettingsPage() {
                       {billingQuery.data.subscription?.currentPeriodEnd && !pendingSubscription && (
                         <p className="mt-1 text-xs text-muted-foreground">
                           Current period ends {new Date(billingQuery.data.subscription.currentPeriodEnd).toLocaleDateString()}
+                        </p>
+                      )}
+                      {ecosystemSubscription && !pendingSubscription && (
+                        <p className="mt-1 text-xs font-medium text-primary">
+                          Covers AfuChat, Engagera AI and AfuCloud
+                          {ecosystemSubscription.expiresAt
+                            ? ` · active until ${new Date(ecosystemSubscription.expiresAt).toLocaleDateString()}`
+                            : ''}
                         </p>
                       )}
                     </div>
@@ -416,68 +457,78 @@ export default function SettingsPage() {
                   </p>
                 )}
 
-                {!pendingSubscription && !waitingForCheckoutVerification && billingQuery.data.currentTier === 'free' && <div className="grid gap-3 md:grid-cols-2">
-                  {billingQuery.data.plans
-                    .filter((plan: BillingPlan) => plan.key !== billingQuery.data?.currentTier)
-                    .map((plan: BillingPlan) => {
-                      const hasPaidPlan = billingQuery.data?.currentTier !== 'free';
-                      const canStartCheckout = plan.key !== 'free'
-                        && !hasPaidPlan
-                        && billingQuery.data?.checkoutConfigured
-                        && !checkoutMutation.isPending;
-
-                      return (
-                        <div
-                          key={plan.key}
-                          className="flex flex-col rounded-lg border border-border p-4"
-                        >
-                          <div className="flex items-start justify-between gap-2">
+                {!pendingSubscription && !waitingForCheckoutVerification && ecosystem && ecosystem.plans.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-foreground">One subscription, every Afu product</p>
+                      <p className="text-xs text-muted-foreground">AfuChat · Engagera AI · AfuCloud</p>
+                    </div>
+                    {ecosystemSubscription ? (
+                      <p className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-foreground">
+                        Your {ecosystemSubscription.name} plan is active
+                        {ecosystemSubscription.expiresAt
+                          ? ` until ${new Date(ecosystemSubscription.expiresAt).toLocaleDateString()}`
+                          : ''}
+                        {' '}and covers AfuChat, Engagera AI and AfuCloud.
+                      </p>
+                    ) : (
+                      <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+                        No active AfuChat plan yet. Upgrade once in AfuChat and the same plan unlocks premium features here and in Engagera AI.
+                      </p>
+                    )}
+                    <div className="grid gap-3 md:grid-cols-3">
+                      {ecosystem.plans.map(plan => {
+                        const isCurrent = ecosystemSubscription?.planKey === plan.key;
+                        return (
+                          <div
+                            key={plan.key}
+                            className={`flex flex-col rounded-lg border p-4 ${isCurrent ? 'border-primary ring-1 ring-primary/20' : 'border-border'}`}
+                          >
                             <h3 className="text-sm font-semibold text-foreground">{plan.name}</h3>
+                            <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
+                              {plan.acoinPrice.toLocaleString()}
+                              <span className="ml-1 text-xs font-normal text-muted-foreground">
+                                ACoins / {plan.durationDays} days
+                              </span>
+                            </p>
+                            <p className="mt-1 min-h-10 text-xs leading-5 text-muted-foreground">{plan.description}</p>
+                            <ul className="my-4 space-y-2 text-xs text-muted-foreground">
+                              {plan.afucloudFeatures.map(feature => (
+                                <li key={feature} className="flex items-center gap-2">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
+                                  {feature}
+                                </li>
+                              ))}
+                            </ul>
+                            <details className="mb-3 flex-1 text-xs text-muted-foreground">
+                              <summary className="cursor-pointer font-medium text-foreground">
+                                AfuChat {plan.name} features
+                              </summary>
+                              <ul className="mt-2 space-y-1">
+                                {plan.afuchatFeatures.map(feature => <li key={feature}>{feature}</li>)}
+                              </ul>
+                            </details>
+                            {isCurrent ? (
+                              <Button type="button" variant="outline" disabled className="w-full">
+                                Current plan
+                              </Button>
+                            ) : (
+                              <a href={ecosystem.upgradeUrl} target="_blank" rel="noreferrer">
+                                <Button
+                                  type="button"
+                                  variant={plan.key === 'pro' ? 'default' : 'outline'}
+                                  className="w-full"
+                                >
+                                  Upgrade in AfuChat
+                                </Button>
+                              </a>
+                            )}
                           </div>
-                          <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
-                            {plan.monthlyPriceUsd === 0 ? 'Free' : `$${plan.monthlyPriceUsd}`}
-                            {plan.monthlyPriceUsd > 0 && <span className="text-xs font-normal text-muted-foreground"> / month</span>}
-                          </p>
-                          {plan.key !== 'free' && (
-                            <p className="mt-1 text-xs font-medium text-primary">Includes a 7-day free trial</p>
-                          )}
-                          <p className="mt-1 min-h-10 text-xs leading-5 text-muted-foreground">{plan.description}</p>
-                          <ul className="my-4 flex-1 space-y-2 text-xs text-muted-foreground">
-                            {billingLimitLabel(plan).map(limit => (
-                              <li key={limit} className="flex items-center gap-2">
-                                <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
-                                {limit}
-                              </li>
-                            ))}
-                          </ul>
-                          {plan.key === 'free' ? (
-                            <Button type="button" variant="outline" disabled className="w-full">
-                              Included
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant={plan.key === 'pro' ? 'default' : 'outline'}
-                              className="w-full"
-                              disabled={!canStartCheckout}
-                              onClick={() => {
-                                setOfferCodeCopied(false);
-                                setOfferPlanKey(plan.key as 'pro' | 'business');
-                              }}
-                            >
-                              {checkoutMutation.isPending && checkoutMutation.variables === plan.key
-                                ? 'Opening checkout…'
-                                : hasPaidPlan
-                                  ? 'Manage current plan first'
-                                  : !billingQuery.data?.checkoutConfigured
-                                    ? 'Checkout unavailable'
-                                    : `Choose ${plan.name}`}
-                            </Button>
-                          )}
-                        </div>
-                      );
-                    })}
-                </div>}
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </section>
