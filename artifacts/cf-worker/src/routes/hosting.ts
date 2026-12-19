@@ -258,6 +258,18 @@ function detectFramework(packageJsonText: string | null): Framework {
   return "static";
 }
 
+/**
+ * Cloudflare Pages publishes the repository as-is when a project has no build
+ * command, which serves raw framework source instead of a built site. Fill in
+ * the standard commands for a detected framework when none were supplied.
+ */
+const frameworkBuildDefaults: Record<string, { install: string; build: string; output?: string }> = {
+  vite: { install: "npm install", build: "npm run build", output: "dist" },
+  react: { install: "npm install", build: "npm run build", output: "build" },
+  vue: { install: "npm install", build: "npm run build", output: "dist" },
+  nextjs: { install: "npm install", build: "npm run build", output: "out" },
+};
+
 function validCommitSha(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{40,64}$/i.test(value);
 }
@@ -829,6 +841,11 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       resolvedOutputDirectory ??= "out";
     }
 
+    const defaults = frameworkBuildDefaults[detectedFramework];
+    const resolvedInstallCommand = installCommand ?? defaults?.install ?? null;
+    const resolvedBuildCommand = buildCommand ?? defaults?.build ?? null;
+    resolvedOutputDirectory ??= defaults?.output ?? null;
+
     providerProjectName = projectSlug(name, organizationId);
     const providerProject = await createPagesProject(accessToken, {
       accountId: providerAccountId,
@@ -839,8 +856,8 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       repositoryId: String(repository.id),
       productionBranch,
       rootDirectory,
-      installCommand,
-      buildCommand,
+      installCommand: resolvedInstallCommand,
+      buildCommand: resolvedBuildCommand,
       outputDirectory: resolvedOutputDirectory,
       previewsEnabled: previewDeploymentsEnabled,
     });
@@ -861,8 +878,8 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       runtime: "static",
       provider: "cloudflare_pages",
       provider_account_id: providerAccountId,
-      install_command: installCommand,
-      build_command: buildCommand,
+      install_command: resolvedInstallCommand,
+      build_command: resolvedBuildCommand,
       output_directory: resolvedOutputDirectory,
       run_command: null,
       preview_deployments_enabled: previewDeploymentsEnabled,

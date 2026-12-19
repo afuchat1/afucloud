@@ -95,7 +95,7 @@ export default function HostingPage() {
   const [branch, setBranch] = useState('');
   const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
-  const [activeProject, setActiveProject] = useState<HostingProject | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
   const [deleteTarget, setDeleteTarget] = useState<HostingProject | null>(null);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
@@ -276,6 +276,9 @@ export default function HostingPage() {
   };
 
   const projects = projectsQuery.data ?? [];
+  // Resolve the open site from the live list so its status keeps updating while
+  // the panel is open instead of freezing at the moment it was opened.
+  const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const configured = installationsQuery.data?.configured !== false;
   const busyProjectId = deployMutation.isPending ? deployMutation.variables : undefined;
 
