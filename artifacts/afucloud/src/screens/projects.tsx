@@ -11,7 +11,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { formatBytes, formatDate } from '@/lib/utils';
-import { Plus, FolderOpen, ArrowRight, Database, Calendar } from 'lucide-react';
+import { draftProject, type ProjectDraft } from '@/lib/ai-client';
+import { Plus, FolderOpen, ArrowRight, Database, Calendar, Loader2, Sparkles } from 'lucide-react';
 
 export default function ProjectsPage() {
   const queryClient = useQueryClient();
@@ -19,6 +20,28 @@ export default function ProjectsPage() {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [idea, setIdea] = useState('');
+  const [drafting, setDrafting] = useState(false);
+  const [draft, setDraft] = useState<ProjectDraft | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  // Turns a one-line idea into a filled-in project draft; the user can still
+  // edit every field before creating the project.
+  async function handleDraft() {
+    if (idea.trim().length < 4 || drafting) return;
+    setDrafting(true);
+    setDraftError(null);
+    try {
+      const result = await draftProject(idea.trim());
+      setDraft(result);
+      setName(result.name);
+      setDescription(result.description);
+    } catch (error) {
+      setDraftError((error as Error).message);
+    } finally {
+      setDrafting(false);
+    }
+  }
 
   const { data: projects, isLoading } = useListProjects();
   const createMutation = useCreateProject();
@@ -38,6 +61,8 @@ export default function ProjectsPage() {
           setOpen(false);
           setName('');
           setDescription('');
+          setIdea('');
+          setDraft(null);
         },
         onError: (error) => {
           toast({
@@ -69,6 +94,50 @@ export default function ProjectsPage() {
                 <DialogTitle>Create New Project</DialogTitle>
               </DialogHeader>
               <form onSubmit={handleCreate} className="space-y-4">
+                <div className="space-y-2 rounded-md border border-border bg-muted/30 p-3">
+                  <Label htmlFor="project-idea" className="flex items-center gap-1.5 text-xs font-medium">
+                    <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    Start with an idea
+                  </Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="project-idea"
+                      placeholder="A recipe blog for busy parents"
+                      value={idea}
+                      onChange={(e) => setIdea(e.target.value)}
+                      data-testid="input-project-idea"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleDraft}
+                      disabled={drafting || idea.trim().length < 4}
+                      className="gap-1.5"
+                      data-testid="button-project-draft"
+                    >
+                      {drafting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                      {drafting ? 'Drafting…' : 'Draft'}
+                    </Button>
+                  </div>
+                  {draftError && <p className="text-xs text-destructive">{draftError}</p>}
+                  {draft && (
+                    <div className="space-y-1.5" data-testid="project-draft">
+                      {draft.tagline && <p className="text-xs text-muted-foreground">{draft.tagline}</p>}
+                      {draft.features.length > 0 && (
+                        <ul className="flex flex-wrap gap-1.5">
+                          {draft.features.map((feature) => (
+                            <li key={feature} className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
+                              {feature}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {draft.stack.length > 0 && (
+                        <p className="text-[11px] text-muted-foreground">Suggested stack: {draft.stack.join(' · ')}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <div className="space-y-2">
                   <Label htmlFor="project-name">Project Name</Label>
                   <Input

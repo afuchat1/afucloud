@@ -44,6 +44,8 @@ export interface Env {
   GITHUB_APP_CLIENT_SECRET?: string;
   GITHUB_WEBHOOK_SECRET?: string;
   HOSTING_ENCRYPTION_KEY?: string;
+  // Engagera API key (eng_...), used by the Copilot, Deploy Doctor and project starter.
+  ENGAGERA_API_KEY?: string;
 
   // Bindings
   IMAGES_BUCKET: R2Bucket;

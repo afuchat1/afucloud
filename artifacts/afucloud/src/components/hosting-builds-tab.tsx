@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/utils';
 import { hostingFetch, deploymentStatusLabel, isDeploymentActive, statusStyles } from '@/lib/hosting-client';
 import type { HostingDeployment } from '@/components/hosting-project-panel';
-import { AlertCircle, Check, Loader2, RefreshCw, Terminal } from 'lucide-react';
+import { diagnoseDeployment, type DeployDiagnosis } from '@/lib/ai-client';
+import { AlertCircle, Check, Loader2, RefreshCw, Sparkles, Terminal } from 'lucide-react';
 
 type DeploymentLog = {
   sequence: number;
@@ -103,6 +104,32 @@ export function HostingBuildsTab({
 }: Props) {
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const active = isDeploymentActive(selected?.status);
+  const [diagnosis, setDiagnosis] = useState<DeployDiagnosis | null>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
+
+  // A diagnosis belongs to one deployment; switching deployments clears it.
+  useEffect(() => {
+    setDiagnosis(null);
+    setDiagnosisError(null);
+    setDiagnosing(false);
+  }, [selected?.id]);
+
+  const failed = selected?.status === 'failed' || selected?.status === 'failure';
+  const canDiagnose = Boolean(selected) && (failed || Boolean(selected?.errorMessage));
+
+  async function runDiagnosis() {
+    if (!selected || diagnosing) return;
+    setDiagnosing(true);
+    setDiagnosisError(null);
+    try {
+      setDiagnosis(await diagnoseDeployment(selected.id));
+    } catch (diagnosisFailure) {
+      setDiagnosisError((diagnosisFailure as Error).message);
+    } finally {
+      setDiagnosing(false);
+    }
+  }
 
   const logsQuery = useQuery({
     queryKey: ['hosting', 'logs', selected?.id],
@@ -224,6 +251,50 @@ export function HostingBuildsTab({
                   <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
                     {selected.errorMessage}
                   </p>
+                )}
+
+                {canDiagnose && (
+                  <div className="rounded-md border border-border bg-card p-3" data-testid="deploy-doctor">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="h-4 w-4 text-primary" />
+                        <h4 className="text-sm font-medium">AI Deploy Doctor</h4>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5"
+                        onClick={runDiagnosis}
+                        disabled={diagnosing}
+                        data-testid="button-deploy-doctor"
+                      >
+                        {diagnosing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                        {diagnosing ? 'Diagnosing…' : diagnosis ? 'Diagnose again' : 'Diagnose this build'}
+                      </Button>
+                    </div>
+                    {diagnosisError && <p className="mt-2 text-xs text-destructive">{diagnosisError}</p>}
+                    {diagnosis ? (
+                      <div className="mt-3 space-y-2" data-testid="deploy-doctor-result">
+                        {diagnosis.cause && (
+                          <p className="text-sm font-medium text-foreground">{diagnosis.cause}</p>
+                        )}
+                        <p className="text-sm text-muted-foreground">{diagnosis.explanation}</p>
+                        {diagnosis.fixes.length > 0 && (
+                          <ol className="list-decimal space-y-1 pl-5 text-sm text-foreground">
+                            {diagnosis.fixes.map((fix, index) => (
+                              <li key={`${index}-${fix}`}>{fix}</li>
+                            ))}
+                          </ol>
+                        )}
+                      </div>
+                    ) : (
+                      !diagnosing && (
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          Reads the build log and names the most likely cause with the exact fix.
+                        </p>
+                      )
+                    )}
+                  </div>
                 )}
               </div>
 

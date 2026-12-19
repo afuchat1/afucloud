@@ -21,6 +21,7 @@ import domainRegistrationRoutes from "./routes/domain-registrations";
 import billingRoutes from "./routes/billing";
 import hostingRoutes from "./routes/hosting";
 import organizationRoutes from "./routes/organizations";
+import aiRoutes from "./routes/ai";
 import { cloudflareRoutes, cloudflareDnsRoutes } from "./routes/cloudflare";
 import { runScheduledEmailJobs } from "./lib/email-outbox";
 import { runScheduledHostingJobs } from "./lib/hosting-jobs";
@@ -95,6 +96,9 @@ function mountApiRoutes(prefix: string) {
   app.route(`${prefix}/billing`, billingRoutes);
   app.route(`${prefix}/hosting`, hostingRoutes);
   app.route(`${prefix}/organizations`, organizationRoutes);
+  // /v1/ai/* on api.afuchat.com belongs to the Engagera API, so AfuCloud's own
+  // AI surfaces live under /v1/assistant/*.
+  app.route(`${prefix}/assistant`, aiRoutes);
   app.route(`${prefix}/storage-containers`, storageContainerRoutes);
 
   // Images: /{prefix}/projects/:projectId/images/*

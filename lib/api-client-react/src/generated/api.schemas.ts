@@ -53,8 +53,9 @@ export type BillingSummaryCurrentTier = typeof BillingSummaryCurrentTier[keyof t
 
 export const BillingSummaryCurrentTier = {
   free: 'free',
+  standard: 'standard',
   pro: 'pro',
-  business: 'business',
+  platinum: 'platinum',
 } as const;
 
 export type BillingSummaryUsage = {
@@ -63,12 +64,72 @@ export type BillingSummaryUsage = {
   apiKeys: number;
 };
 
+export type EcosystemProduct = {
+  key: string;
+  name: string;
+};
+
+export type EcosystemPlanKey = typeof EcosystemPlanKey[keyof typeof EcosystemPlanKey];
+
+
+export const EcosystemPlanKey = {
+  standard: 'standard',
+  pro: 'pro',
+  platinum: 'platinum',
+} as const;
+
+export type EcosystemPlan = {
+  key: EcosystemPlanKey;
+  /** @nullable */
+  tier: string | null;
+  name: string;
+  description: string;
+  acoinPrice: number;
+  durationDays: number;
+  afuchatFeatures: string[];
+  afucloudFeatures: string[];
+  features: string[];
+  limits: BillingPlanLimits;
+  products: string[];
+};
+
+export type EcosystemSubscriptionPlanKey = typeof EcosystemSubscriptionPlanKey[keyof typeof EcosystemSubscriptionPlanKey];
+
+
+export const EcosystemSubscriptionPlanKey = {
+  standard: 'standard',
+  pro: 'pro',
+  platinum: 'platinum',
+} as const;
+
+export type EcosystemSubscription = {
+  planKey: EcosystemSubscriptionPlanKey;
+  name: string;
+  /** @nullable */
+  tier: string | null;
+  status: string;
+  /** @nullable */
+  startedAt: string | null;
+  /** @nullable */
+  expiresAt: string | null;
+  source: string;
+  covers: string[];
+};
+
+export type EcosystemSummary = {
+  products: EcosystemProduct[];
+  plans: EcosystemPlan[];
+  subscription: EcosystemSubscription | null;
+  upgradeUrl: string;
+};
+
 export interface BillingSummary {
   currentTier: BillingSummaryCurrentTier;
   subscription: BillingSubscription | null;
   checkoutConfigured: boolean;
   usage: BillingSummaryUsage;
   plans: BillingPlan[];
+  ecosystem: EcosystemSummary | null;
 }
 
 export type BillingCheckoutInputPlanKey = typeof BillingCheckoutInputPlanKey[keyof typeof BillingCheckoutInputPlanKey];

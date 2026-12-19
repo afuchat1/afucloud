@@ -1,5 +1,5 @@
 import { Link } from '@/lib/navigation';
-import { Image, Database, Globe2, Code2, ArrowRight, Check } from 'lucide-react';
+import { Image, Database, Globe2, Code2, ArrowRight, Check, Sparkles, Stethoscope, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { CompanyFooter } from '@/components/company-footer';
@@ -31,7 +31,7 @@ const plans = [
   {
     key: 'free',
     name: 'Free',
-    price: '$0',
+    price: 'Free',
     period: 'forever',
     trial: null,
     description: 'For trying AfuCloud and small projects.',
@@ -39,25 +39,35 @@ const plans = [
     cta: 'Get started',
   },
   {
+    key: 'standard',
+    name: 'Standard',
+    price: '299 ACoins',
+    period: '/30 days',
+    trial: null,
+    description: 'Essential premium features for casual users.',
+    features: ['All AfuChat Standard features', '5 hosting projects', '10 storage containers', '25 API keys', '50 MB max file size'],
+    cta: 'Upgrade in AfuChat',
+  },
+  {
     key: 'pro',
     name: 'Pro',
-    price: '$12',
-    period: '/month',
-    trial: '7-day free trial',
-    description: 'For individual developers running production projects.',
-    features: ['10 projects', '25 storage containers', '50 API keys', '100 MB max file size'],
-    cta: 'Get started',
+    price: '599 ACoins',
+    period: '/30 days',
+    trial: null,
+    description: 'Enhanced features for active creators.',
+    features: ['All AfuChat Pro features', '15 hosting projects', '30 storage containers', '75 API keys', '100 MB max file size'],
+    cta: 'Upgrade in AfuChat',
     highlight: true,
   },
   {
-    key: 'business',
-    name: 'Business',
-    price: '$39',
-    period: '/month',
-    trial: '7-day free trial',
-    description: 'For teams managing multiple production projects.',
-    features: ['50 projects', '100 storage containers', '250 API keys', '250 MB max file size'],
-    cta: 'Get started',
+    key: 'platinum',
+    name: 'Platinum',
+    price: '2,500 ACoins',
+    period: '/year',
+    trial: null,
+    description: 'Ultimate access with all premium features.',
+    features: ['All AfuChat Platinum features', '50 hosting projects', '100 storage containers', '250 API keys', '250 MB max file size'],
+    cta: 'Upgrade in AfuChat',
   },
 ];
 
@@ -77,6 +87,7 @@ export default function LandingPage() {
           </div>
           <nav className="hidden md:flex items-center gap-6 text-sm text-muted-foreground">
             <a href="#features" className="hover:text-foreground transition-colors">Features</a>
+            <a href="#ai" className="hover:text-foreground transition-colors">AI</a>
             <a href="#api" className="hover:text-foreground transition-colors">API</a>
             <a href="#pricing" className="hover:text-foreground transition-colors">Pricing</a>
             <Link href="/docs" className="hover:text-foreground transition-colors">Docs</Link>
@@ -160,6 +171,48 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* AI built in */}
+      <section id="ai" className="border-y border-border bg-card py-20">
+        <div className="mx-auto max-w-6xl px-6">
+          <div className="mb-14 text-center">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-primary">AI built in</p>
+            <h2 className="mb-3 text-3xl font-bold tracking-tight">An AI teammate on every screen</h2>
+            <p className="mx-auto max-w-xl text-muted-foreground">
+              Running on your own account data, so answers match the projects, deployments and plan you actually have.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            <div className="space-y-3 rounded-xl border border-border bg-background p-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Sparkles className="h-4.5 w-4.5 text-primary" strokeWidth={2} />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">Dashboard Copilot</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Ask about your projects, hosting, limits or what to build next — it already knows your account.
+              </p>
+            </div>
+            <div className="space-y-3 rounded-xl border border-border bg-background p-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Stethoscope className="h-4.5 w-4.5 text-primary" strokeWidth={2} />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">Deploy Doctor</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                When a build fails, it reads the log and names the cause with the exact fix, in plain English.
+              </p>
+            </div>
+            <div className="space-y-3 rounded-xl border border-border bg-background p-6">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Wand2 className="h-4.5 w-4.5 text-primary" strokeWidth={2} />
+              </div>
+              <h3 className="text-sm font-semibold text-foreground">Project starter</h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Describe an idea in one line and get a named project with a description and feature list.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* API docs entry point */}
       <section id="api" className="border-y border-border bg-card py-16">
         <div className="mx-auto max-w-3xl px-6 text-center">
@@ -182,7 +235,7 @@ export default function LandingPage() {
           <h2 className="text-3xl font-bold tracking-tight mb-3">Simple, transparent pricing</h2>
           <p className="text-muted-foreground">Start free. Upgrade whenever you need more resources.</p>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 max-w-4xl mx-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto">
           {plans.map((plan) => (
             <div
               key={plan.name}
@@ -213,32 +266,26 @@ export default function LandingPage() {
                   </li>
                 ))}
               </ul>
-              {canShowAccountActions && (
-                <Link
-                  href={
-                    plan.key === 'free'
-                      ? isSignedIn ? '/dashboard' : '/login'
-                      : isSignedIn
-                        ? `/settings?plan=${plan.key}`
-                        : `/login?plan=${plan.key}`
-                  }
-                >
-                  <Button
-                    className="w-full"
-                    variant={plan.highlight ? 'default' : 'outline'}
-                    size="sm"
-                  >
-                    {isSignedIn
-                      ? plan.key === 'free' ? 'Open dashboard' : `Choose ${plan.name}`
-                      : plan.cta}
+              {plan.key === 'free' ? (
+                canShowAccountActions && (
+                  <Link href={isSignedIn ? '/dashboard' : '/login'}>
+                    <Button className="w-full" variant="outline" size="sm">
+                      {isSignedIn ? 'Open dashboard' : plan.cta}
+                    </Button>
+                  </Link>
+                )
+              ) : (
+                <a href="https://www.afuchat.com" target="_blank" rel="noreferrer">
+                  <Button className="w-full" variant={plan.highlight ? 'default' : 'outline'} size="sm">
+                    {plan.cta}
                   </Button>
-                </Link>
+                </a>
               )}
             </div>
           ))}
         </div>
         <p className="mx-auto mt-5 max-w-2xl text-center text-xs leading-5 text-muted-foreground">
-          Pro and Business are monthly subscriptions; cancel anytime through Whop. Eligible new customers can use afucloud25 for 25% off their first 3 paid monthly charges. Regular plan prices resume afterward.
+          One subscription covers AfuChat, Engagera AI and AfuCloud. Upgrade once in AfuChat with ACoins and the same plan unlocks premium features in every Afu product, including AfuCloud hosting.
         </p>
       </section>
 

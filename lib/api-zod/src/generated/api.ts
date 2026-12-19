@@ -1091,7 +1091,7 @@ export const SubmitDomainRegistrationResponse = zod.object({
  * @summary Get the account billing summary
  */
 export const GetBillingSummaryResponse = zod.object({
-  "currentTier": zod.enum(['free', 'pro', 'business']),
+  "currentTier": zod.enum(['free', 'standard', 'pro', 'platinum']),
   "subscription": zod.union([zod.object({
   "tierKey": zod.enum(['pro', 'business']),
   "status": zod.string(),
@@ -1117,7 +1117,42 @@ export const GetBillingSummaryResponse = zod.object({
   "apiKeys": zod.number(),
   "maxFileSizeBytes": zod.number()
 })
-}))
+})),
+  "ecosystem": zod.union([zod.object({
+  "products": zod.array(zod.object({
+  "key": zod.string(),
+  "name": zod.string()
+})),
+  "plans": zod.array(zod.object({
+  "key": zod.enum(['standard', 'pro', 'platinum']),
+  "tier": zod.string().nullable(),
+  "name": zod.string(),
+  "description": zod.string(),
+  "acoinPrice": zod.number(),
+  "durationDays": zod.number(),
+  "afuchatFeatures": zod.array(zod.string()),
+  "afucloudFeatures": zod.array(zod.string()),
+  "features": zod.array(zod.string()),
+  "limits": zod.object({
+  "projects": zod.number(),
+  "storageContainers": zod.number(),
+  "apiKeys": zod.number(),
+  "maxFileSizeBytes": zod.number()
+}),
+  "products": zod.array(zod.string())
+})),
+  "subscription": zod.union([zod.object({
+  "planKey": zod.enum(['standard', 'pro', 'platinum']),
+  "name": zod.string(),
+  "tier": zod.string().nullable(),
+  "status": zod.string(),
+  "startedAt": zod.coerce.date().nullable(),
+  "expiresAt": zod.coerce.date().nullable(),
+  "source": zod.string(),
+  "covers": zod.array(zod.string())
+}),zod.null()]),
+  "upgradeUrl": zod.string()
+}),zod.null()])
 })
 
 
@@ -1125,7 +1160,7 @@ export const GetBillingSummaryResponse = zod.object({
  * @summary Refresh the subscription status from Whop
  */
 export const SyncBillingSubscriptionResponse = zod.object({
-  "currentTier": zod.enum(['free', 'pro', 'business']),
+  "currentTier": zod.enum(['free', 'standard', 'pro', 'platinum']),
   "subscription": zod.union([zod.object({
   "tierKey": zod.enum(['pro', 'business']),
   "status": zod.string(),
@@ -1151,7 +1186,42 @@ export const SyncBillingSubscriptionResponse = zod.object({
   "apiKeys": zod.number(),
   "maxFileSizeBytes": zod.number()
 })
-}))
+})),
+  "ecosystem": zod.union([zod.object({
+  "products": zod.array(zod.object({
+  "key": zod.string(),
+  "name": zod.string()
+})),
+  "plans": zod.array(zod.object({
+  "key": zod.enum(['standard', 'pro', 'platinum']),
+  "tier": zod.string().nullable(),
+  "name": zod.string(),
+  "description": zod.string(),
+  "acoinPrice": zod.number(),
+  "durationDays": zod.number(),
+  "afuchatFeatures": zod.array(zod.string()),
+  "afucloudFeatures": zod.array(zod.string()),
+  "features": zod.array(zod.string()),
+  "limits": zod.object({
+  "projects": zod.number(),
+  "storageContainers": zod.number(),
+  "apiKeys": zod.number(),
+  "maxFileSizeBytes": zod.number()
+}),
+  "products": zod.array(zod.string())
+})),
+  "subscription": zod.union([zod.object({
+  "planKey": zod.enum(['standard', 'pro', 'platinum']),
+  "name": zod.string(),
+  "tier": zod.string().nullable(),
+  "status": zod.string(),
+  "startedAt": zod.coerce.date().nullable(),
+  "expiresAt": zod.coerce.date().nullable(),
+  "source": zod.string(),
+  "covers": zod.array(zod.string())
+}),zod.null()]),
+  "upgradeUrl": zod.string()
+}),zod.null()])
 })
 
 

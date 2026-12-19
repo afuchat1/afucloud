@@ -39,6 +39,7 @@ async function billingSummary(env: Env, userId: string) {
       apiKeys,
     },
     plans: Object.values(BILLING_TIERS),
+    ecosystem: entitlements.ecosystem,
   };
 }
 
