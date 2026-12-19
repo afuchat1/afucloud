@@ -1,6 +1,6 @@
 import type { DbClient, Env } from "../types";
 import { hashText, randomUrlSafeToken } from "@workspace/hosting-core";
-import { getCloudflareUserAccessToken } from "./cloudflare-account-token";
+import { getCloudflareOrganizationAccessToken } from "./cloudflare-account-token";
 import {
   createPagesDeployment,
   getPagesDeployment,
@@ -76,7 +76,7 @@ export async function processHostingDeploymentById(
     });
   };
 
-  const project = await db.getHostingProject(deployment.project_id, deployment.user_id);
+  const project = await db.getHostingProject(deployment.project_id, deployment.organization_id);
   if (!project) {
     await finish({
       status: "failed",
@@ -95,7 +95,7 @@ export async function processHostingDeploymentById(
     });
     return;
   }
-  const installation = await db.getGithubInstallation(project.github_installation_id, project.user_id);
+  const installation = await db.getGithubInstallation(project.github_installation_id, project.organization_id);
   if (!installation) {
     await finish({
       status: "failed",
@@ -116,7 +116,7 @@ export async function processHostingDeploymentById(
   }
 
   try {
-    const accessToken = await getCloudflareUserAccessToken(db, deployment.user_id, env);
+    const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
     const providerDeployment = await createPagesDeployment(
       accessToken,
       project.provider_account_id,
@@ -173,9 +173,9 @@ export async function processHostingDeploymentById(
   }
 }
 
-async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment: any): Promise<void> {
+export async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment: any): Promise<void> {
   if (deployment.status !== "deploying" || !deployment.provider_deployment_id) return;
-  const project = await db.getHostingProject(deployment.project_id, deployment.user_id);
+  const project = await db.getHostingProject(deployment.project_id, deployment.organization_id);
   if (
     !project ||
     project.provider !== "cloudflare_pages" ||
@@ -184,7 +184,7 @@ async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment:
   ) return;
 
   try {
-    const accessToken = await getCloudflareUserAccessToken(db, deployment.user_id, env);
+    const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
     const providerDeployment = await getPagesDeployment(
       accessToken,
       project.provider_account_id,
@@ -193,7 +193,7 @@ async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment:
     );
     const status = normalizedPagesStatus(providerDeployment);
     if (status === "deploying") return;
-    await db.updateHostingDeployment(deployment.id, deployment.user_id, {
+    await db.updateHostingDeployment(deployment.id, deployment.organization_id, {
       status,
       deployment_url: providerDeployment.url ?? deployment.deployment_url,
       preview_url: deployment.environment === "preview"

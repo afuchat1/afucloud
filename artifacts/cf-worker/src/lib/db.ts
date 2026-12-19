@@ -667,6 +667,36 @@ export function createDbClient(env: Env) {
       const r = await request(`/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
       if (!r.ok) throw new Error(`Cloudflare connection removal failed: HTTP ${r.status}`);
     },
+    async getOrganizationCloudflareConnection(organizationId: string) {
+      const r = await request(`/cloudflare_connections?organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
+      if (!r.ok) throw new Error(`Cloudflare connection lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async saveOrganizationCloudflareConnection(data: Record<string, unknown>) {
+      const organizationId = String(data.organization_id ?? "");
+      if (!organizationId) throw new Error("An organization is required for a tenant Cloudflare connection.");
+      await request(`/cloudflare_connections?organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
+      const r = await request("/cloudflare_connections", "POST", data, { Prefer: "return=representation" });
+      if (!r.ok) throw new Error(`Cloudflare connection save failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async updateOrganizationCloudflareConnection(organizationId: string, data: Record<string, unknown>) {
+      const r = await request(
+        `/cloudflare_connections?organization_id=eq.${encodeURIComponent(organizationId)}`,
+        "PATCH",
+        data,
+        { Prefer: "return=representation" },
+      );
+      if (!r.ok) throw new Error(`Cloudflare connection update failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async deleteOrganizationCloudflareConnection(organizationId: string) {
+      const r = await request(`/cloudflare_connections?organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
+      if (!r.ok) throw new Error(`Cloudflare connection removal failed: HTTP ${r.status}`);
+    },
 
     // ── Storage containers and objects ────────────────────────────────────────
     async getStorageContainers(userId: string) {
@@ -725,13 +755,79 @@ export function createDbClient(env: Env) {
       await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}&user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
     },
 
+    // ── Organizations (tenants) ──────────────────────────────────────────────
+    async getOrganizationMemberships(userId: string) {
+      const params = new URLSearchParams({
+        user_id: `eq.${userId}`,
+        select: "organization_id,role,created_at,organizations(id,name,slug,created_at)",
+        order: "created_at.asc",
+      });
+      const r = await request(`/organization_members?${params}`);
+      return checkedRows<any>(r, "Organization membership lookup");
+    },
+    async getOrganizationMembership(organizationId: string, userId: string) {
+      const r = await request(`/organization_members?organization_id=eq.${encodeURIComponent(organizationId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+      return (await checkedRows<any>(r, "Organization membership lookup"))[0] ?? null;
+    },
+    async getDefaultOrganizationMembership(userId: string) {
+      const r = await request(`/organization_members?user_id=eq.${encodeURIComponent(userId)}&order=created_at.asc&limit=1`);
+      return (await checkedRows<any>(r, "Organization membership lookup"))[0] ?? null;
+    },
+    async getOrganizationMembers(organizationId: string) {
+      const r = await request(`/organization_members?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.asc`);
+      return checkedRows<any>(r, "Organization member lookup");
+    },
+    async createOrganization(data: Record<string, unknown>) {
+      const r = await request("/organizations", "POST", data, { Prefer: "return=representation" });
+      return (await checkedRows<any>(r, "Organization save"))[0] ?? null;
+    },
+    async updateOrganization(id: string, data: Record<string, unknown>) {
+      const r = await request(`/organizations?id=eq.${encodeURIComponent(id)}`, "PATCH", data, { Prefer: "return=representation" });
+      return (await checkedRows<any>(r, "Organization update"))[0] ?? null;
+    },
+    async addOrganizationMember(data: Record<string, unknown>) {
+      const r = await request("/organization_members", "POST", data, {
+        Prefer: "resolution=ignore-duplicates,return=representation",
+      });
+      return (await checkedRows<any>(r, "Organization member save"))[0] ?? null;
+    },
+    async updateOrganizationMemberRole(organizationId: string, userId: string, role: string) {
+      const r = await request(
+        `/organization_members?organization_id=eq.${encodeURIComponent(organizationId)}&user_id=eq.${encodeURIComponent(userId)}`,
+        "PATCH",
+        { role },
+        { Prefer: "return=representation" },
+      );
+      return (await checkedRows<any>(r, "Organization member update"))[0] ?? null;
+    },
+    async deleteOrganizationMember(organizationId: string, userId: string) {
+      const r = await request(
+        `/organization_members?organization_id=eq.${encodeURIComponent(organizationId)}&user_id=eq.${encodeURIComponent(userId)}`,
+        "DELETE",
+      );
+      if (!r.ok) throw new Error(`Organization member removal failed: HTTP ${r.status}`);
+    },
+    async getProfilesByUserIds(userIds: string[]) {
+      if (userIds.length === 0) return [];
+      const list = userIds.map(id => encodeURIComponent(id)).join(",");
+      const r = await request(
+        `/profiles?user_id=in.(${list})&select=user_id,email,full_name,name`,
+        "GET",
+        undefined,
+        undefined,
+        "accounts",
+      );
+      if (!r.ok) throw new Error(`Profile lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
+    },
+
     // ── Application hosting ──────────────────────────────────────────────────
-    async getGithubInstallations(userId: string) {
-      const r = await request(`/github_installations?user_id=eq.${encodeURIComponent(userId)}&active=eq.true&order=created_at.desc`);
+    async getGithubInstallations(organizationId: string) {
+      const r = await request(`/github_installations?organization_id=eq.${encodeURIComponent(organizationId)}&active=eq.true&order=created_at.desc`);
       return checkedRows<any>(r, "GitHub installation lookup");
     },
-    async getGithubInstallation(id: string, userId: string) {
-      const r = await request(`/github_installations?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&active=eq.true&limit=1`);
+    async getGithubInstallation(id: string, organizationId: string) {
+      const r = await request(`/github_installations?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&active=eq.true&limit=1`);
       return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
     },
     async getGithubInstallationByInstallationId(installationId: string) {
@@ -767,36 +863,36 @@ export function createDbClient(env: Env) {
       });
       if (!r.ok) throw new Error(`Hosting authorization state cleanup failed: HTTP ${r.status}`);
     },
-    async getHostingProjects(userId: string) {
-      const r = await request(`/hosting_projects?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`);
+    async getHostingProjects(organizationId: string) {
+      const r = await request(`/hosting_projects?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`);
       return checkedRows<any>(r, "Hosting project lookup");
     },
-    async getHostingProject(id: string, userId: string) {
-      const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getHostingProject(id: string, organizationId: string) {
+      const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       return (await checkedRows<any>(r, "Hosting project lookup"))[0] ?? null;
     },
-    async getHostingProjectByRepository(userId: string, repositoryId: string) {
-      const r = await request(`/hosting_projects?user_id=eq.${encodeURIComponent(userId)}&github_repository_id=eq.${encodeURIComponent(repositoryId)}&limit=1`);
+    async getHostingProjectByRepository(organizationId: string, repositoryId: string) {
+      const r = await request(`/hosting_projects?organization_id=eq.${encodeURIComponent(organizationId)}&github_repository_id=eq.${encodeURIComponent(repositoryId)}&limit=1`);
       return (await checkedRows<any>(r, "Hosting repository lookup"))[0] ?? null;
     },
     async createHostingProject(data: Record<string, unknown>) {
       const r = await request("/hosting_projects", "POST", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "Hosting project save"))[0] ?? null;
     },
-    async updateHostingProject(id: string, userId: string, data: Record<string, unknown>) {
-      const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "PATCH", data, { Prefer: "return=representation" });
+    async updateHostingProject(id: string, organizationId: string, data: Record<string, unknown>) {
+      const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "PATCH", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "Hosting project update"))[0] ?? null;
     },
-    async deleteHostingProject(id: string, userId: string) {
-      const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+    async deleteHostingProject(id: string, organizationId: string) {
+      const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
       if (!r.ok) throw new Error(`Hosting project removal failed: HTTP ${r.status}`);
     },
-    async getHostingDeployments(projectId: string, userId: string) {
-      const r = await request(`/hosting_deployments?project_id=eq.${encodeURIComponent(projectId)}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=100`);
+    async getHostingDeployments(projectId: string, organizationId: string) {
+      const r = await request(`/hosting_deployments?project_id=eq.${encodeURIComponent(projectId)}&organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc&limit=100`);
       return checkedRows<any>(r, "Hosting deployment lookup");
     },
-    async getHostingDeployment(id: string, userId: string) {
-      const r = await request(`/hosting_deployments?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getHostingDeployment(id: string, organizationId: string) {
+      const r = await request(`/hosting_deployments?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       return (await checkedRows<any>(r, "Hosting deployment lookup"))[0] ?? null;
     },
     async getHostingDeploymentBySourceDelivery(projectId: string, deliveryId: string) {
@@ -811,8 +907,8 @@ export function createDbClient(env: Env) {
       const r = await request("/hosting_deployments", "POST", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "Hosting deployment save"))[0] ?? null;
     },
-    async updateHostingDeployment(id: string, userId: string, data: Record<string, unknown>) {
-      const r = await request(`/hosting_deployments?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "PATCH", data, { Prefer: "return=representation" });
+    async updateHostingDeployment(id: string, organizationId: string, data: Record<string, unknown>) {
+      const r = await request(`/hosting_deployments?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "PATCH", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "Hosting deployment update"))[0] ?? null;
     },
     async updateHostingDeploymentByLease(id: string, leaseTokenHash: string, data: Record<string, unknown>) {
@@ -846,10 +942,10 @@ export function createDbClient(env: Env) {
       });
       if (!r.ok) throw new Error(`Hosting deployment log save failed: HTTP ${r.status}`);
     },
-    async getHostingEnvironmentVariables(projectId: string, userId: string, environment?: string) {
+    async getHostingEnvironmentVariables(projectId: string, organizationId: string, environment?: string) {
       const params = new URLSearchParams({
         project_id: `eq.${projectId}`,
-        user_id: `eq.${userId}`,
+        organization_id: `eq.${organizationId}`,
         order: "name.asc",
       });
       if (environment) params.set("environment", `eq.${environment}`);
@@ -865,28 +961,28 @@ export function createDbClient(env: Env) {
       );
       return (await checkedRows<any>(r, "Hosting environment variable save"))[0] ?? null;
     },
-    async deleteHostingEnvironmentVariable(id: string, projectId: string, userId: string) {
-      const r = await request(`/hosting_environment_variables?id=eq.${encodeURIComponent(id)}&project_id=eq.${encodeURIComponent(projectId)}&user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+    async deleteHostingEnvironmentVariable(id: string, projectId: string, organizationId: string) {
+      const r = await request(`/hosting_environment_variables?id=eq.${encodeURIComponent(id)}&project_id=eq.${encodeURIComponent(projectId)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
       if (!r.ok) throw new Error(`Hosting environment variable removal failed: HTTP ${r.status}`);
     },
-    async getHostingDomains(projectId: string, userId: string) {
-      const r = await request(`/hosting_domains?project_id=eq.${encodeURIComponent(projectId)}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`);
+    async getHostingDomains(projectId: string, organizationId: string) {
+      const r = await request(`/hosting_domains?project_id=eq.${encodeURIComponent(projectId)}&organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`);
       return checkedRows<any>(r, "Hosting domain lookup");
     },
-    async getHostingDomain(id: string, userId: string) {
-      const r = await request(`/hosting_domains?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getHostingDomain(id: string, organizationId: string) {
+      const r = await request(`/hosting_domains?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       return (await checkedRows<any>(r, "Hosting domain lookup"))[0] ?? null;
     },
     async createHostingDomain(data: Record<string, unknown>) {
       const r = await request("/hosting_domains", "POST", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "Hosting domain save"))[0] ?? null;
     },
-    async updateHostingDomain(id: string, userId: string, data: Record<string, unknown>) {
-      const r = await request(`/hosting_domains?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "PATCH", data, { Prefer: "return=representation" });
+    async updateHostingDomain(id: string, organizationId: string, data: Record<string, unknown>) {
+      const r = await request(`/hosting_domains?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "PATCH", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "Hosting domain update"))[0] ?? null;
     },
-    async deleteHostingDomain(id: string, userId: string) {
-      const r = await request(`/hosting_domains?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+    async deleteHostingDomain(id: string, organizationId: string) {
+      const r = await request(`/hosting_domains?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
       if (!r.ok) throw new Error(`Hosting domain removal failed: HTTP ${r.status}`);
     },
     async claimHostingWebhookDelivery(deliveryId: string, event: string, installationId: string | null) {

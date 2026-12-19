@@ -1,0 +1,277 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { formatDateTime } from '@/lib/utils';
+import { hostingFetch, deploymentStatusLabel, isDeploymentActive, statusStyles } from '@/lib/hosting-client';
+import type { HostingDeployment } from '@/components/hosting-project-panel';
+import { AlertCircle, Check, Loader2, RefreshCw, Terminal } from 'lucide-react';
+
+type DeploymentLog = {
+  sequence: number;
+  level: string;
+  stage: string;
+  message: string;
+  createdAt: string | null;
+};
+
+type StepState = 'done' | 'active' | 'failed' | 'pending';
+
+type BuildStep = {
+  key: string;
+  label: string;
+  detail: string;
+  at: string | null;
+  state: StepState;
+};
+
+function buildSteps(deployment: HostingDeployment): BuildStep[] {
+  const status = deployment.status;
+  const failed = status === 'failed' || status === 'failure';
+  const active = isDeploymentActive(status);
+  const building = status === 'deploying' || status === 'building' || status === 'running';
+  const ready = status === 'ready' || status === 'success';
+
+  return [
+    {
+      key: 'queued',
+      label: 'Queued',
+      detail: deployment.trigger === 'redeploy' ? 'Redeploy requested' : 'Deployment requested',
+      at: deployment.createdAt,
+      state: 'done',
+    },
+    {
+      key: 'build',
+      label: 'Build',
+      detail: 'Cloudflare Pages clones the repository and runs the build command',
+      at: deployment.startedAt ?? null,
+      state: failed ? 'failed' : building ? 'active' : ready ? 'done' : active ? 'pending' : 'pending',
+    },
+    {
+      key: 'deploy',
+      label: 'Deploy',
+      detail: 'Uploading the built assets to Cloudflare',
+      at: ready ? deployment.completedAt ?? null : null,
+      state: failed ? 'pending' : ready ? 'done' : 'pending',
+    },
+    {
+      key: 'live',
+      label: 'Live',
+      detail: deployment.deploymentUrl
+        ? `Served at ${deployment.deploymentUrl.replace(/^https?:\/\//, '')}`
+        : 'The site is reachable once the deployment finishes',
+      at: ready ? deployment.completedAt ?? null : null,
+      state: failed ? 'pending' : ready ? 'done' : 'pending',
+    },
+  ];
+}
+
+function stepIcon(state: StepState) {
+  if (state === 'done') return <Check className="h-3.5 w-3.5" />;
+  if (state === 'active') return <Loader2 className="h-3.5 w-3.5 animate-spin" />;
+  if (state === 'failed') return <AlertCircle className="h-3.5 w-3.5" />;
+  return <span className="block h-1.5 w-1.5 rounded-full bg-current" />;
+}
+
+function logTime(value: string | null): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('en-US', { hour12: false });
+}
+
+type Props = {
+  projectId: string;
+  deployments: HostingDeployment[];
+  loading: boolean;
+  error: string | null;
+  selected: HostingDeployment | null;
+  onSelect: (id: string) => void;
+  onDeploy: () => void;
+  deploying: boolean;
+};
+
+export function HostingBuildsTab({
+  projectId,
+  deployments,
+  loading,
+  error,
+  selected,
+  onSelect,
+  onDeploy,
+  deploying,
+}: Props) {
+  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const active = isDeploymentActive(selected?.status);
+
+  const logsQuery = useQuery({
+    queryKey: ['hosting', 'logs', selected?.id],
+    queryFn: () => hostingFetch<{ logs: DeploymentLog[]; source: string }>(`/v1/hosting/deployments/${selected!.id}/logs`),
+    enabled: Boolean(selected?.id),
+    refetchInterval: active ? 4000 : false,
+  });
+
+  const logs = useMemo(
+    () => (logsQuery.data?.logs ?? []).filter((log) => log.message.trim().length > 0),
+    [logsQuery.data],
+  );
+
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ block: 'end' });
+  }, [logs.length, selected?.id]);
+
+  const steps = selected ? buildSteps(selected) : [];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          className="gap-1.5"
+          onClick={onDeploy}
+          disabled={deploying}
+          data-testid="button-panel-deploy"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          {deploying ? 'Queueing…' : 'Deploy now'}
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          {deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`}
+        </span>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-[15rem_minmax(0,1fr)]">
+        <div className="space-y-2">
+          <h4 className="text-sm font-medium">Deployments</h4>
+          {loading ? (
+            <div className="h-16 animate-pulse rounded-md border border-border bg-muted/40" />
+          ) : deployments.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No deployments yet. Deploy to start the first build.</p>
+          ) : (
+            <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border md:max-h-[26rem]">
+              {deployments.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(item.id)}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted/50 ${
+                      item.id === selected?.id ? 'bg-muted/60' : ''
+                    }`}
+                    data-testid={`deployment-${item.id}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-foreground">
+                        {item.commitMessage || item.branch}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {item.environment} · {formatDateTime(item.createdAt)}
+                      </span>
+                    </span>
+                    <Badge className={statusStyles[item.status] ?? statusStyles.queued}>
+                      {deploymentStatusLabel(item.status)}
+                    </Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && <p className="text-xs text-destructive">{error}</p>}
+        </div>
+
+        <div className="min-w-0 space-y-4">
+          {!selected ? (
+            <p className="text-sm text-muted-foreground">Select a deployment to follow its build step by step.</p>
+          ) : (
+            <>
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-medium">Build steps</h4>
+                  <Badge className={statusStyles[selected.status] ?? statusStyles.queued}>
+                    {deploymentStatusLabel(selected.status)}
+                  </Badge>
+                </div>
+                <ol className="space-y-0" data-testid="build-steps">
+                  {steps.map((step, index) => (
+                    <li key={step.key} className="flex gap-3">
+                      <div className="flex flex-col items-center">
+                        <span
+                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                            step.state === 'done'
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : step.state === 'active'
+                                ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : step.state === 'failed'
+                                  ? 'border-destructive/40 bg-destructive/15 text-destructive'
+                                  : 'border-border bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {stepIcon(step.state)}
+                        </span>
+                        {index < steps.length - 1 && <span className="my-1 w-px flex-1 bg-border" />}
+                      </div>
+                      <div className="min-w-0 pb-4">
+                        <div className="flex flex-wrap items-baseline gap-x-2">
+                          <p className="text-sm font-medium text-foreground">{step.label}</p>
+                          {step.at && <span className="text-xs text-muted-foreground">{formatDateTime(step.at)}</span>}
+                        </div>
+                        <p className="text-xs text-muted-foreground">{step.detail}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                {selected.errorMessage && (
+                  <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+                    {selected.errorMessage}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-muted-foreground" />
+                  <h4 className="text-sm font-medium">Build output</h4>
+                  {active && <span className="text-xs text-muted-foreground">Live</span>}
+                </div>
+                <div
+                  className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground"
+                  data-testid="deployment-logs"
+                >
+                  {logsQuery.isLoading ? (
+                    <p className="text-muted-foreground">Loading logs…</p>
+                  ) : logsQuery.error ? (
+                    <p className="text-destructive">{(logsQuery.error as Error).message}</p>
+                  ) : logs.length === 0 ? (
+                    <p className="text-muted-foreground">
+                      {active ? 'Waiting for build output…' : 'No build output was recorded for this deployment.'}
+                    </p>
+                  ) : (
+                    <>
+                      {logs.map((log, index) => (
+                        <p
+                          key={`${log.sequence}-${index}`}
+                          className={`whitespace-pre-wrap break-words ${
+                            log.level === 'error' ? 'text-destructive' : undefined
+                          }`}
+                        >
+                          <span className="mr-2 select-none text-muted-foreground">
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                          {log.createdAt && (
+                            <span className="mr-2 text-muted-foreground">{logTime(log.createdAt)}</span>
+                          )}
+                          {log.message}
+                        </p>
+                      ))}
+                      <div ref={logEndRef} />
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

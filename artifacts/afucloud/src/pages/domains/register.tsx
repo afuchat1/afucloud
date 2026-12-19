@@ -1,7 +1,12 @@
+import type { GetServerSideProps } from 'next';
 import { useRouter } from 'next/router';
 import { PageHeader } from '@/components/page-header';
 import { ProtectedPage } from '@/components/route-shell';
 import { DomainRegistrationPanel } from '@/screens/domain-registration-panel';
+
+// Rendered per request: the page reads the query string from the router, which
+// is not available during static prerender.
+export const getServerSideProps: GetServerSideProps = async () => ({ props: {} });
 
 export default function DomainRegistrationRoute() {
   const router = useRouter();

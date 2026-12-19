@@ -20,6 +20,7 @@ import storageContainerRoutes from "./routes/storage-containers";
 import domainRegistrationRoutes from "./routes/domain-registrations";
 import billingRoutes from "./routes/billing";
 import hostingRoutes from "./routes/hosting";
+import organizationRoutes from "./routes/organizations";
 import { cloudflareRoutes, cloudflareDnsRoutes } from "./routes/cloudflare";
 import { runScheduledEmailJobs } from "./lib/email-outbox";
 import { runScheduledHostingJobs } from "./lib/hosting-jobs";
@@ -50,7 +51,7 @@ app.use(
       return null;
     },
     allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization", "X-Afu-CSRF"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Afu-CSRF", "X-Afu-Organization"],
     credentials: true,
     exposeHeaders: ["Content-Range", "X-AfuCloud-Request-Id"],
     maxAge: 86400,
@@ -93,6 +94,7 @@ function mountApiRoutes(prefix: string) {
   app.route(`${prefix}/cloudflare`, cloudflareRoutes);
   app.route(`${prefix}/billing`, billingRoutes);
   app.route(`${prefix}/hosting`, hostingRoutes);
+  app.route(`${prefix}/organizations`, organizationRoutes);
   app.route(`${prefix}/storage-containers`, storageContainerRoutes);
 
   // Images: /{prefix}/projects/:projectId/images/*

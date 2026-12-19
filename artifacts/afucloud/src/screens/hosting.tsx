@@ -8,14 +8,38 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { formatDate } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
 import { customFetchResponse } from '@workspace/api-client-react';
-import { ExternalLink, Github, Plus, RefreshCw, Rocket } from 'lucide-react';
+import { ExternalLink, Github, Globe, ListChecks, Plus, RefreshCw, Rocket, Monitor, Trash2 } from 'lucide-react';
+import {
+  HostingProjectPanel,
+  type HostingDeployment as Deployment,
+  type HostingProject,
+} from '@/components/hosting-project-panel';
+import { deploymentStatusLabel, isDeploymentActive, siteUrlFor, statusStyles } from '@/lib/hosting-client';
+import { OrganizationBar } from '@/components/organization-bar';
+import { getActiveOrganizationId, organizationHeaders, setActiveOrganizationId } from '@/lib/active-organization';
+import {
+  canManageOrganization,
+  organizationsFetch,
+  type Organization,
+} from '@/lib/organizations-client';
 
 const authHeaders = () => ({
   'Content-Type': 'application/json',
+  ...organizationHeaders(),
 });
 
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -40,24 +64,6 @@ type InstallationsResponse = {
   installations: Installation[];
 };
 
-type Deployment = {
-  id: string;
-  status: string;
-  environment: string;
-  branch: string;
-  commitMessage: string | null;
-  deploymentUrl: string | null;
-  createdAt: string;
-};
-
-type HostingProject = {
-  id: string;
-  name: string;
-  repositoryFullName: string;
-  productionBranch: string;
-  latestDeployment: Deployment | null;
-};
-
 type Repository = {
   id: string;
   fullName: string;
@@ -67,14 +73,6 @@ type Repository = {
 };
 
 type CloudflareAccount = { id: string; name: string };
-
-const statusStyles: Record<string, string> = {
-  success: 'border-transparent bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-  building: 'border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400',
-  queued: 'border-transparent bg-muted text-muted-foreground',
-  failure: 'border-transparent bg-destructive/15 text-destructive',
-  canceled: 'border-transparent bg-muted text-muted-foreground',
-};
 
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
   connected: { title: 'GitHub connected', description: 'Your repositories are now available for hosting.', failed: false },
@@ -97,6 +95,29 @@ export default function HostingPage() {
   const [branch, setBranch] = useState('');
   const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
+  const [activeProject, setActiveProject] = useState<HostingProject | null>(null);
+  const [panelTab, setPanelTab] = useState('builds');
+  const [deleteTarget, setDeleteTarget] = useState<HostingProject | null>(null);
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
+
+  const organizationsQuery = useQuery({
+    queryKey: ['organizations'],
+    queryFn: () => organizationsFetch<Organization[]>('/v1/organizations'),
+  });
+  const organizations = organizationsQuery.data ?? [];
+  const activeOrganization = organizations.find((organization) => organization.id === organizationId) ?? null;
+  const canManage = canManageOrganization(activeOrganization?.role);
+
+  useEffect(() => {
+    if (organizations.length === 0) return;
+    const stored = getActiveOrganizationId();
+    const next = organizations.find((organization) => organization.id === stored)?.id ?? organizations[0].id;
+    if (next !== stored) {
+      setActiveOrganizationId(next);
+      void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+    }
+    setOrganizationId((current) => (current && organizations.some((item) => item.id === current) ? current : next));
+  }, [organizations, queryClient]);
 
   const installationsQuery = useQuery({
     queryKey: ['hosting', 'installations'],
@@ -106,6 +127,8 @@ export default function HostingPage() {
   const projectsQuery = useQuery({
     queryKey: ['hosting', 'projects'],
     queryFn: () => jsonFetch<HostingProject[]>('/v1/hosting/projects'),
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((project) => isDeploymentActive(project.latestDeployment?.status)) ? 5000 : false,
   });
 
   const installations = installationsQuery.data?.installations ?? [];
@@ -148,7 +171,7 @@ export default function HostingPage() {
     mutationFn: () =>
       jsonFetch<{ authorizationUrl: string }>('/v1/cloudflare/connect', {
         method: 'POST',
-        body: JSON.stringify({ returnPath: '/hosting' }),
+        body: JSON.stringify({ returnPath: '/hosting', scope: 'organization' }),
       }),
     onSuccess: (data) => {
       window.location.assign(data.authorizationUrl);
@@ -201,6 +224,20 @@ export default function HostingPage() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (projectId: string) =>
+      jsonFetch<{ message: string }>(`/v1/hosting/projects/${projectId}`, { method: 'DELETE' }),
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
+      toast({ title: 'Site deleted', description: data.message ?? 'The site and its history were removed.' });
+      setActiveProject(null);
+      setDeleteTarget(null);
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Could not delete the site', description: error.message, variant: 'destructive' });
+    },
+  });
+
   useEffect(() => {
     const status = typeof router.query.github === 'string' ? router.query.github : null;
     if (!status) return;
@@ -244,6 +281,22 @@ export default function HostingPage() {
 
   return (
     <div className="space-y-6">
+      {organizations.length > 0 && (
+        <OrganizationBar
+          organizations={organizations}
+          activeId={organizationId}
+          onSelect={(next) => {
+            setActiveOrganizationId(next);
+            setOrganizationId(next);
+            setActiveProject(null);
+            void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+          }}
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+          }}
+        />
+      )}
+
       <PageHeader
         title="Hosting"
         description="Deploy a GitHub repository to Cloudflare Pages and follow every build."
@@ -253,7 +306,8 @@ export default function HostingPage() {
               variant="outline"
               className="gap-2"
               onClick={() => connectMutation.mutate()}
-              disabled={connectMutation.isPending}
+              disabled={connectMutation.isPending || !canManage}
+              title={canManage ? undefined : 'Only organization owners and admins can connect GitHub'}
               data-testid="button-connect-github"
             >
               <Github className="h-4 w-4" />
@@ -262,7 +316,8 @@ export default function HostingPage() {
             <Button
               className="gap-2"
               onClick={() => setOpen(true)}
-              disabled={installations.length === 0}
+              disabled={installations.length === 0 || !canManage}
+              title={canManage ? undefined : 'Only organization owners and admins can create sites'}
               data-testid="button-new-site"
             >
               <Plus className="h-4 w-4" />
@@ -311,6 +366,10 @@ export default function HostingPage() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {projects.map((project) => {
             const deployment = project.latestDeployment;
+            const live = Boolean(
+              deployment && (deployment.status === 'ready' || deployment.status === 'success'),
+            );
+            const openUrl = siteUrlFor(project.providerProjectName, live) ?? (live ? deployment?.deploymentUrl : null);
             return (
               <div key={project.id} className="rounded-lg border border-card-border bg-card p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -319,7 +378,7 @@ export default function HostingPage() {
                   </div>
                   {deployment && (
                     <Badge className={statusStyles[deployment.status] ?? 'border-transparent bg-muted text-muted-foreground'}>
-                      {deployment.status}
+                      {deploymentStatusLabel(deployment.status)}
                     </Badge>
                   )}
                 </div>
@@ -337,15 +396,65 @@ export default function HostingPage() {
                     variant="outline"
                     className="gap-1.5"
                     onClick={() => deployMutation.mutate(project.id)}
-                    disabled={busyProjectId === project.id}
+                    disabled={busyProjectId === project.id || !canManage}
                     data-testid={`button-deploy-${project.id}`}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                     {busyProjectId === project.id ? 'Queueing…' : 'Deploy'}
                   </Button>
-                  {deployment?.deploymentUrl && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setPanelTab('builds');
+                      setActiveProject(project);
+                    }}
+                    data-testid={`button-builds-${project.id}`}
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    Builds
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setPanelTab('preview');
+                      setActiveProject(project);
+                    }}
+                    data-testid={`button-preview-${project.id}`}
+                  >
+                    <Monitor className="h-3.5 w-3.5" />
+                    Preview
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setPanelTab('domains');
+                      setActiveProject(project);
+                    }}
+                    data-testid={`button-domains-${project.id}`}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    Domains
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto gap-1.5 text-destructive hover:text-destructive"
+                    onClick={() => setDeleteTarget(project)}
+                    disabled={deleteMutation.isPending || !canManage}
+                    data-testid={`button-delete-${project.id}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </Button>
+                  {openUrl && (
                     <a
-                      href={deployment.deploymentUrl}
+                      href={openUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
@@ -360,6 +469,20 @@ export default function HostingPage() {
           })}
         </div>
       )}
+
+      <HostingProjectPanel
+        project={activeProject}
+        open={Boolean(activeProject)}
+        initialTab={panelTab}
+        onOpenChange={(next) => {
+          if (!next) setActiveProject(null);
+        }}
+        onDeploy={(projectId) => deployMutation.mutate(projectId)}
+        deploying={deployMutation.isPending}
+        onDelete={() => {
+          if (activeProject) setDeleteTarget(activeProject);
+        }}
+      />
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
@@ -520,6 +643,43 @@ export default function HostingPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(next) => {
+          if (!next && !deleteMutation.isPending) setDeleteTarget(null);
+        }}
+      >
+        <AlertDialogContent data-testid="delete-site-confirmation">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleteTarget?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes the Cloudflare Pages project, every deployment and build log, custom
+              domains, and environment variables. The site URL stops working immediately and this cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-md bg-muted p-3">
+            <p className="text-xs text-muted-foreground">Repository</p>
+            <code className="mt-1 block break-all text-xs">{deleteTarget?.repositoryFullName}</code>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="cancel-delete-site" disabled={deleteMutation.isPending}>
+              Keep site
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deleteMutation.isPending}
+              data-testid="confirm-delete-site"
+            >
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete site'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

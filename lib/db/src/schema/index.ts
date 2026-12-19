@@ -7,6 +7,7 @@ export * from "./tokens";
 export * from "./webhooks";
 export * from "./activity";
 export * from "./auth-users";
+export * from "./organizations";
 export * from "./domains";
 export * from "./storage-containers";
 export * from "./domain-registration-orders";

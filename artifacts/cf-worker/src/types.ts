@@ -57,6 +57,10 @@ export interface AuthVariables {
   sessionId?: string;
   authKind: "dashboard_session" | "personal_token" | "project_key";
   projectId?: string;
+  // The tenant this request acts on. Resolved from the X-Afu-Organization
+  // header or the caller's first membership.
+  organizationId?: string;
+  organizationRole?: "owner" | "admin" | "member";
   scopes: string[];
 }
 

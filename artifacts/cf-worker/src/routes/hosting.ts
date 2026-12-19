@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
-import { getCloudflareUserAccessToken } from "../lib/cloudflare-account-token";
+import { getCloudflareOrganizationAccessToken } from "../lib/cloudflare-account-token";
 import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
 import {
   addPagesDomain,
@@ -40,7 +40,7 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { processHostingDeploymentById } from "../lib/hosting-jobs";
+import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs";
@@ -205,17 +205,24 @@ async function rateLimit(
   return db.consumeHostingRateLimit(bucket, limit);
 }
 
-async function ownedProject(db: DbClient, projectId: string, userId: string) {
-  return db.getHostingProject(projectId, userId);
+async function ownedProject(db: DbClient, projectId: string, organizationId: string) {
+  return db.getHostingProject(projectId, organizationId);
 }
+
+/** Owners and admins change a tenant's hosting resources; members can read. */
+function canManageHosting(role: string | undefined): boolean {
+  return role === "owner" || role === "admin";
+}
+
+const manageDenied = { error: "Only organization owners and admins can change hosting settings." };
 
 async function installationToken(
   db: DbClient,
-  userId: string,
+  organizationId: string,
   installationRowId: string,
   env: Env,
 ): Promise<string> {
-  const installation = await db.getGithubInstallation(installationRowId, userId);
+  const installation = await db.getGithubInstallation(installationRowId, organizationId);
   if (!installation) throw new Error("GitHub installation not found. Reconnect GitHub and retry.");
   const config = requireGitHubConfiguration(env);
   return createGitHubInstallationToken(
@@ -261,10 +268,10 @@ function safeText(value: unknown, maxLength: number): string | null {
   return normalized.length > 0 && normalized.length <= maxLength ? normalized : null;
 }
 
-function projectSlug(name: string, userId: string): string {
+function projectSlug(name: string, organizationId: string): string {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "site";
   const random = randomUrlSafeToken(8).toLowerCase().replace(/[_-]/g, "a").slice(0, 10);
-  return `afu-${base}-${userId.replace(/-/g, "").slice(0, 6)}-${random}`.slice(0, 63);
+  return `afu-${base}-${organizationId.replace(/-/g, "").slice(0, 6)}-${random}`.slice(0, 63);
 }
 
 function validateHostname(value: unknown): string | null {
@@ -298,9 +305,9 @@ function pagesSourceConfig(project: any): Record<string, unknown> {
   };
 }
 
-async function cloudflareTokenForProject(db: DbClient, userId: string, env: Env): Promise<string> {
-  const accessToken = await getCloudflareUserAccessToken(db, userId, env);
-  const connection = await db.getCloudflareConnection(userId);
+async function cloudflareTokenForProject(db: DbClient, organizationId: string, env: Env): Promise<string> {
+  const accessToken = await getCloudflareOrganizationAccessToken(db, organizationId, env);
+  const connection = await db.getOrganizationCloudflareConnection(organizationId);
   const scopes = Array.isArray(connection?.scopes) ? connection.scopes as string[] : [];
   if (!scopes.includes("page.write")) {
     throw new CloudflareRequestError("Cloudflare authorization needs Pages Write", 403);
@@ -328,6 +335,7 @@ async function createDeploymentRow(
   }
   return db.createHostingDeployment({
     user_id: project.user_id,
+    organization_id: project.organization_id,
     project_id: project.id,
     source_deployment_id: input.sourceDeploymentId ?? null,
     source_delivery_id: input.sourceDeliveryId ?? null,
@@ -374,7 +382,7 @@ async function configurePagesEnvironment(
   if (!env.HOSTING_ENCRYPTION_KEY) {
     throw new Error("Hosting secret encryption is not configured on the AfuCloud API Worker.");
   }
-  const stored = await db.getHostingEnvironmentVariables(project.id, project.user_id);
+  const stored = await db.getHostingEnvironmentVariables(project.id, project.organization_id);
   const values: Record<DeploymentEnvironment, Record<string, { type: "secret_text"; value: string }>> = {
     production: {},
     preview: {},
@@ -423,6 +431,8 @@ function asGitHubRepository(value: GitHubRepository) {
 // GitHub App installation flow uses a one-time, database-backed callback state.
 hosting.post("/github/install", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
   if (!await rateLimit(db, `hosting:github-install:${c.get("userId")}`, 10)) {
     return c.json({ error: "Too many GitHub connection attempts. Try again in a minute." }, 429);
   }
@@ -432,6 +442,7 @@ hosting.post("/github/install", requireAuth, requireAccountAuth, async c => {
     await db.createHostingOAuthState({
       state_hash: await hashText(state),
       user_id: c.get("userId"),
+      organization_id: organizationId,
       expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
     });
     const installUrl = new URL("https://github.com/login/oauth/authorize");
@@ -488,6 +499,7 @@ hosting.get("/github/oauth/callback", async c => {
     await db.createHostingOAuthState({
       state_hash: await hashText(installState),
       user_id: stateRow.user_id,
+      organization_id: stateRow.organization_id,
       github_user_id: String(githubUser.id),
       github_login: githubUser.login,
       github_access_token_encrypted: await encryptHostingSecret(
@@ -507,12 +519,13 @@ hosting.get("/github/oauth/callback", async c => {
       const installationId = String(item.id);
       const existing = await db.getGithubInstallationByInstallationId(installationId);
       if (existing) {
-        if (existing.user_id === stateRow.user_id) linkedInstallationIds.push(installationId);
+        if (existing.organization_id === stateRow.organization_id) linkedInstallationIds.push(installationId);
         else installationOwnedElsewhere = true;
         continue;
       }
       await db.createGithubInstallation({
         user_id: stateRow.user_id,
+        organization_id: stateRow.organization_id,
         installation_id: installationId,
         account_login: item.account.login,
         account_type: item.account.type,
@@ -588,7 +601,7 @@ hosting.get("/github/callback", async c => {
     }
 
     const existing = await db.getGithubInstallationByInstallationId(installationId);
-    if (existing && existing.user_id !== stateRow.user_id) {
+    if (existing && existing.organization_id !== stateRow.organization_id) {
       destination.searchParams.set("github", "already-linked");
       return c.redirect(destination.toString(), 302);
     }
@@ -602,6 +615,7 @@ hosting.get("/github/callback", async c => {
     } else {
       await db.createGithubInstallation({
         user_id: stateRow.user_id,
+        organization_id: stateRow.organization_id,
         installation_id: installationId,
         account_login: installation.account.login,
         account_type: installation.account.type,
@@ -625,7 +639,7 @@ hosting.get("/github/callback", async c => {
 hosting.get("/github/installations", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const installations = await db.getGithubInstallations(c.get("userId"));
+    const installations = await db.getGithubInstallations(c.get("organizationId")!);
     return c.json({
       configured: githubConfigured(c.env),
       installations: installations.map(item => ({
@@ -647,7 +661,7 @@ hosting.get("/github/installations/:installationId/repositories", requireAuth, r
     if (!await rateLimit(db, `hosting:repositories:${c.get("userId")}`, 60)) {
       return c.json({ error: "Repository lookup is temporarily rate limited." }, 429);
     }
-    const token = await installationToken(db, c.get("userId"), c.req.param("installationId"), c.env);
+    const token = await installationToken(db, c.get("organizationId")!, c.req.param("installationId"), c.env);
     const repositories = await listGitHubInstallationRepositories(token);
     return c.json(repositories.map(asGitHubRepository));
   } catch (error) {
@@ -662,7 +676,7 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     if (!await rateLimit(db, `hosting:branches:${c.get("userId")}`, 60)) {
       return c.json({ error: "Branch lookup is temporarily rate limited." }, 429);
     }
-    const token = await installationToken(db, c.get("userId"), c.req.param("installationId"), c.env);
+    const token = await installationToken(db, c.get("organizationId")!, c.req.param("installationId"), c.env);
     const repositoryFullName = `${c.req.param("owner")}/${c.req.param("repository")}`;
     const branches = await listGitHubRepositoryBranches(token, repositoryFullName);
     return c.json(branches.map(name => ({ name })));
@@ -675,8 +689,8 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
 hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const userId = c.get("userId");
-    const connection = await db.getCloudflareConnection(userId);
+    const organizationId = c.get("organizationId")!;
+    const connection = await db.getOrganizationCloudflareConnection(organizationId);
     const missingScopes = missingHostingScopes(connection?.scopes);
     if (connection && missingScopes.length > 0) {
       return c.json({
@@ -685,7 +699,7 @@ hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => 
         missingScopes,
       }, 409);
     }
-    const token = await getCloudflareUserAccessToken(db, userId, c.env);
+    const token = await getCloudflareOrganizationAccessToken(db, organizationId, c.env);
     const accounts = await listCloudflareAccounts(token);
     if (accounts.length === 0) {
       return c.json({
@@ -707,9 +721,10 @@ hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => 
 hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const projects = await db.getHostingProjects(c.get("userId"));
+    const organizationId = c.get("organizationId")!;
+    const projects = await db.getHostingProjects(organizationId);
     const result = await Promise.all(projects.map(async project => {
-      const deployments = await db.getHostingDeployments(project.id, c.get("userId"));
+      const deployments = await db.getHostingDeployments(project.id, organizationId);
       return {
         ...publicHostingProject(project),
         latestDeployment: deployments[0] ? publicDeployment(deployments[0]) : null,
@@ -726,6 +741,8 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
 hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
   if (!await rateLimit(db, `hosting:create:${userId}`, 10)) {
     return c.json({ error: "Too many hosting projects were created. Try again in a minute." }, 429);
   }
@@ -777,9 +794,9 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   let savedProjectId: string | null = null;
   let accessToken: string | null = null;
   try {
-    const installation = await db.getGithubInstallation(installationId, userId);
+    const installation = await db.getGithubInstallation(installationId, organizationId);
     if (!installation) return c.json({ error: "GitHub installation not found. Connect the account that owns this repository." }, 404);
-    const token = await installationToken(db, userId, installationId, c.env);
+    const token = await installationToken(db, organizationId, installationId, c.env);
     const repositories = await listGitHubInstallationRepositories(token);
     const repository = repositories.find(item =>
       String(item.id) === repositoryId && item.full_name.toLowerCase() === repositoryFullName.toLowerCase(),
@@ -791,11 +808,11 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       return c.json({ error: "Select a branch that exists in the connected repository." }, 400);
     }
 
-    const accounts = await listCloudflareAccounts(await getCloudflareUserAccessToken(db, userId, c.env));
+    const accounts = await listCloudflareAccounts(await getCloudflareOrganizationAccessToken(db, organizationId, c.env));
     if (!accounts.some(account => account.id === providerAccountId)) {
-      return c.json({ error: "Select a Cloudflare account available to your connected account." }, 403);
+      return c.json({ error: "Select a Cloudflare account available to this organization's connection." }, 403);
     }
-    accessToken = await cloudflareTokenForProject(db, userId, c.env);
+    accessToken = await cloudflareTokenForProject(db, organizationId, c.env);
 
     let detectedFramework = requestedFramework;
     const packageJson = await readGitHubRepositoryFile(token, repository.full_name, packageFilePath(rootDirectory));
@@ -812,7 +829,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       resolvedOutputDirectory ??= "out";
     }
 
-    providerProjectName = projectSlug(name, userId);
+    providerProjectName = projectSlug(name, organizationId);
     const providerProject = await createPagesProject(accessToken, {
       accountId: providerAccountId,
       projectName: providerProjectName,
@@ -831,6 +848,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
 
     const project = await db.createHostingProject({
       user_id: userId,
+      organization_id: organizationId,
       github_installation_id: installation.id,
       github_repository_id: repositoryId,
       repository_full_name: repository.full_name,
@@ -878,7 +896,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     if (providerCreated && providerProjectName && accessToken && providerAccountId) {
       await deletePagesProject(accessToken, providerAccountId, providerProjectName).catch(() => {});
     }
-    if (savedProjectId) await db.deleteHostingProject(savedProjectId, userId).catch(() => {});
+    if (savedProjectId) await db.deleteHostingProject(savedProjectId, organizationId).catch(() => {});
     const result = requestError(error);
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
@@ -887,7 +905,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
 hosting.get("/projects/:projectId", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const project = await ownedProject(db, c.req.param("projectId"), c.get("userId"));
+    const project = await ownedProject(db, c.req.param("projectId"), c.get("organizationId")!);
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
     return c.json(publicHostingProject(project));
   } catch {
@@ -898,7 +916,9 @@ hosting.get("/projects/:projectId", requireAuth, requireAccountAuth, async c => 
 hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
   if (!input) return c.json({ error: "Invalid project settings." }, 400);
@@ -955,12 +975,12 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   }
 
   try {
-    const token = await cloudflareTokenForProject(db, userId, c.env);
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
     await updatePagesProject(token, project.provider_account_id, project.provider_project_name, {
       build_config: pagesBuildConfig(nextProject),
       source: { config: pagesSourceConfig(nextProject) },
     });
-    const updated = await db.updateHostingProject(project.id, userId, update);
+    const updated = await db.updateHostingProject(project.id, organizationId, update);
     if (!updated) return c.json({ error: "Hosting project settings could not be saved." }, 502);
     await db.logActivity({
       user_id: userId,
@@ -978,12 +998,20 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
 
 hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const project = await ownedProject(db, c.req.param("projectId"), c.get("userId"));
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
-    const token = await cloudflareTokenForProject(db, c.get("userId"), c.env);
-    await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
-    await db.deleteHostingProject(project.id, c.get("userId"));
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    try {
+      await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
+    } catch (error) {
+      // A Pages project that was already removed upstream must not block
+      // deleting the AfuCloud record the user owns.
+      if (!(error instanceof CloudflareRequestError && error.status === 404)) throw error;
+    }
+    await db.deleteHostingProject(project.id, organizationId);
     await db.logActivity({
       user_id: c.get("userId"),
       action: "delete",
@@ -1001,9 +1029,21 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
 hosting.get("/projects/:projectId/deployments", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const project = await ownedProject(db, c.req.param("projectId"), c.get("userId"));
+    const organizationId = c.get("organizationId")!;
+    const project = await ownedProject(db, c.req.param("projectId"), organizationId);
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
-    const deployments = await db.getHostingDeployments(project.id, c.get("userId"));
+    let deployments = await db.getHostingDeployments(project.id, organizationId);
+    // Refresh in-flight builds on read so the dashboard shows the current stage
+    // instead of waiting for the five-minute scheduled sweep.
+    const active = deployments
+      .filter(deployment => deployment.status === "deploying" && deployment.provider_deployment_id)
+      .slice(0, 3);
+    if (active.length) {
+      await Promise.all(active.map(deployment =>
+        synchronizeProviderDeployment(c.env, db, deployment).catch(() => undefined),
+      ));
+      deployments = await db.getHostingDeployments(project.id, organizationId);
+    }
     return c.json(deployments.map(publicDeployment));
   } catch {
     return c.json({ error: "Deployment history could not be loaded." }, 502);
@@ -1013,15 +1053,17 @@ hosting.get("/projects/:projectId/deployments", requireAuth, requireAccountAuth,
 hosting.post("/projects/:projectId/deployments", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
   if (!await rateLimit(db, `hosting:deploy:${userId}`, 30)) {
     return c.json({ error: "Too many deployment requests. Try again in a minute." }, 429);
   }
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
   const branchName = safeText(input?.branch, 255) ?? project.production_branch;
   try {
-    const token = await installationToken(db, userId, project.github_installation_id, c.env);
+    const token = await installationToken(db, organizationId, project.github_installation_id, c.env);
     const branch = await getGitHubRepositoryBranch(token, project.repository_full_name, branchName);
     if (branch.name !== project.production_branch && !project.preview_deployments_enabled) {
       return c.json({ error: "Preview deployments are disabled for this project." }, 409);
@@ -1043,13 +1085,14 @@ hosting.post("/projects/:projectId/deployments", requireAuth, requireAccountAuth
 
 hosting.post("/projects/:projectId/deployments/:deploymentId/redeploy", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
-  const source = await db.getHostingDeployment(c.req.param("deploymentId"), userId);
+  const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id) return c.json({ error: "Deployment not found." }, 404);
   try {
-    const token = await installationToken(db, userId, project.github_installation_id, c.env);
+    const token = await installationToken(db, organizationId, project.github_installation_id, c.env);
     const branch = await getGitHubRepositoryBranch(token, project.repository_full_name, source.branch);
     const deployment = await createDeploymentRow(db, project, {
       environment: source.environment as DeploymentEnvironment,
@@ -1072,15 +1115,17 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/redeploy", requireA
 hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
-  const source = await db.getHostingDeployment(c.req.param("deploymentId"), userId);
+  const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id || source.environment !== "production" ||
       source.status !== "ready" || !source.provider_deployment_id) {
     return c.json({ error: "Choose a successful production deployment to roll back to." }, 409);
   }
   try {
-    const token = await cloudflareTokenForProject(db, userId, c.env);
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
     const providerDeployment = await rollbackPagesDeployment(
       token,
       project.provider_account_id,
@@ -1091,6 +1136,7 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
     if (!upstreamId) throw new Error("Cloudflare Pages did not return a rollback deployment identifier.");
     const deployment = await db.createHostingDeployment({
       user_id: userId,
+      organization_id: organizationId,
       project_id: project.id,
       source_deployment_id: source.id,
       environment: "production",
@@ -1120,22 +1166,23 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
 
 hosting.get("/deployments/:deploymentId/logs", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const deployment = await db.getHostingDeployment(c.req.param("deploymentId"), c.get("userId"));
+  const organizationId = c.get("organizationId")!;
+  const deployment = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!deployment) return c.json({ error: "Deployment not found." }, 404);
-  const project = await ownedProject(db, deployment.project_id, c.get("userId"));
+  const project = await ownedProject(db, deployment.project_id, organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   if (!deployment.provider_deployment_id) {
     return c.json({ logs: await db.getHostingDeploymentLogs(deployment.id), source: "afucloud" });
   }
   try {
-    const token = await cloudflareTokenForProject(db, c.get("userId"), c.env);
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
     const providerLogs: PagesLog[] = await getPagesDeploymentLogs(
       token,
       project.provider_account_id,
       project.provider_project_name,
       deployment.provider_deployment_id,
     );
-    const storedSecrets = await db.getHostingEnvironmentVariables(project.id, c.get("userId"));
+    const storedSecrets = await db.getHostingEnvironmentVariables(project.id, organizationId);
     if (storedSecrets.length && !c.env.HOSTING_ENCRYPTION_KEY) {
       return c.json({ error: "Build logs are hidden until secret redaction is available." }, 503);
     }
@@ -1149,8 +1196,11 @@ hosting.get("/deployments/:deploymentId/logs", requireAuth, requireAccountAuth, 
         ? (entry.level ?? "info").toLowerCase()
         : "info",
       stage: safeText(entry.stage, 100) ?? "build",
-      message: redactSecretValues(typeof entry.message === "string" ? entry.message : "", secretValues),
-      created_at: entry.timestamp ?? null,
+      message: redactSecretValues(
+        typeof entry.line === "string" ? entry.line : typeof entry.message === "string" ? entry.message : "",
+        secretValues,
+      ),
+      created_at: entry.ts ?? entry.timestamp ?? null,
     }));
     await db.insertHostingDeploymentLogs(logs).catch(() => {});
     return c.json({
@@ -1172,9 +1222,10 @@ hosting.get("/deployments/:deploymentId/logs", requireAuth, requireAccountAuth, 
 hosting.get("/projects/:projectId/environment-variables", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const project = await ownedProject(db, c.req.param("projectId"), c.get("userId"));
+    const organizationId = c.get("organizationId")!;
+    const project = await ownedProject(db, c.req.param("projectId"), organizationId);
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
-    const variables = await db.getHostingEnvironmentVariables(project.id, c.get("userId"));
+    const variables = await db.getHostingEnvironmentVariables(project.id, organizationId);
     return c.json(variables.map(item => ({
       id: item.id,
       name: item.name,
@@ -1190,7 +1241,9 @@ hosting.get("/projects/:projectId/environment-variables", requireAuth, requireAc
 hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
   const name = safeText(input?.name, 128);
@@ -1205,11 +1258,12 @@ hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAc
     return c.json({ error: "Hosting secret encryption is not configured on the AfuCloud API Worker." }, 503);
   }
   try {
-    const existing = await db.getHostingEnvironmentVariables(project.id, userId, environment);
+    const existing = await db.getHostingEnvironmentVariables(project.id, organizationId, environment);
     const oldValue = existing.find(item => item.name === name) ?? null;
     const encryptedValue = await encryptHostingSecret(value, c.env.HOSTING_ENCRYPTION_KEY);
     await db.upsertHostingEnvironmentVariable({
       user_id: userId,
+      organization_id: organizationId,
       project_id: project.id,
       environment,
       name,
@@ -1217,15 +1271,15 @@ hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAc
       updated_at: new Date().toISOString(),
     });
     try {
-      const token = await cloudflareTokenForProject(db, userId, c.env);
+      const token = await cloudflareTokenForProject(db, organizationId, c.env);
       await configurePagesEnvironment(db, c.env, project, token);
     } catch (error) {
       if (oldValue) {
         await db.upsertHostingEnvironmentVariable({ ...oldValue, encrypted_value: oldValue.encrypted_value });
       } else {
-        const current = (await db.getHostingEnvironmentVariables(project.id, userId, environment))
+        const current = (await db.getHostingEnvironmentVariables(project.id, organizationId, environment))
           .find(item => item.name === name);
-        if (current) await db.deleteHostingEnvironmentVariable(current.id, project.id, userId);
+        if (current) await db.deleteHostingEnvironmentVariable(current.id, project.id, organizationId);
       }
       throw error;
     }
@@ -1236,7 +1290,7 @@ hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAc
       resource_id: project.id,
       metadata: { name, environment },
     });
-    const saved = (await db.getHostingEnvironmentVariables(project.id, userId, environment)).find(item => item.name === name);
+    const saved = (await db.getHostingEnvironmentVariables(project.id, organizationId, environment)).find(item => item.name === name);
     return c.json(saved ? {
       id: saved.id,
       name: saved.name,
@@ -1253,15 +1307,17 @@ hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAc
 hosting.delete("/projects/:projectId/environment-variables/:variableId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
-    const variables = await db.getHostingEnvironmentVariables(project.id, userId);
+    const variables = await db.getHostingEnvironmentVariables(project.id, organizationId);
     const variable = variables.find(item => item.id === c.req.param("variableId"));
     if (!variable) return c.json({ error: "Environment variable not found." }, 404);
-    await db.deleteHostingEnvironmentVariable(variable.id, project.id, userId);
+    await db.deleteHostingEnvironmentVariable(variable.id, project.id, organizationId);
     try {
-      const token = await cloudflareTokenForProject(db, userId, c.env);
+      const token = await cloudflareTokenForProject(db, organizationId, c.env);
       await configurePagesEnvironment(db, c.env, project, token);
     } catch (error) {
       await db.upsertHostingEnvironmentVariable(variable);
@@ -1284,9 +1340,10 @@ hosting.delete("/projects/:projectId/environment-variables/:variableId", require
 hosting.get("/projects/:projectId/domains", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const project = await ownedProject(db, c.req.param("projectId"), c.get("userId"));
+    const organizationId = c.get("organizationId")!;
+    const project = await ownedProject(db, c.req.param("projectId"), organizationId);
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
-    const domains = await db.getHostingDomains(project.id, c.get("userId"));
+    const domains = await db.getHostingDomains(project.id, organizationId);
     const target = `${project.provider_project_name}.pages.dev`;
     return c.json(domains.map(domain => publicDomain(domain, target)));
   } catch {
@@ -1297,13 +1354,15 @@ hosting.get("/projects/:projectId/domains", requireAuth, requireAccountAuth, asy
 hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
   const hostname = validateHostname(input?.hostname);
   if (!hostname) return c.json({ error: "Enter a valid fully qualified domain name." }, 400);
   try {
-    const token = await cloudflareTokenForProject(db, userId, c.env);
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
     const providerDomain = await addPagesDomain(
       token,
       project.provider_account_id,
@@ -1313,6 +1372,7 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
     const state = mapPagesDomain(providerDomain);
     const domain = await db.createHostingDomain({
       user_id: userId,
+      organization_id: organizationId,
       project_id: project.id,
       hostname,
       verification_token: null,
@@ -1340,18 +1400,19 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
 
 hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
-  const domain = await db.getHostingDomain(c.req.param("domainId"), userId);
+  const domain = await db.getHostingDomain(c.req.param("domainId"), organizationId);
   if (!domain || domain.project_id !== project.id) return c.json({ error: "Hosting domain not found." }, 404);
   try {
-    const token = await cloudflareTokenForProject(db, userId, c.env);
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
     const domains = await listPagesDomains(token, project.provider_account_id, project.provider_project_name);
     const providerDomain = domains.find(item => item.name.toLowerCase() === domain.hostname.toLowerCase());
     if (!providerDomain) return c.json({ error: "Cloudflare Pages no longer reports this domain. Remove it and add it again." }, 409);
     const state = mapPagesDomain(providerDomain);
-    const updated = await db.updateHostingDomain(domain.id, userId, {
+    const updated = await db.updateHostingDomain(domain.id, organizationId, {
       verification_status: state.verificationStatus,
       ssl_status: state.sslStatus,
       provider_domain_id: providerDomain.id ?? domain.provider_domain_id,
@@ -1370,15 +1431,16 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
 
 hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const userId = c.get("userId");
-  const project = await ownedProject(db, c.req.param("projectId"), userId);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
-  const domain = await db.getHostingDomain(c.req.param("domainId"), userId);
+  const domain = await db.getHostingDomain(c.req.param("domainId"), organizationId);
   if (!domain || domain.project_id !== project.id) return c.json({ error: "Hosting domain not found." }, 404);
   try {
-    const token = await cloudflareTokenForProject(db, userId, c.env);
+    const token = await cloudflareTokenForProject(db, organizationId, c.env);
     await deletePagesDomain(token, project.provider_account_id, project.provider_project_name, domain.hostname);
-    await db.deleteHostingDomain(domain.id, userId);
+    await db.deleteHostingDomain(domain.id, organizationId);
     return c.json({ message: "Custom domain removed from this Pages project." });
   } catch (error) {
     const result = requestError(error);
@@ -1427,7 +1489,7 @@ hosting.post("/webhooks/github", async c => {
       if (repository && /^\d+$/.test(String(repository.id ?? "")) && ref && validCommitSha(sha)) {
         const installation = await db.getGithubInstallationByInstallationId(installationId);
         if (installation?.active) {
-          const projects = (await db.getHostingProjects(installation.user_id)).filter(project =>
+          const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
             project.github_repository_id === String(repository.id) &&
             (project.production_branch === ref || project.preview_deployments_enabled),
           );
@@ -1469,7 +1531,7 @@ hosting.post("/webhooks/github", async c => {
       ) {
         const installation = await db.getGithubInstallationByInstallationId(installationId);
         if (installation?.active) {
-          const projects = (await db.getHostingProjects(installation.user_id)).filter(project =>
+          const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
             project.github_repository_id === String(repository.id) &&
             project.preview_deployments_enabled,
           );
