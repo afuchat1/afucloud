@@ -12,13 +12,13 @@ import { useToast } from '@/hooks/use-toast';
 import { formatDate } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
 import { customFetchResponse } from '@workspace/api-client-react';
-import { ExternalLink, Github, Plus, RefreshCw, Rocket, Terminal } from 'lucide-react';
+import { ExternalLink, Github, Globe, ListChecks, Plus, RefreshCw, Rocket, Monitor } from 'lucide-react';
 import {
   HostingProjectPanel,
-  statusStyles,
   type HostingDeployment as Deployment,
   type HostingProject,
 } from '@/components/hosting-project-panel';
+import { deploymentStatusLabel, isDeploymentActive, siteUrlFor, statusStyles } from '@/lib/hosting-client';
 
 const authHeaders = () => ({
   'Content-Type': 'application/json',
@@ -78,6 +78,7 @@ export default function HostingPage() {
   const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
   const [activeProject, setActiveProject] = useState<HostingProject | null>(null);
+  const [panelTab, setPanelTab] = useState('builds');
 
   const installationsQuery = useQuery({
     queryKey: ['hosting', 'installations'],
@@ -87,6 +88,8 @@ export default function HostingPage() {
   const projectsQuery = useQuery({
     queryKey: ['hosting', 'projects'],
     queryFn: () => jsonFetch<HostingProject[]>('/v1/hosting/projects'),
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((project) => isDeploymentActive(project.latestDeployment?.status)) ? 5000 : false,
   });
 
   const installations = installationsQuery.data?.installations ?? [];
@@ -292,6 +295,10 @@ export default function HostingPage() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {projects.map((project) => {
             const deployment = project.latestDeployment;
+            const live = Boolean(
+              deployment && (deployment.status === 'ready' || deployment.status === 'success'),
+            );
+            const openUrl = siteUrlFor(project.providerProjectName, live) ?? (live ? deployment?.deploymentUrl : null);
             return (
               <div key={project.id} className="rounded-lg border border-card-border bg-card p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -300,7 +307,7 @@ export default function HostingPage() {
                   </div>
                   {deployment && (
                     <Badge className={statusStyles[deployment.status] ?? 'border-transparent bg-muted text-muted-foreground'}>
-                      {deployment.status}
+                      {deploymentStatusLabel(deployment.status)}
                     </Badge>
                   )}
                 </div>
@@ -328,15 +335,44 @@ export default function HostingPage() {
                     size="sm"
                     variant="outline"
                     className="gap-1.5"
-                    onClick={() => setActiveProject(project)}
-                    data-testid={`button-logs-${project.id}`}
+                    onClick={() => {
+                      setPanelTab('builds');
+                      setActiveProject(project);
+                    }}
+                    data-testid={`button-builds-${project.id}`}
                   >
-                    <Terminal className="h-3.5 w-3.5" />
-                    Logs
+                    <ListChecks className="h-3.5 w-3.5" />
+                    Builds
                   </Button>
-                  {deployment?.deploymentUrl && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setPanelTab('preview');
+                      setActiveProject(project);
+                    }}
+                    data-testid={`button-preview-${project.id}`}
+                  >
+                    <Monitor className="h-3.5 w-3.5" />
+                    Preview
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="gap-1.5"
+                    onClick={() => {
+                      setPanelTab('domains');
+                      setActiveProject(project);
+                    }}
+                    data-testid={`button-domains-${project.id}`}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    Domains
+                  </Button>
+                  {openUrl && (
                     <a
-                      href={deployment.deploymentUrl}
+                      href={openUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
@@ -355,6 +391,7 @@ export default function HostingPage() {
       <HostingProjectPanel
         project={activeProject}
         open={Boolean(activeProject)}
+        initialTab={panelTab}
         onOpenChange={(next) => {
           if (!next) setActiveProject(null);
         }}

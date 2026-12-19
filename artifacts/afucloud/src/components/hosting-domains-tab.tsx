@@ -1,0 +1,219 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useToast } from '@/hooks/use-toast';
+import { hostingFetch } from '@/lib/hosting-client';
+import { CheckCircle2, Copy, Globe, Loader2, Trash2 } from 'lucide-react';
+
+export type HostingDomain = {
+  id: string;
+  hostname: string;
+  verificationStatus: string;
+  sslStatus: string;
+  dnsRecord: { type: string; name: string; value: string };
+};
+
+type Props = {
+  projectId: string;
+};
+
+export function HostingDomainsTab({ projectId }: Props) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [hostname, setHostname] = useState('');
+
+  const domainsQuery = useQuery({
+    queryKey: ['hosting', 'domains', projectId],
+    queryFn: () => hostingFetch<HostingDomain[]>(`/v1/hosting/projects/${projectId}/domains`),
+  });
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ['hosting', 'domains', projectId] });
+  };
+
+  const addMutation = useMutation({
+    mutationFn: () =>
+      hostingFetch<HostingDomain>(`/v1/hosting/projects/${projectId}/domains`, {
+        method: 'POST',
+        body: JSON.stringify({ hostname }),
+      }),
+    onSuccess: (domain) => {
+      setHostname('');
+      invalidate();
+      toast({
+        title: 'Domain added',
+        description: `Point a CNAME for ${domain.hostname} at ${domain.dnsRecord.value}, then check the status.`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Could not add the domain', description: error.message, variant: 'destructive' });
+    },
+  });
+
+  const verifyMutation = useMutation({
+    mutationFn: (domainId: string) =>
+      hostingFetch<HostingDomain>(`/v1/hosting/projects/${projectId}/domains/${domainId}/verify`, { method: 'POST' }),
+    onSuccess: (domain) => {
+      invalidate();
+      toast({
+        title: domain.verificationStatus === 'verified' ? 'Domain verified' : 'Still verifying',
+        description:
+          domain.verificationStatus === 'verified'
+            ? `${domain.hostname} now serves this site.`
+            : `Cloudflare has not confirmed ${domain.hostname} yet. DNS changes can take a few minutes.`,
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Verification failed', description: error.message, variant: 'destructive' });
+    },
+  });
+
+  const removeMutation = useMutation({
+    mutationFn: (domainId: string) =>
+      hostingFetch<{ message: string }>(`/v1/hosting/projects/${projectId}/domains/${domainId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      invalidate();
+      toast({ title: 'Domain removed', description: 'The custom domain was detached from this site.' });
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Could not remove the domain', description: error.message, variant: 'destructive' });
+    },
+  });
+
+  const domains = domainsQuery.data ?? [];
+
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast({ title: 'Copied', description: value });
+    } catch {
+      toast({ title: 'Copy failed', description: 'Select the value and copy it manually.', variant: 'destructive' });
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <form
+        className="space-y-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (hostname.trim()) addMutation.mutate();
+        }}
+      >
+        <Label htmlFor="custom-domain">Custom domain</Label>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input
+            id="custom-domain"
+            placeholder="www.example.com"
+            value={hostname}
+            onChange={(event) => setHostname(event.target.value)}
+            autoComplete="off"
+            data-testid="input-custom-domain"
+          />
+          <Button
+            type="submit"
+            className="gap-1.5"
+            disabled={addMutation.isPending || !hostname.trim()}
+            data-testid="button-add-domain"
+          >
+            {addMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Globe className="h-4 w-4" />}
+            {addMutation.isPending ? 'Adding…' : 'Add domain'}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Add the domain here, then create a CNAME record at your DNS provider pointing it at the target below.
+        </p>
+        {addMutation.error && <p className="text-xs text-destructive">{(addMutation.error as Error).message}</p>}
+      </form>
+
+      <div className="space-y-2">
+        <h4 className="text-sm font-medium">Domains on this site</h4>
+        {domainsQuery.isLoading ? (
+          <div className="h-16 animate-pulse rounded-md border border-border bg-muted/40" />
+        ) : domainsQuery.error ? (
+          <p className="text-xs text-destructive">{(domainsQuery.error as Error).message}</p>
+        ) : domains.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No custom domains yet.</p>
+        ) : (
+          <ul className="space-y-2">
+            {domains.map((domain) => {
+              const verified = domain.verificationStatus === 'verified';
+              const verifying = verifyMutation.isPending && verifyMutation.variables === domain.id;
+              const removing = removeMutation.isPending && removeMutation.variables === domain.id;
+              return (
+                <li
+                  key={domain.id}
+                  className="rounded-md border border-border p-3"
+                  data-testid={`domain-${domain.id}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate text-sm font-medium text-foreground">{domain.hostname}</span>
+                      <Badge
+                        className={
+                          verified
+                            ? 'border-transparent bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        }
+                      >
+                        {verified ? 'Verified' : domain.verificationStatus || 'Pending'}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1.5"
+                        onClick={() => verifyMutation.mutate(domain.id)}
+                        disabled={verifying}
+                        data-testid={`button-verify-${domain.id}`}
+                      >
+                        {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                        {verifying ? 'Checking…' : 'Check status'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 gap-1.5 text-destructive hover:text-destructive"
+                        onClick={() => removeMutation.mutate(domain.id)}
+                        disabled={removing}
+                        data-testid={`button-remove-${domain.id}`}
+                      >
+                        {removing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="mt-2 rounded-md bg-muted/40 p-2 font-mono text-xs text-foreground">
+                    <p>
+                      {domain.dnsRecord.type} <span className="text-muted-foreground">{domain.dnsRecord.name}</span>{' '}
+                      → {domain.dnsRecord.value}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      onClick={() => copy(domain.dnsRecord.value)}
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy target
+                    </button>
+                    {domain.sslStatus && (
+                      <span className="text-xs text-muted-foreground">SSL {domain.sslStatus}</span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

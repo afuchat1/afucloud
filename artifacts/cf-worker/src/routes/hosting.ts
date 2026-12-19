@@ -40,7 +40,7 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { processHostingDeploymentById } from "../lib/hosting-jobs";
+import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs";
@@ -1003,7 +1003,18 @@ hosting.get("/projects/:projectId/deployments", requireAuth, requireAccountAuth,
     const db = createDbClient(c.env);
     const project = await ownedProject(db, c.req.param("projectId"), c.get("userId"));
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
-    const deployments = await db.getHostingDeployments(project.id, c.get("userId"));
+    let deployments = await db.getHostingDeployments(project.id, c.get("userId"));
+    // Refresh in-flight builds on read so the dashboard shows the current stage
+    // instead of waiting for the five-minute scheduled sweep.
+    const active = deployments
+      .filter(deployment => deployment.status === "deploying" && deployment.provider_deployment_id)
+      .slice(0, 3);
+    if (active.length) {
+      await Promise.all(active.map(deployment =>
+        synchronizeProviderDeployment(c.env, db, deployment).catch(() => undefined),
+      ));
+      deployments = await db.getHostingDeployments(project.id, c.get("userId"));
+    }
     return c.json(deployments.map(publicDeployment));
   } catch {
     return c.json({ error: "Deployment history could not be loaded." }, 502);
@@ -1149,8 +1160,11 @@ hosting.get("/deployments/:deploymentId/logs", requireAuth, requireAccountAuth, 
         ? (entry.level ?? "info").toLowerCase()
         : "info",
       stage: safeText(entry.stage, 100) ?? "build",
-      message: redactSecretValues(typeof entry.message === "string" ? entry.message : "", secretValues),
-      created_at: entry.timestamp ?? null,
+      message: redactSecretValues(
+        typeof entry.line === "string" ? entry.line : typeof entry.message === "string" ? entry.message : "",
+        secretValues,
+      ),
+      created_at: entry.ts ?? entry.timestamp ?? null,
     }));
     await db.insertHostingDeploymentLogs(logs).catch(() => {});
     return c.json({

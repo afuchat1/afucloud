@@ -1,22 +1,37 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { formatDate } from '@/lib/utils';
-import { API_BASE } from '@/lib/api-base';
-import { customFetchResponse } from '@workspace/api-client-react';
-import { ExternalLink, RefreshCw, Terminal } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useToast } from '@/hooks/use-toast';
+import {
+  deploymentStatusLabel,
+  hostingFetch,
+  isDeploymentActive,
+  siteUrlFor,
+  statusStyles,
+} from '@/lib/hosting-client';
+import { HostingBuildsTab } from '@/components/hosting-builds-tab';
+import { HostingPreviewTab } from '@/components/hosting-preview-tab';
+import { HostingDomainsTab } from '@/components/hosting-domains-tab';
+import { Copy, ExternalLink, Globe } from 'lucide-react';
+
+export { statusStyles };
 
 export type HostingDeployment = {
   id: string;
   status: string;
   environment: string;
+  trigger?: string;
   branch: string;
   commitSha?: string | null;
   commitMessage: string | null;
   deploymentUrl: string | null;
+  previewUrl?: string | null;
   errorMessage?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
   createdAt: string;
 };
 
@@ -25,188 +40,147 @@ export type HostingProject = {
   name: string;
   repositoryFullName: string;
   productionBranch: string;
+  providerProjectName?: string | null;
   latestDeployment: HostingDeployment | null;
 };
-
-export const statusStyles: Record<string, string> = {
-  success: 'border-transparent bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-  building: 'border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400',
-  queued: 'border-transparent bg-muted text-muted-foreground',
-  failure: 'border-transparent bg-destructive/15 text-destructive',
-  canceled: 'border-transparent bg-muted text-muted-foreground',
-};
-
-const activeStatuses = ['queued', 'building'];
-
-type DeploymentLog = {
-  sequence: number;
-  level: string;
-  stage: string;
-  message: string;
-  createdAt: string | null;
-};
-
-async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await customFetchResponse(`${API_BASE}${path}`, {
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data as T;
-}
 
 type Props = {
   project: HostingProject | null;
   open: boolean;
+  initialTab?: string;
   onOpenChange: (open: boolean) => void;
   onDeploy: (projectId: string) => void;
   deploying: boolean;
 };
 
-export function HostingProjectPanel({ project, open, onOpenChange, onDeploy, deploying }: Props) {
+export function HostingProjectPanel({ project, open, initialTab, onOpenChange, onDeploy, deploying }: Props) {
+  const { toast } = useToast();
+  const [tab, setTab] = useState('builds');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
 
   const deploymentsQuery = useQuery({
     queryKey: ['hosting', 'deployments', project?.id],
-    queryFn: () => jsonFetch<HostingDeployment[]>(`/v1/hosting/projects/${project!.id}/deployments`),
+    queryFn: () => hostingFetch<HostingDeployment[]>(`/v1/hosting/projects/${project!.id}/deployments`),
     enabled: open && Boolean(project),
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((item) => activeStatuses.includes(item.status)) ? 5000 : false,
+      (query.state.data ?? []).some((item) => isDeploymentActive(item.status)) ? 4000 : false,
   });
 
   const deployments = deploymentsQuery.data ?? [];
   const selected = deployments.find((item) => item.id === selectedId) ?? deployments[0] ?? null;
-  const isActive = selected ? activeStatuses.includes(selected.status) : false;
-
-  const logsQuery = useQuery({
-    queryKey: ['hosting', 'logs', selected?.id],
-    queryFn: () =>
-      jsonFetch<{ logs: DeploymentLog[]; source: string }>(`/v1/hosting/deployments/${selected!.id}/logs`),
-    enabled: open && Boolean(selected?.id),
-    refetchInterval: isActive ? 4000 : false,
-  });
-
-  const logs = logsQuery.data?.logs ?? [];
+  const ready = deployments.find((item) => item.status === 'ready' || item.status === 'success') ?? null;
+  const siteUrl = siteUrlFor(project?.providerProjectName, Boolean(ready));
+  const openUrl = siteUrl ?? ready?.deploymentUrl ?? null;
 
   useEffect(() => {
-    if (open) setSelectedId(null);
-  }, [open, project?.id]);
+    if (open) {
+      setSelectedId(null);
+      setTab(initialTab ?? 'builds');
+    }
+  }, [open, project?.id, initialTab]);
 
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [logs.length, selected?.id]);
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      toast({ title: 'Copied', description: value });
+    } catch {
+      toast({ title: 'Copy failed', description: 'Select the URL and copy it manually.', variant: 'destructive' });
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="flex max-h-[92vh] w-full flex-col gap-4 overflow-hidden sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle>{project?.name ?? 'Site'}</DialogTitle>
+          <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
+            <span className="truncate">{project?.name ?? 'Site'}</span>
+            {project?.latestDeployment && (
+              <Badge className={statusStyles[project.latestDeployment.status] ?? statusStyles.queued}>
+                {deploymentStatusLabel(project.latestDeployment.status)}
+              </Badge>
+            )}
+          </DialogTitle>
         </DialogHeader>
 
         {project && (
-          <div className="space-y-5">
-            <div className="space-y-1">
-              <p className="truncate text-sm text-muted-foreground">{project.repositoryFullName}</p>
-              <p className="text-xs text-muted-foreground">Branch {project.productionBranch}</p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                className="gap-1.5"
-                onClick={() => onDeploy(project.id)}
-                disabled={deploying}
-                data-testid="button-panel-deploy"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                {deploying ? 'Queueing…' : 'Deploy'}
-              </Button>
-              {selected?.deploymentUrl && (
-                <Button size="sm" variant="outline" className="gap-1.5" asChild>
-                  <a href={selected.deploymentUrl} target="_blank" rel="noreferrer">
-                    Open site
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </Button>
-              )}
-            </div>
-
+          <>
             <div className="space-y-2">
-              <h4 className="text-sm font-medium">Deployments</h4>
-              {deploymentsQuery.isLoading ? (
-                <div className="h-16 animate-pulse rounded-md border border-border bg-muted/40" />
-              ) : deployments.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No deployments yet. Deploy to start the first build.</p>
-              ) : (
-                <ul className="divide-y divide-border rounded-md border border-border">
-                  {deployments.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(item.id)}
-                        className={`flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted/50 ${
-                          item.id === selected?.id ? 'bg-muted/60' : ''
-                        }`}
-                        data-testid={`deployment-${item.id}`}
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium text-foreground">
-                            {item.commitMessage || item.branch}
-                          </span>
-                          <span className="block text-xs text-muted-foreground">
-                            {item.environment} · {formatDate(item.createdAt)}
-                          </span>
-                        </span>
-                        <Badge className={statusStyles[item.status] ?? statusStyles.queued}>{item.status}</Badge>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {deploymentsQuery.error && (
-                <p className="text-xs text-destructive">{(deploymentsQuery.error as Error).message}</p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-4 w-4 text-muted-foreground" />
-                <h4 className="text-sm font-medium">Build logs</h4>
-                {isActive && <span className="text-xs text-muted-foreground">Live</span>}
-              </div>
-              {selected?.errorMessage && (
-                <p className="text-xs text-destructive">{selected.errorMessage}</p>
-              )}
-              <div
-                className="max-h-64 overflow-y-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground"
-                data-testid="deployment-logs"
-              >
-                {!selected ? (
-                  <p className="text-muted-foreground">Select a deployment to read its build output.</p>
-                ) : logsQuery.isLoading ? (
-                  <p className="text-muted-foreground">Loading logs…</p>
-                ) : logsQuery.error ? (
-                  <p className="text-destructive">{(logsQuery.error as Error).message}</p>
-                ) : logs.length === 0 ? (
-                  <p className="text-muted-foreground">
-                    {isActive ? 'Waiting for build output…' : 'No logs were recorded for this deployment.'}
-                  </p>
-                ) : (
-                  <>
-                    {logs.map((log) => (
-                      <p key={log.sequence} className={log.level === 'error' ? 'text-destructive' : undefined}>
-                        <span className="text-muted-foreground">[{log.stage}]</span> {log.message}
-                      </p>
-                    ))}
-                    <div ref={logEndRef} />
-                  </>
+              <p className="truncate text-sm text-muted-foreground">
+                {project.repositoryFullName} · branch {project.productionBranch}
+              </p>
+              <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-2 sm:flex-row sm:items-center">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate font-mono text-xs text-foreground" data-testid="site-url">
+                    {openUrl ?? 'No live URL yet'}
+                  </span>
+                </div>
+                {openUrl && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 gap-1.5"
+                      onClick={() => copy(openUrl)}
+                      data-testid="button-copy-site-url"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-8 gap-1.5" asChild>
+                      <a href={openUrl} target="_blank" rel="noreferrer" data-testid="link-open-site">
+                        Open site
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </Button>
+                  </div>
                 )}
               </div>
             </div>
-          </div>
+
+            <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+              <TabsList className="w-full justify-start">
+                <TabsTrigger value="builds" data-testid="tab-builds">
+                  Builds
+                </TabsTrigger>
+                <TabsTrigger value="preview" data-testid="tab-preview">
+                  Preview
+                </TabsTrigger>
+                <TabsTrigger value="domains" data-testid="tab-domains">
+                  Domains
+                </TabsTrigger>
+              </TabsList>
+
+              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                <TabsContent value="builds" className="m-0 pt-3">
+                  <HostingBuildsTab
+                    projectId={project.id}
+                    deployments={deployments}
+                    loading={deploymentsQuery.isLoading}
+                    error={deploymentsQuery.error ? (deploymentsQuery.error as Error).message : null}
+                    selected={selected}
+                    onSelect={setSelectedId}
+                    onDeploy={() => onDeploy(project.id)}
+                    deploying={deploying}
+                  />
+                </TabsContent>
+
+                <TabsContent value="preview" className="m-0 pt-3">
+                  <HostingPreviewTab
+                    siteUrl={siteUrl}
+                    deploymentUrl={ready?.deploymentUrl ?? null}
+                    status={selected?.status ?? null}
+                    onDeploy={() => onDeploy(project.id)}
+                    deploying={deploying}
+                  />
+                </TabsContent>
+
+                <TabsContent value="domains" className="m-0 pt-3">
+                  <HostingDomainsTab projectId={project.id} />
+                </TabsContent>
+              </div>
+            </Tabs>
+          </>
         )}
       </DialogContent>
     </Dialog>

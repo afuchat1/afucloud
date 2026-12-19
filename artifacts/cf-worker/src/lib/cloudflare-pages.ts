@@ -3,6 +3,7 @@ import {
   cloudflareApi,
   type CloudflareApiEnvelope,
 } from "@workspace/cloudflare-integration";
+import { normalizePagesLogs, type PagesLog } from "./pages-logs";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
 
@@ -51,12 +52,8 @@ export interface PagesDomain {
   ssl?: { status?: string };
 }
 
-export interface PagesLog {
-  timestamp?: string;
-  level?: string;
-  message?: string;
-  stage?: string;
-}
+export type { PagesLog } from "./pages-logs";
+export { normalizePagesLogs } from "./pages-logs";
 
 export async function listCloudflareAccounts(accessToken: string): Promise<CloudflareAccount[]> {
   const accounts: CloudflareAccount[] = [];
@@ -292,11 +289,11 @@ export async function getPagesDeploymentLogs(
   projectName: string,
   deploymentId: string,
 ): Promise<PagesLog[]> {
-  const result = await pagesApi<PagesLog[]>(
+  const result = await pagesApi<unknown>(
     accessToken,
     endpoint(accountId, projectName, `/deployments/${encodeURIComponent(deploymentId)}/history/logs`),
   );
-  return Array.isArray(result) ? result : [];
+  return normalizePagesLogs(result);
 }
 
 export function normalizedPagesStatus(deployment: PagesDeployment): "ready" | "failed" | "deploying" {

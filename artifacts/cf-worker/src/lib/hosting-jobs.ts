@@ -173,7 +173,7 @@ export async function processHostingDeploymentById(
   }
 }
 
-async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment: any): Promise<void> {
+export async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment: any): Promise<void> {
   if (deployment.status !== "deploying" || !deployment.provider_deployment_id) return;
   const project = await db.getHostingProject(deployment.project_id, deployment.user_id);
   if (
