@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { authUsersTable, db, emailOutboxTable, loginIpsTable, profilesTable, refreshTokensTable } from "@workspace/db";
 import {
   hashPassword,
@@ -9,6 +9,7 @@ import {
   hashToken,
   refreshTokenExpiresAt,
 } from "../lib/auth";
+import { formatIpLocation, lookupIpLocation } from "../lib/ip-location";
 import {
   DASHBOARD_ACCESS_COOKIE,
   DASHBOARD_CSRF_COOKIE,
@@ -96,9 +97,17 @@ async function recordAfuCloudSignIn(
   const ip = normalizeIp(req.ip);
   if (!ip) return;
   const userAgent = req.get("user-agent")?.slice(0, 255) ?? null;
+  const location = await lookupIpLocation(ip);
 
   const [firstSeen] = await db.insert(loginIpsTable)
-    .values({ userId: authUser.id, ip, userAgent })
+    .values({
+      userId: authUser.id,
+      ip,
+      userAgent,
+      locationCity: location?.city ?? null,
+      locationCountry: location?.country ?? null,
+      locationCountryCode: location?.countryCode ?? null,
+    })
     .onConflictDoNothing()
     .returning({ id: loginIpsTable.id });
 
@@ -119,7 +128,7 @@ async function recordAfuCloudSignIn(
     recipientEmail,
     recipientName: profile.name ?? profile.fullName ?? null,
     templateKey: "new_login_ip",
-    payload: { ip, userAgent, loginAt: new Date().toISOString() },
+    payload: { ip, userAgent, location: formatIpLocation(location), loginAt: new Date().toISOString() },
   }).onConflictDoNothing();
 }
 
@@ -415,6 +424,24 @@ router.get("/v1/dashboard/session/me", requireDashboardSession, async (req: Auth
   if (!authUser) { res.status(404).json({ error: "User not found" }); return; }
   const profile = await ensureAfuCloudProfile(authUser);
   res.json(toApiUser(authUser, profile));
+});
+
+// GET /v1/dashboard/session/sign-ins — AfuCloud's own sign-in history for this account.
+router.get("/v1/dashboard/session/sign-ins", requireDashboardSession, async (req: AuthRequest, res): Promise<void> => {
+  const rows = await db.select()
+    .from(loginIpsTable)
+    .where(eq(loginIpsTable.userId, req.userId!))
+    .orderBy(desc(loginIpsTable.lastSeenAt))
+    .limit(10);
+  res.json({
+    signIns: rows.map((row) => ({
+      ip: row.ip,
+      userAgent: row.userAgent,
+      location: formatIpLocation({ city: row.locationCity, country: row.locationCountry }),
+      firstSeenAt: row.firstSeenAt.toISOString(),
+      lastSeenAt: row.lastSeenAt.toISOString(),
+    })),
+  });
 });
 
 // PATCH /v1/auth/me/update

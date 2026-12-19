@@ -158,7 +158,14 @@ export function createDbClient(env: Env) {
     },
 
     // ── Sign-in IP history ──────────────────────────────────────────────────
-    async recordLoginIp(data: { user_id: string; ip: string; user_agent: string | null }) {
+    async recordLoginIp(data: {
+      user_id: string;
+      ip: string;
+      user_agent: string | null;
+      location_city?: string | null;
+      location_country?: string | null;
+      location_country_code?: string | null;
+    }) {
       const r = await request(
         "/login_ips?on_conflict=user_id,ip",
         "POST",

@@ -4,6 +4,7 @@ import type { Env, AuthVariables } from "../types";
 import { createDbClient, type DbClient } from "../lib/db";
 import { enqueueEmailForUser } from "../lib/email-outbox";
 import { getTurnstileSiteKey, isTurnstileEnforced, verifyTurnstileToken } from "../lib/turnstile";
+import { formatIpLocation, requestIpLocation, type IpLocation } from "../lib/ip-location";
 import {
   resendSignupConfirmation,
   signInWithSupabase,
@@ -61,10 +62,18 @@ async function recordAfuCloudSignIn(
   user: { user_id: string; email?: string | null; email_verified?: boolean; name?: string | null; full_name?: string | null },
   ip: string | null,
   userAgent: string | null,
+  location: IpLocation | null,
   notify: boolean,
 ): Promise<void> {
   if (!ip) return;
-  const firstSeen = await db.recordLoginIp({ user_id: user.user_id, ip, user_agent: userAgent });
+  const firstSeen = await db.recordLoginIp({
+    user_id: user.user_id,
+    ip,
+    user_agent: userAgent,
+    location_city: location?.city ?? null,
+    location_country: location?.country ?? null,
+    location_country_code: location?.countryCode ?? null,
+  });
   if (!firstSeen || !notify) return;
 
   const recipientEmail = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
@@ -76,7 +85,7 @@ async function recordAfuCloudSignIn(
     recipient_email: recipientEmail,
     recipient_name: user.name ?? user.full_name ?? null,
     template_key: "new_login_ip",
-    payload: { ip, userAgent, loginAt: new Date().toISOString() },
+    payload: { ip, userAgent, location: formatIpLocation(location), loginAt: new Date().toISOString() },
     status: "pending",
   });
 }
@@ -324,6 +333,7 @@ auth.post("/register", rejectDeveloperCredential, requireCsrf, async (c) => {
       user,
       clientAddress({ ip: c.req.header("CF-Connecting-IP"), forwarded: c.req.header("X-Forwarded-For") }),
       c.req.header("User-Agent")?.slice(0, 255) ?? null,
+      requestIpLocation(c.req.raw.cf),
       false,
     );
   } catch {
@@ -469,6 +479,7 @@ auth.post("/login", rejectDeveloperCredential, requireCsrf, async (c) => {
       user,
       clientAddress({ ip: c.req.header("CF-Connecting-IP"), forwarded: c.req.header("X-Forwarded-For") }),
       c.req.header("User-Agent")?.slice(0, 255) ?? null,
+      requestIpLocation(c.req.raw.cf),
       true,
     );
   } catch {
