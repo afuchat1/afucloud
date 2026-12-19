@@ -29,7 +29,10 @@ function getJwtSecret(): string {
   throw new Error("JWT_SECRET must be configured outside development.");
 }
 const JWT_EXPIRES_IN = "1h";
-const REFRESH_EXPIRES_DAYS = 30;
+// A dashboard session never expires on its own: the refresh token is rotated
+// on every use, so this is only a far-future safety bound. Only signing out or
+// clearing the browser's cookies ends a session.
+const REFRESH_EXPIRES_DAYS = 36500;
 
 export function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, 12);

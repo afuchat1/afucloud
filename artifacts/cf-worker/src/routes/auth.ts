@@ -29,7 +29,10 @@ import {
 
 const auth = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 const ACCESS_COOKIE_MAX_AGE = 60 * 60;
-const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+// 400 days is the longest lifetime browsers keep a persistent cookie, and every
+// silent refresh renews it, so a returning visitor stays signed in until they
+// sign out or clear their browser data.
+const REFRESH_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 const DEFAULT_PUBLIC_SITE_URL = "https://cloud.afuchat.com";
 
 function confirmationRedirectUrl(env: Env): string {

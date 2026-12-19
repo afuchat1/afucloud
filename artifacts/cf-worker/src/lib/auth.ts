@@ -92,9 +92,14 @@ export async function hashToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * Dashboard sessions never expire on their own — the refresh token is rotated
+ * on every use, so this is only a far-future safety bound. Only signing out or
+ * clearing the browser's cookies ends a session.
+ */
 export function refreshTokenExpiresAt(): string {
   const d = new Date();
-  d.setDate(d.getDate() + 30);
+  d.setDate(d.getDate() + 36500);
   return d.toISOString();
 }
 
