@@ -15,6 +15,9 @@ export const loginIpsTable = afucloudSchema.table("login_ips", {
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
   ip: text("ip").notNull(),
   userAgent: text("user_agent"),
+  locationCity: text("location_city"),
+  locationCountry: text("location_country"),
+  locationCountryCode: text("location_country_code"),
   firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
