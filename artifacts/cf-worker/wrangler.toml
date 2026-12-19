@@ -37,6 +37,13 @@ WHOP_PRODUCT_ID = "prod_OCTeUVfYRo4E8"
 WHOP_PRO_PLAN_ID = "plan_acE7UJbwvOiMM"
 WHOP_BUSINESS_PLAN_ID = "plan_rHNQbmHe5SLw1"
 
+# GitHub App used by hosting (public identifiers only; the private key, client
+# secret and webhook secret are Worker secrets).
+GITHUB_APP_ID = "6301456"
+GITHUB_APP_SLUG = "afucloud-deploy"
+GITHUB_APP_CLIENT_ID = "Iv23ctXM9mLz1ThzDT7S"
+GITHUB_APP_AUTH_CALLBACK_URL = "https://api.afuchat.com/v1/hosting/github/oauth/callback"
+
 # ── Secrets (set via: wrangler secret put SECRET_NAME) ────────────────────────
 # SUPABASE_SERVICE_KEY      — Supabase service role key
 # SUPABASE_ANON_KEY         — Supabase public anon key for sign-up/sign-in
