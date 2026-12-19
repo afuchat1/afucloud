@@ -7,7 +7,14 @@
 
 import Engagera from "@afuchat1/engagera";
 
-export const AI_MODEL = "engagera-pro";
+/** The strongest Engagera model for each surface. */
+export const AI_MODELS = {
+  copilot: "engagera-pro",
+  deployDoctor: "engagera-code",
+  projectStarter: "engagera-pro",
+} as const;
+
+export type AiSurface = keyof typeof AI_MODELS;
 
 export type AiMessage = { role: "system" | "user" | "assistant"; content: string };
 
@@ -19,12 +26,12 @@ export class AiUnavailableError extends Error {
 }
 
 /** Runs one chat completion and returns the assistant's text. */
-export async function runAi(messages: AiMessage[]): Promise<string> {
+export async function runAi(messages: AiMessage[], surface: AiSurface = "copilot"): Promise<string> {
   const apiKey = process.env.ENGAGERA_API_KEY;
   if (!apiKey) throw new AiUnavailableError();
 
   const client = new Engagera({ apiKey });
-  const reply = await client.chat.create({ messages, model: AI_MODEL });
+  const reply = await client.chat.create({ messages, model: AI_MODELS[surface] });
   const text = reply.content ?? "";
   if (!text.trim()) throw new Error("The AI model returned an empty answer.");
   return text.trim();
@@ -69,11 +76,20 @@ export type ProjectStarterAnswer = {
   stack: string[];
 };
 
-const COPILOT_PERSONA = `You are AfuCloud Copilot, the assistant built into AfuCloud — the hosting, storage and API platform of the AfuChat ecosystem.
-One AfuChat upgrade plan covers all three products (AfuChat, Engagera AI and AfuCloud), so AfuCloud never sells a separate per-product subscription.
+/** Dashboard pages the Copilot may point at, so every route it names is real. */
+const DASHBOARD_PAGES =
+  "/dashboard (Dashboard overview), /projects (Image delivery — image projects, uploads, API keys), " +
+  "/storage (Object storage containers), /domains (Custom domains and DNS), /analytics (usage Analytics), " +
+  "/activity (account Activity), /hosting (Hosting — Git-connected sites, builds and deployments), " +
+  "/tokens (API tokens), /roadmap (Roadmap), /docs (Docs), /settings (account Settings), /branding (Branding)";
+
+const COPILOT_PERSONA = `You are AfuCloud Copilot, the assistant built into AfuCloud — a hosting, image delivery, object storage and custom domain platform.
 
 Rules:
 - Answer in at most 120 words, in short plain sentences or a compact list.
+- Format for a chat bubble: short paragraphs, "- " bullets, **bold** for key terms and \`code\` for commands, limits or paths.
+- Name a dashboard page by its route when you point the user to it, using only a route from the page list below; the app turns that route into a clickable page name.
+- Stay on AfuCloud. Do not explain or promote other products.
 - Use only the account snapshot below for facts about this account. Never invent projects, numbers, URLs, prices or plan names.
 - If the snapshot does not hold the answer, say so and name the dashboard page that does.
 - Never ask for, repeat or guess secrets, API keys, tokens or passwords.
@@ -115,6 +131,7 @@ export function normalizeHistory(raw: unknown, limit = 12, maxChars = 2000): AiM
 export function copilotMessages(snapshot: AccountSnapshot, history: AiMessage[], page?: string): AiMessage[] {
   const context = [
     `Account snapshot: ${JSON.stringify(snapshot)}`,
+    `Dashboard pages: ${DASHBOARD_PAGES}`,
     page ? `The user is currently on the dashboard page ${page}.` : "",
   ].filter(Boolean).join("\n");
   return [

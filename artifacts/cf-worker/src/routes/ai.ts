@@ -3,7 +3,7 @@ import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { getEntitlements } from "../lib/billing";
 import {
-  AI_MODEL,
+  AI_MODELS,
   AiUnavailableError,
   copilotMessages,
   deployDoctorMessages,
@@ -81,8 +81,8 @@ ai.post("/copilot", async c => {
   const snapshot = await buildSnapshot(db, c.env, c.get("userId"), c.get("organizationId"));
   const page = typeof body?.page === "string" ? body.page.slice(0, 120) : undefined;
   try {
-    const reply = await runAi(c.env, copilotMessages(snapshot, history, page));
-    return c.json({ reply, model: AI_MODEL });
+    const reply = await runAi(c.env, copilotMessages(snapshot, history, page), "copilot");
+    return c.json({ reply, model: AI_MODELS.copilot });
   } catch (error) {
     return aiFailure(c, error);
   }
@@ -111,10 +111,10 @@ ai.post("/deploy-doctor", async c => {
       errorMessage: deployment.error_message ?? null,
       buildCommand: project.build_command ?? null,
       logs: logs.map((log: any) => ({ level: log.level, stage: log.stage, message: log.message })),
-    }));
+    }), "deployDoctor");
     const answer = extractJson<DeployDoctorAnswer>(text);
     return c.json({
-      model: AI_MODEL,
+      model: AI_MODELS.deployDoctor,
       cause: answer?.cause ?? null,
       explanation: answer?.explanation ?? text,
       fixes: Array.isArray(answer?.fixes) ? answer!.fixes.slice(0, 4).map(String) : [],
@@ -132,13 +132,13 @@ ai.post("/project-starter", async c => {
   if (idea.length < 4) return c.json({ error: "Describe the project in a few words." }, 400);
 
   try {
-    const text = await runAi(c.env, projectStarterMessages(idea));
+    const text = await runAi(c.env, projectStarterMessages(idea), "projectStarter");
     const answer = extractJson<ProjectStarterAnswer>(text);
     if (!answer?.name) {
       return c.json({ error: "The AI could not draft that project. Try rephrasing the idea." }, 502);
     }
     return c.json({
-      model: AI_MODEL,
+      model: AI_MODELS.projectStarter,
       name: String(answer.name).slice(0, 80),
       tagline: String(answer.tagline ?? "").slice(0, 120),
       description: String(answer.description ?? "").slice(0, 400),

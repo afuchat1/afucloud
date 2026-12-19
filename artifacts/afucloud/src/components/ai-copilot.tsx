@@ -5,6 +5,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { askCopilot, type CopilotMessage } from '@/lib/ai-client';
+import { CopilotRichText } from '@/components/copilot-rich-text';
 
 const SUGGESTIONS = [
   'What can I do with my current plan?',
@@ -50,15 +51,19 @@ export function AiCopilot() {
 
   return (
     <>
-      <Button
-        onClick={() => setOpen(true)}
-        className="fixed bottom-5 right-5 z-40 gap-2 shadow-lg"
-        aria-label="Open AfuCloud Copilot"
-        data-testid="button-ai-copilot"
-      >
-        <Sparkles className="h-4 w-4" />
-        <span className="hidden sm:inline">Ask Copilot</span>
-      </Button>
+      {/* The wrapper owns the fixed position: the button's elevation utility
+          forces `position: relative`, which would stretch it as a flex item. */}
+      <div className="fixed bottom-5 right-5 z-40">
+        <Button
+          onClick={() => setOpen(true)}
+          className="gap-2 shadow-lg"
+          aria-label="Open AfuCloud Copilot"
+          data-testid="button-ai-copilot"
+        >
+          <Sparkles className="h-4 w-4" />
+          <span className="hidden sm:inline">Ask Copilot</span>
+        </Button>
+      </div>
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
@@ -68,7 +73,7 @@ export function AiCopilot() {
               AfuCloud Copilot
             </SheetTitle>
             <SheetDescription className="text-xs">
-              Answers use your own projects, hosting and plan. One AfuChat plan covers AfuChat, Engagera AI and AfuCloud.
+              Answers use your own projects, hosting and plan.
             </SheetDescription>
           </SheetHeader>
 
@@ -103,7 +108,11 @@ export function AiCopilot() {
                   }`}
                   data-testid={`ai-copilot-message-${message.role}`}
                 >
-                  <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                  {message.role === 'assistant' ? (
+                    <CopilotRichText content={message.content} onNavigate={() => setOpen(false)} />
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                  )}
                 </div>
               ))
             )}

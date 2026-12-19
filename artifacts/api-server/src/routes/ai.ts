@@ -10,7 +10,7 @@ import {
 import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
 import { getBillingSummary } from "../lib/billing";
 import {
-  AI_MODEL,
+  AI_MODELS,
   AiUnavailableError,
   copilotMessages,
   deployDoctorMessages,
@@ -85,8 +85,8 @@ router.post("/v1/assistant/copilot", requireAuth, requireAccountAuth, async (req
   const page = typeof req.body?.page === "string" ? req.body.page.slice(0, 120) : undefined;
   try {
     const snapshot = await buildSnapshot(req.userId!);
-    const reply = await runAi(copilotMessages(snapshot, history, page));
-    res.json({ reply, model: AI_MODEL });
+    const reply = await runAi(copilotMessages(snapshot, history, page), "copilot");
+    res.json({ reply, model: AI_MODELS.copilot });
   } catch (error) {
     aiFailure(res, error);
   }
@@ -132,10 +132,10 @@ router.post("/v1/assistant/deploy-doctor", requireAuth, requireAccountAuth, asyn
       errorMessage: deployment.errorMessage ?? null,
       buildCommand: project.buildCommand ?? null,
       logs: logs.reverse(),
-    }));
+    }), "deployDoctor");
     const answer = extractJson<DeployDoctorAnswer>(text);
     res.json({
-      model: AI_MODEL,
+      model: AI_MODELS.deployDoctor,
       cause: answer?.cause ?? null,
       explanation: answer?.explanation ?? text,
       fixes: Array.isArray(answer?.fixes) ? answer.fixes.slice(0, 4).map(String) : [],
@@ -154,14 +154,14 @@ router.post("/v1/assistant/project-starter", requireAuth, requireAccountAuth, as
     return;
   }
   try {
-    const text = await runAi(projectStarterMessages(idea));
+    const text = await runAi(projectStarterMessages(idea), "projectStarter");
     const answer = extractJson<ProjectStarterAnswer>(text);
     if (!answer?.name) {
       res.status(502).json({ error: "The AI could not draft that project. Try rephrasing the idea." });
       return;
     }
     res.json({
-      model: AI_MODEL,
+      model: AI_MODELS.projectStarter,
       name: String(answer.name).slice(0, 80),
       tagline: String(answer.tagline ?? "").slice(0, 120),
       description: String(answer.description ?? "").slice(0, 400),
