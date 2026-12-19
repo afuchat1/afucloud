@@ -120,3 +120,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS cloudflare_connections_user_unique
   ON afucloud.cloudflare_connections(user_id) WHERE organization_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS cloudflare_connections_organization_unique
   ON afucloud.cloudflare_connections(organization_id) WHERE organization_id IS NOT NULL;
+
+-- Tenants and their members are service-role only, like every other AfuCloud
+-- table: no anon/authenticated access, RLS on for parity with the schema.
+ALTER TABLE afucloud.organizations ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE afucloud.organizations FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE afucloud.organizations TO service_role;
+
+ALTER TABLE afucloud.organization_members ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE afucloud.organization_members FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE afucloud.organization_members TO service_role;
