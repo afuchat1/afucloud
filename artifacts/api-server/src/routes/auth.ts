@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
-import { and, eq, isNull, sql } from "drizzle-orm";
-import { authUsersTable, db, profilesTable, refreshTokensTable } from "@workspace/db";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { authUsersTable, db, emailOutboxTable, loginIpsTable, profilesTable, refreshTokensTable } from "@workspace/db";
 import {
   hashPassword,
   verifyPassword,
@@ -9,6 +9,7 @@ import {
   hashToken,
   refreshTokenExpiresAt,
 } from "../lib/auth";
+import { formatIpLocation, lookupIpLocation } from "../lib/ip-location";
 import {
   DASHBOARD_ACCESS_COOKIE,
   DASHBOARD_CSRF_COOKIE,
@@ -24,7 +25,10 @@ import crypto from "crypto";
 
 const router: IRouter = Router();
 const ACCESS_COOKIE_MAX_AGE = 60 * 60 * 1000;
-const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+// 400 days is the longest lifetime browsers keep a persistent cookie, and every
+// silent refresh renews it, so a returning visitor stays signed in until they
+// sign out or clear their browser data.
+const REFRESH_COOKIE_MAX_AGE = 400 * 24 * 60 * 60 * 1000;
 
 function sessionCookieOptions(httpOnly: boolean, maxAge: number) {
   return {
@@ -67,6 +71,65 @@ function getAuthName(email: string, metadata: unknown): string {
   const values = metadata && typeof metadata === "object" ? metadata as AuthMetadata : {};
   const name = values.name ?? values.full_name ?? values.display_name;
   return typeof name === "string" && name.trim() ? name.trim() : email.split("@")[0];
+}
+
+type ClientAddressRequest = { ip?: string; get(name: string): string | undefined };
+
+function normalizeIp(value: string | undefined | null): string | null {
+  const ip = typeof value === "string" ? value.trim() : "";
+  if (!ip) return null;
+  return ip.replace(/^::ffff:/, "").slice(0, 64);
+}
+
+/**
+ * Records the sign-in address in AfuCloud's own history and, the first time an
+ * address is seen for an account, queues an AfuCloud security email.
+ *
+ * The history lives in AfuCloud's schema, so a sign-in on another Afu product
+ * neither suppresses an AfuCloud alert nor triggers one on AfuCloud's behalf.
+ */
+async function recordAfuCloudSignIn(
+  authUser: typeof authUsersTable.$inferSelect,
+  profile: typeof profilesTable.$inferSelect,
+  req: ClientAddressRequest,
+  options: { notify: boolean },
+): Promise<void> {
+  const ip = normalizeIp(req.ip);
+  if (!ip) return;
+  const userAgent = req.get("user-agent")?.slice(0, 255) ?? null;
+  const location = await lookupIpLocation(ip);
+
+  const [firstSeen] = await db.insert(loginIpsTable)
+    .values({
+      userId: authUser.id,
+      ip,
+      userAgent,
+      locationCity: location?.city ?? null,
+      locationCountry: location?.country ?? null,
+      locationCountryCode: location?.countryCode ?? null,
+    })
+    .onConflictDoNothing()
+    .returning({ id: loginIpsTable.id });
+
+  if (!firstSeen) {
+    await db.update(loginIpsTable)
+      .set({ lastSeenAt: new Date() })
+      .where(and(eq(loginIpsTable.userId, authUser.id), eq(loginIpsTable.ip, ip)));
+    return;
+  }
+
+  const recipientEmail = (profile.email ?? authUser.email ?? "").trim().toLowerCase();
+  if (!options.notify || !profile.emailVerified || !recipientEmail) return;
+
+  const ipKey = crypto.createHash("sha256").update(ip).digest("hex").slice(0, 24);
+  await db.insert(emailOutboxTable).values({
+    eventKey: `new-login-ip:${authUser.id}:${ipKey}`,
+    userId: authUser.id,
+    recipientEmail,
+    recipientName: profile.name ?? profile.fullName ?? null,
+    templateKey: "new_login_ip",
+    payload: { ip, userAgent, location: formatIpLocation(location), loginAt: new Date().toISOString() },
+  }).onConflictDoNothing();
 }
 
 function authUnavailable(res: Parameters<Parameters<typeof router.post>[1]>[1], operation: string, error: unknown): void {
@@ -250,6 +313,16 @@ router.post("/v1/dashboard/session/register", rejectDeveloperCredential, require
     rawUserMetaData: { name },
   }).returning();
   const user = await ensureAfuCloudProfile(authUser);
+  // A brand-new account's first address is recorded silently: the owner does not
+  // need an alert about the sign-up they just made.
+  try {
+    await recordAfuCloudSignIn(authUser, user, req, { notify: false });
+  } catch (error) {
+    logger.warn(
+      { operation: "auth.register.new_ip_notice", message: error instanceof Error ? error.message : String(error) },
+      "Sign-in address could not be recorded",
+    );
+  }
   const accessToken = signAccessToken({ userId: authUser.id, email: authUser.email ?? email });
   const rawRefresh = generateSecureToken();
   await db.insert(refreshTokensTable).values({
@@ -282,6 +355,14 @@ router.post("/v1/dashboard/session/login", rejectDeveloperCredential, requireCsr
       return;
     }
     const user = await ensureAfuCloudProfile(sharedAuthUser);
+    try {
+      await recordAfuCloudSignIn(sharedAuthUser, user, req, { notify: true });
+    } catch (error) {
+      logger.warn(
+        { operation: "auth.login.new_ip_notice", message: error instanceof Error ? error.message : String(error) },
+        "New sign-in notice could not be recorded",
+      );
+    }
     const accessToken = signAccessToken({ userId: sharedAuthUser.id, email: sharedAuthUser.email ?? email });
     const rawRefresh = generateSecureToken();
     await db.insert(refreshTokensTable).values({
@@ -343,6 +424,24 @@ router.get("/v1/dashboard/session/me", requireDashboardSession, async (req: Auth
   if (!authUser) { res.status(404).json({ error: "User not found" }); return; }
   const profile = await ensureAfuCloudProfile(authUser);
   res.json(toApiUser(authUser, profile));
+});
+
+// GET /v1/dashboard/session/sign-ins — AfuCloud's own sign-in history for this account.
+router.get("/v1/dashboard/session/sign-ins", requireDashboardSession, async (req: AuthRequest, res): Promise<void> => {
+  const rows = await db.select()
+    .from(loginIpsTable)
+    .where(eq(loginIpsTable.userId, req.userId!))
+    .orderBy(desc(loginIpsTable.lastSeenAt))
+    .limit(10);
+  res.json({
+    signIns: rows.map((row) => ({
+      ip: row.ip,
+      userAgent: row.userAgent,
+      location: formatIpLocation({ city: row.locationCity, country: row.locationCountry }),
+      firstSeenAt: row.firstSeenAt.toISOString(),
+      lastSeenAt: row.lastSeenAt.toISOString(),
+    })),
+  });
 });
 
 // PATCH /v1/auth/me/update

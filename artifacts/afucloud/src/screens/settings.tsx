@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useToast } from '@/hooks/use-toast';
-import { CreditCard, Copy, ExternalLink, RefreshCw, User, Shield, LogOut } from 'lucide-react';
+import { CreditCard, Copy, ExternalLink, RefreshCw, User, Shield, LogOut, Monitor } from 'lucide-react';
+import { deviceLabel, signInTime } from '@/lib/device-label';
 import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, type DashboardUser } from '@/lib/auth-session';
 import { customFetch } from '@workspace/api-client-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -44,6 +45,14 @@ type BillingSummary = {
     apiKeys: number;
   };
   plans: BillingPlan[];
+};
+
+type SignIn = {
+  ip: string;
+  userAgent: string | null;
+  location: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
 };
 
 function billingLimitLabel(plan: BillingPlan): string[] {
@@ -84,6 +93,11 @@ export default function SettingsPage() {
   const { data: user, isLoading } = useQuery({
     queryKey: ['dashboard-session', 'me'],
     queryFn: () => dashboardSessionRequest<DashboardUser>('me'),
+  });
+  const signInsQuery = useQuery({
+    queryKey: ['dashboard-session', 'sign-ins'],
+    queryFn: () => dashboardSessionRequest<{ signIns: SignIn[] }>('sign-ins'),
+    retry: false,
   });
   const billingQuery = useQuery({
     queryKey: ['billing', 'subscription'],
@@ -536,6 +550,53 @@ export default function SettingsPage() {
                 {changingPassword ? 'Updating…' : 'Update password'}
               </Button>
             </form>
+          </section>
+
+          {/* Recent sign-ins */}
+          <section className="rounded-lg border border-card-border bg-card p-6 space-y-5" data-testid="recent-sign-ins">
+            <div className="flex items-center gap-3">
+              <div className="rounded-lg bg-primary/10 p-2">
+                <Monitor className="h-4 w-4 text-primary" strokeWidth={2} />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">Recent sign-ins</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Addresses and devices AfuCloud has seen on this account.
+                </p>
+              </div>
+            </div>
+            {signInsQuery.isLoading && (
+              <p className="text-sm text-muted-foreground">Loading sign-ins…</p>
+            )}
+            {signInsQuery.isError && (
+              <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                Could not load sign-ins: {(signInsQuery.error as Error).message}
+              </p>
+            )}
+            {signInsQuery.data?.signIns.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                No sign-ins recorded yet. Your next sign-in appears here.
+              </p>
+            )}
+            {(signInsQuery.data?.signIns.length ?? 0) > 0 && (
+              <ul className="divide-y divide-border/60">
+                {signInsQuery.data?.signIns.map(signIn => (
+                  <li
+                    key={`${signIn.ip}-${signIn.firstSeenAt}`}
+                    className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">{deviceLabel(signIn.userAgent)}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {signIn.location || 'Location unavailable'} ·{' '}
+                        <span className="font-mono">{signIn.ip}</span>
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-xs text-muted-foreground">{signInTime(signIn.lastSeenAt)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
 

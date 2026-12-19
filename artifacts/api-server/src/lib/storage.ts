@@ -42,13 +42,13 @@ export async function readDevObject(key: string): Promise<Buffer | null> {
   }
 }
 
+/**
+ * Canonical public URL for a stored object. Always the CDN URL — API responses
+ * must never expose the /v1/storage serving endpoint as an object's URL.
+ */
 export function getPublicUrl(key: string): string {
-  if (hasCredentials()) {
-    const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-    return `${PUBLIC_IMAGE_BASE_URL}/${encodedKey}`;
-  }
-  // Local development uploads are not in R2, so keep their local preview route.
-  return `/api/v1/storage/${encodeURIComponent(key)}`;
+  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  return `${PUBLIC_IMAGE_BASE_URL}/${encodedKey}`;
 }
 
 export function getDownloadUrl(key: string, filename: string): string {

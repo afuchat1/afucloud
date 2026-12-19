@@ -83,9 +83,9 @@ export function resolveImageUrl(url: string | null | undefined): string {
   const publicCdnUrl = publicUrlForCdnPath(url);
   if (publicCdnUrl) return publicCdnUrl;
   const isAbsoluteUrl = /^(?:https?:)?\/\//i.test(url);
-  const publicStorageUrl = (!isDevelopment || isAbsoluteUrl)
-    ? publicUrlForStorageEndpoint(url)
-    : null;
+  // Storage endpoint paths always resolve to the public CDN URL, in every
+  // environment, so an image never renders or displays an API endpoint.
+  const publicStorageUrl = publicUrlForStorageEndpoint(url);
   if (publicStorageUrl) return publicStorageUrl;
   if (isAbsoluteUrl || /^(?:data|blob):/i.test(url)) return url;
   const base = API_BASE.replace(/\/+$/, '');

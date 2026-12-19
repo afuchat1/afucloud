@@ -17,8 +17,8 @@ bucket_name = "afucloud-images"
 
 # ── Vars (non-secret) ─────────────────────────────────────────────────────────
 [vars]
-SUPABASE_URL = "https://poijhidfekwfthyksatp.supabase.co"
-SUPABASE_PROJECT_ID = "poijhidfekwfthyksatp"
+SUPABASE_URL = "https://rhnsjqqtdzlkvqazfcbg.supabase.co"
+SUPABASE_PROJECT_ID = "rhnsjqqtdzlkvqazfcbg"
 SUPABASE_DB_SCHEMA = "afucloud"
 R2_BUCKET_NAME = "afucloud-images"
 CLOUDFLARE_ACCOUNT_ID = "42e79186125e8ff83e51f15816e074de"

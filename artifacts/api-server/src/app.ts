@@ -12,6 +12,11 @@ import { logger } from "./lib/logger";
 
 const app: Express = express();
 
+// The dashboard is served through a reverse proxy, so the client address only
+// appears in X-Forwarded-For. Trusting just the private hops keeps a caller from
+// spoofing the address used for new sign-in alerts.
+app.set("trust proxy", "loopback, linklocal, uniquelocal");
+
 app.use(
   pinoHttp({
     logger,
