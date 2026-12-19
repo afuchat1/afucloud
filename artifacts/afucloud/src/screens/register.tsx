@@ -41,7 +41,7 @@ export default function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!turnstileToken) {
-      setRegisterError('Complete Cloudflare human verification before creating an account.');
+      setRegisterError('Complete the human verification before creating an account.');
       return;
     }
 

@@ -73,17 +73,17 @@ export async function listCloudflareAccounts(accessToken: string): Promise<Cloud
     const totalPages = result.result_info?.total_pages;
     if (totalPages ? page >= totalPages : batch.length < 50) return accounts;
   }
-  throw new CloudflareRequestError("Too many Cloudflare accounts to list safely", 502);
+  throw new CloudflareRequestError("Too many accounts to list safely", 502);
 }
 
 function assertAccountId(accountId: string): string {
-  if (!/^[a-f0-9]{32}$/i.test(accountId)) throw new Error("Invalid Cloudflare account identifier");
+  if (!/^[a-f0-9]{32}$/i.test(accountId)) throw new Error("Invalid account identifier");
   return accountId;
 }
 
 function assertPagesProjectName(projectName: string): string {
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(projectName)) {
-    throw new Error("Invalid Cloudflare Pages project name");
+    throw new Error("Invalid site identifier");
   }
   return projectName;
 }
@@ -111,7 +111,7 @@ async function pagesApi<T>(
   const envelope = await response.json().catch(() => ({})) as CloudflareApiEnvelope<T>;
   if (!response.ok || envelope.success !== true) {
     throw new CloudflareRequestError(
-      "Cloudflare Pages could not complete the request",
+      "AfuCloud hosting could not complete the request",
       response.status || 502,
       undefined,
       response.status,

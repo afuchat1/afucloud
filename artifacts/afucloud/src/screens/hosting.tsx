@@ -230,7 +230,7 @@ export default function HostingPage() {
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
       toast({ title: 'Site deleted', description: data.message ?? 'The site and its history were removed.' });
-      setActiveProject(null);
+      setActiveProjectId(null);
       setDeleteTarget(null);
     },
     onError: (error: Error) => {
@@ -291,7 +291,7 @@ export default function HostingPage() {
           onSelect={(next) => {
             setActiveOrganizationId(next);
             setOrganizationId(next);
-            setActiveProject(null);
+            setActiveProjectId(null);
             void queryClient.invalidateQueries({ queryKey: ['hosting'] });
           }}
           onChanged={() => {
@@ -302,7 +302,7 @@ export default function HostingPage() {
 
       <PageHeader
         title="Hosting"
-        description="Deploy a GitHub repository to Cloudflare Pages and follow every build."
+        description="Deploy a GitHub repository and follow every build."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -362,7 +362,7 @@ export default function HostingPage() {
         <EmptyState
           icon={Rocket}
           title="No sites yet"
-          description="Create your first site from a GitHub repository and Cloudflare Pages builds it on every push."
+          description="Create your first site from a GitHub repository and AfuCloud builds it on every push."
           action={{ label: 'New site', onClick: () => setOpen(true) }}
         />
       ) : (
@@ -411,7 +411,7 @@ export default function HostingPage() {
                     className="gap-1.5"
                     onClick={() => {
                       setPanelTab('builds');
-                      setActiveProject(project);
+                      setActiveProjectId(project.id);
                     }}
                     data-testid={`button-builds-${project.id}`}
                   >
@@ -424,7 +424,7 @@ export default function HostingPage() {
                     className="gap-1.5"
                     onClick={() => {
                       setPanelTab('preview');
-                      setActiveProject(project);
+                      setActiveProjectId(project.id);
                     }}
                     data-testid={`button-preview-${project.id}`}
                   >
@@ -437,7 +437,7 @@ export default function HostingPage() {
                     className="gap-1.5"
                     onClick={() => {
                       setPanelTab('domains');
-                      setActiveProject(project);
+                      setActiveProjectId(project.id);
                     }}
                     data-testid={`button-domains-${project.id}`}
                   >
@@ -478,7 +478,7 @@ export default function HostingPage() {
         open={Boolean(activeProject)}
         initialTab={panelTab}
         onOpenChange={(next) => {
-          if (!next) setActiveProject(null);
+          if (!next) setActiveProjectId(null);
         }}
         onDeploy={(projectId) => deployMutation.mutate(projectId)}
         deploying={deployMutation.isPending}
@@ -581,7 +581,7 @@ export default function HostingPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="site-account">Cloudflare account</Label>
+              <Label htmlFor="site-account">Deploy account</Label>
               <select
                 id="site-account"
                 value={accountId}
@@ -595,7 +595,7 @@ export default function HostingPage() {
                   {accountsQuery.isLoading
                     ? 'Loading accounts…'
                     : (accountsQuery.data ?? []).length === 0
-                      ? 'No Cloudflare account available'
+                      ? 'No account available'
                       : 'Select an account'}
                 </option>
                 {(accountsQuery.data ?? []).map((account) => (
@@ -657,7 +657,7 @@ export default function HostingPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleteTarget?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently deletes the Cloudflare Pages project, every deployment and build log, custom
+              This permanently deletes the AfuCloud site, every deployment and build log, custom
               domains, and environment variables. The site URL stops working immediately and this cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>

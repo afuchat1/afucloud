@@ -182,7 +182,7 @@ export default function DomainDnsPage() {
     try {
       const result = await verifyRecord.mutateAsync({ domainId, recordId: record.id });
       setVerification(prev => ({ ...prev, [record.id]: result }));
-      toast({ title: result.publiclyVisible ? 'Public DNS answer found' : 'Cloudflare record verified', description: result.publiclyVisible ? 'The record is visible in public DNS.' : 'Configured in Cloudflare, but not yet visible in public DNS.' });
+      toast({ title: result.publiclyVisible ? 'Public DNS answer found' : 'Record verified', description: result.publiclyVisible ? 'The record is visible in public DNS.' : 'Configured in your DNS account, but not yet visible in public DNS.' });
     } catch (error) {
       toast({ title: 'DNS verification failed', description: error instanceof Error ? error.message : 'Please try again', variant: 'destructive' });
     }
@@ -218,27 +218,27 @@ export default function DomainDnsPage() {
     {domain && <>
       <section className="grid gap-3 sm:grid-cols-2" aria-label="DNS configuration and propagation status">
         <div className="rounded-xl border border-card-border bg-card p-4" data-testid="cloudflare-zone-status">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Cloud className="h-4 w-4 text-primary" />Cloudflare configuration</div>
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Cloud className="h-4 w-4 text-primary" />DNS configuration</div>
           {connection.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking connection…</p>
             : !connection.data?.connected ? <div className="mt-3"><Badge good={false}>Not connected</Badge><p className="mt-2 text-xs text-muted-foreground">Connect Cloudflare from the <Link href="/domains" className="text-primary underline">domains page</Link> to manage records.</p></div>
             : zones.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking available zones…</p>
             : zones.isError ? <div className="mt-3 flex items-center gap-2 text-sm text-destructive">Zone lookup failed<button className="underline" onClick={() => zones.refetch()}>Retry</button></div>
             : matchedZone ? <div className="mt-3 flex items-center justify-between"><div><Badge good={matchedZone.status === 'active'}>{matchedZone.status}</Badge><p className="mt-2 font-mono text-sm">{matchedZone.name}</p></div><span className="text-xs text-muted-foreground">Authoritative zone</span></div>
-            : <div className="mt-3"><Badge good={false}>Zone unavailable</Badge><p className="mt-2 text-xs text-muted-foreground">No accessible Cloudflare zone exactly matches this registered domain. Check the connection or zone access.</p></div>}
+            : <div className="mt-3"><Badge good={false}>Zone unavailable</Badge><p className="mt-2 text-xs text-muted-foreground">No accessible DNS zone exactly matches this registered domain. Check the connection or zone access.</p></div>}
         </div>
         <div className="rounded-xl border border-card-border bg-card p-4" data-testid="public-dns-status">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Globe2 className="h-4 w-4 text-primary" />Public DNS propagation</div>
-          <p className="mt-3 text-sm font-medium">Cloudflare configuration is not the same as public visibility.</p>
+          <p className="mt-3 text-sm font-medium">DNS configuration is not the same as public visibility.</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Use “Check DNS” on a record to compare the authoritative configuration with answers visible to public resolvers. Propagation may take time.</p>
         </div>
       </section>
 
       {!connection.isLoading && connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && !matchedZone &&
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100" data-testid="zone-missing-notice">DNS management is unavailable because no accessible Cloudflare zone matches <strong>{domain.hostname}</strong>.</div>}
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100" data-testid="zone-missing-notice">DNS management is unavailable because no accessible DNS zone matches <strong>{domain.hostname}</strong>.</div>}
 
       <section className="overflow-hidden rounded-xl border border-card-border bg-card">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div><h2 className="font-semibold">DNS records</h2><p className="mt-0.5 text-xs text-muted-foreground">{recordsQuery.data?.total ?? 0} records · changes are written to Cloudflare</p>
+          <div><h2 className="font-semibold">DNS records</h2><p className="mt-0.5 text-xs text-muted-foreground">{recordsQuery.data?.total ?? 0} records · changes are written to your DNS account</p>
             {cdnHostnames.length > 0 && <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">Configure missing DNS-only CNAMEs for {cdnHostnames.length} CDN hostname{cdnHostnames.length === 1 ? '' : 's'} in one action. They point to <code>{cdnHostnames[0].dnsRecord.value}</code>; conflicting records are left untouched, and TLS setup is separate.</p>}
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -262,12 +262,12 @@ export default function DomainDnsPage() {
         {connection.data?.connected && recordsQuery.isLoading && <div className="space-y-3 p-5" data-testid="dns-records-loading">{[1, 2, 3].map(index => <div key={index} className="h-16 animate-pulse rounded-lg bg-muted" />)}</div>}
         {connection.data?.connected && recordsQuery.isError && <div className="p-10 text-center" data-testid="dns-records-error">
           <CircleAlert className="mx-auto h-8 w-8 text-destructive" /><h3 className="mt-3 font-semibold">Records could not be loaded</h3>
-          <p className="mt-1 text-sm text-muted-foreground">Cloudflare did not return the DNS records for this domain.</p>
+          <p className="mt-1 text-sm text-muted-foreground">AfuCloud could not load the DNS records for this domain.</p>
           <Button className="mt-4" variant="outline" onClick={() => recordsQuery.refetch()}>Retry records</Button>
         </div>}
         {connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && recordList.length === 0 && <div className="p-10 text-center" data-testid="dns-records-empty">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary"><ShieldCheck className="h-5 w-5" /></div>
-          <h3 className="mt-3 font-semibold">No DNS records yet</h3><p className="mt-1 text-sm text-muted-foreground">Add a record to start configuring this Cloudflare zone.</p>
+          <h3 className="mt-3 font-semibold">No DNS records yet</h3><p className="mt-1 text-sm text-muted-foreground">Add a record to start configuring this DNS zone.</p>
           <Button className="mt-4" onClick={openCreate} disabled={!matchedZone}><Plus className="mr-2 h-4 w-4" />Add first record</Button>
         </div>}
         {connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && recordList.length > 0 && filtered.length === 0 && <div className="p-10 text-center text-sm text-muted-foreground" data-testid="dns-records-no-matches">No records match these filters. <button className="text-primary underline" onClick={() => { setFilter(''); setTypeFilter('all'); }}>Clear filters</button></div>}
@@ -283,7 +283,7 @@ export default function DomainDnsPage() {
                 <div className="flex items-start gap-2"><code className="min-w-0 break-all text-xs leading-relaxed">{record.content}</code><button className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => copy(record.content)} aria-label="Copy DNS content" data-testid={`copy-record-${record.id}`}><Copy className="h-3.5 w-3.5" /></button></div>
                 {record.comment && <p className="mt-1 text-xs text-muted-foreground">{record.comment}</p>}
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Badge good>In Cloudflare</Badge>
+                  <Badge good>In DNS</Badge>
                   {check ? <><Badge good={check.cloudflareVerified}>{check.cloudflareVerified ? 'Configured' : 'Not configured'}</Badge><Badge good={check.publiclyVisible}>{check.publiclyVisible ? 'Publicly visible' : 'Not public yet'}</Badge></>
                     : <span className="text-[11px] text-muted-foreground">Public visibility not checked</span>}
                   {check?.checkedAt && <span className="self-center text-[10px] text-muted-foreground">Checked {new Date(check.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
@@ -299,7 +299,7 @@ export default function DomainDnsPage() {
           })}
         </div>}
       </section>
-      <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Records shown here are configured in Cloudflare. A record can be configured successfully and still not yet be returned by public DNS resolvers.</p>
+      <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Records shown here are configured in your DNS account. A record can be configured successfully and still not yet be returned by public DNS resolvers.</p>
     </>}
 
     <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
@@ -315,7 +315,7 @@ export default function DomainDnsPage() {
             <div className="space-y-2"><Label htmlFor="record-ttl">TTL</Label><select id="record-ttl" value={form.ttl} onChange={event => setForm(prev => ({ ...prev, ttl: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" data-testid="record-ttl"><option value="1">Automatic</option><option value="60">1 minute</option><option value="300">5 minutes</option><option value="900">15 minutes</option><option value="3600">1 hour</option><option value="86400">1 day</option></select></div>
             <div className="space-y-2"><Label htmlFor="record-priority">Priority <span className="font-normal text-muted-foreground">optional</span></Label><Input id="record-priority" type="number" min="0" value={form.priority} onChange={event => setForm(prev => ({ ...prev, priority: event.target.value }))} placeholder="10" data-testid="record-priority" /></div>
           </div>
-          {['A', 'AAAA', 'CNAME'].includes(form.type) && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.proxied} onChange={event => setForm(prev => ({ ...prev, proxied: event.target.checked }))} className="h-4 w-4 accent-primary" data-testid="record-proxied" />Proxy traffic through Cloudflare</label>}
+          {['A', 'AAAA', 'CNAME'].includes(form.type) && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.proxied} onChange={event => setForm(prev => ({ ...prev, proxied: event.target.checked }))} className="h-4 w-4 accent-primary" data-testid="record-proxied" />Proxy traffic through the AfuCloud edge</label>}
           <div className="space-y-2"><Label htmlFor="record-comment">Comment <span className="font-normal text-muted-foreground">optional</span></Label><Input id="record-comment" value={form.comment} onChange={event => setForm(prev => ({ ...prev, comment: event.target.value }))} placeholder="Why this record exists" data-testid="record-comment" /></div>
           <div className="space-y-2"><Label htmlFor="record-data">Structured data <span className="font-normal text-muted-foreground">optional JSON</span></Label><Textarea id="record-data" value={form.data} onChange={event => setForm(prev => ({ ...prev, data: event.target.value }))} placeholder={'{\n  "flags": 0\n}'} rows={3} className="font-mono text-xs" data-testid="record-data" /></div>
           <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
@@ -329,7 +329,7 @@ export default function DomainDnsPage() {
     <AlertDialog open={!!deleting} onOpenChange={open => !open && setDeleting(null)}>
       <AlertDialogContent data-testid="delete-record-confirmation">
         <AlertDialogHeader><AlertDialogTitle>Delete this DNS record?</AlertDialogTitle>
-          <AlertDialogDescription>This permanently removes <strong>{deleting?.type} {deleting?.name}</strong> from Cloudflare. This may affect live traffic or email delivery. Public DNS may continue serving cached answers briefly.</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogDescription>This permanently removes <strong>{deleting?.type} {deleting?.name}</strong> from your DNS account. This may affect live traffic or email delivery. Public DNS may continue serving cached answers briefly.</AlertDialogDescription></AlertDialogHeader>
         <div className="rounded-md bg-muted p-3"><p className="text-xs text-muted-foreground">Record content</p><code className="mt-1 block break-all text-xs">{deleting?.content}</code></div>
         <AlertDialogFooter><AlertDialogCancel data-testid="cancel-delete-record">Keep record</AlertDialogCancel><AlertDialogAction onClick={event => { event.preventDefault(); void confirmDelete(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={deleteRecord.isPending} data-testid="confirm-delete-record">{deleteRecord.isPending ? 'Deleting…' : 'Delete record'}</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>

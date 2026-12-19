@@ -3,6 +3,7 @@ import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { getCloudflareOrganizationAccessToken } from "../lib/cloudflare-account-token";
+import { pointHostingDomainAtSite } from "../lib/hosting-dns";
 import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
 import {
   addPagesDomain,
@@ -174,21 +175,21 @@ function requestError(error: unknown): { status: number; message: string } {
     if (error.status === 401 || error.status === 403) {
       return {
         status: 409,
-        message: "Cloudflare access needs Pages permissions. Reconnect Cloudflare and approve the hosting permissions.",
+        message: "The connected account needs hosting permissions. Reconnect Cloudflare and approve hosting access.",
       };
     }
     if (error.status === 404) {
       return {
         status: 409,
-        message: "The Cloudflare Pages project or GitHub connection was not found. Confirm the Cloudflare GitHub App is authorized for this repository.",
+        message: "The site or its GitHub connection was not found. Reconnect the repository and try again.",
       };
     }
     if (error.status === 429 || error.status >= 500) {
-      return { status: 502, message: "Cloudflare Pages is temporarily unavailable. Try again shortly." };
+      return { status: 502, message: "AfuCloud hosting is temporarily unavailable. Try again shortly." };
     }
     return {
       status: 422,
-      message: "Cloudflare Pages rejected the request. Check the selected account, repository authorization, and project settings.",
+      message: "AfuCloud hosting rejected the request. Check the selected account, repository authorization, and project settings.",
     };
   }
   const message = error instanceof Error ? error.message : "";
@@ -323,7 +324,7 @@ async function cloudflareTokenForProject(db: DbClient, organizationId: string, e
   const connection = await db.getOrganizationCloudflareConnection(organizationId);
   const scopes = Array.isArray(connection?.scopes) ? connection.scopes as string[] : [];
   if (!scopes.includes("page.write")) {
-    throw new CloudflareRequestError("Cloudflare authorization needs Pages Write", 403);
+    throw new CloudflareRequestError("The connected account needs hosting permissions", 403);
   }
   return accessToken;
 }
@@ -715,7 +716,7 @@ hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => 
     const missingScopes = missingHostingScopes(connection?.scopes);
     if (connection && missingScopes.length > 0) {
       return c.json({
-        error: "This Cloudflare connection was authorized before Pages access was added. Reconnect Cloudflare to grant Pages and account access.",
+        error: "This connection was authorized before hosting access was added. Reconnect Cloudflare to grant hosting and account access.",
         reconnectRequired: true,
         missingScopes,
       }, 409);
@@ -843,7 +844,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       const nextConfig = await readGitHubRepositoryFile(token, repository.full_name, nextConfigPath(rootDirectory));
       if (!nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig)) {
         return c.json({
-          error: "Next.js requires static export configuration (output: 'export') for Cloudflare Pages. Server-rendered Next.js apps need the isolated Workers runtime.",
+          error: "Next.js requires static export configuration (output: 'export') for AfuCloud hosting. Server-rendered Next.js apps need a dedicated runtime.",
           runtimeUnavailable: true,
         }, 422);
       }
@@ -1159,7 +1160,7 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
       source.provider_deployment_id,
     );
     const upstreamId = providerDeployment.id ?? providerDeployment.deployment_uuid;
-    if (!upstreamId) throw new Error("Cloudflare Pages did not return a rollback deployment identifier.");
+    if (!upstreamId) throw new Error("AfuCloud did not return a rollback deployment identifier.");
     const deployment = await db.createHostingDeployment({
       user_id: userId,
       organization_id: organizationId,
@@ -1414,9 +1415,13 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
       resource_id: domain.id,
       metadata: { projectId: project.id, hostname },
     });
+    const target = `${project.provider_project_name}.pages.dev`;
+    // Hosting and DNS are one product: when the domain lives in the connected
+    // account, adding it here also points it at the site.
+    const dns = await pointHostingDomainAtSite(token, hostname, target);
     return c.json({
-      ...publicDomain(domain, `${project.provider_project_name}.pages.dev`),
-      instructions: `Create a CNAME record for ${hostname} pointing to ${project.provider_project_name}.pages.dev, then check verification again.`,
+      ...publicDomain(domain, target),
+      dns,
     }, 201);
   } catch (error) {
     const result = requestError(error);
@@ -1436,7 +1441,7 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
     const token = await cloudflareTokenForProject(db, organizationId, c.env);
     const domains = await listPagesDomains(token, project.provider_account_id, project.provider_project_name);
     const providerDomain = domains.find(item => item.name.toLowerCase() === domain.hostname.toLowerCase());
-    if (!providerDomain) return c.json({ error: "Cloudflare Pages no longer reports this domain. Remove it and add it again." }, 409);
+    if (!providerDomain) return c.json({ error: "AfuCloud no longer reports this domain. Remove it and add it again." }, 409);
     const state = mapPagesDomain(providerDomain);
     const updated = await db.updateHostingDomain(domain.id, organizationId, {
       verification_status: state.verificationStatus,

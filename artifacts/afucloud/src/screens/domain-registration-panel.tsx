@@ -490,7 +490,7 @@ export function DomainRegistrationPanel({
       <div>
         <h4 className="font-semibold">Legal registrant details</h4>
         <p className="mt-1 text-xs text-muted-foreground">
-          AfuCloud does not store these details. They stay temporarily in this browser session so registration can continue after payment, then are sent to Cloudflare.
+          AfuCloud does not store these details. They stay temporarily in this browser session so registration can continue after payment, then are sent to our registration partner.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -769,7 +769,7 @@ export function DomainRegistrationPanel({
                     </div>
                     <div className="flex justify-between gap-4"><span className="text-muted-foreground">Renewal per year</span><span>{money(quote.renewalRetailPrice, quote.currency)}</span></div>
                     <p className="text-xs text-muted-foreground">
-                      Prices are based on Cloudflare’s current annual registration and renewal rates plus AfuCloud’s {quote.markupPercent}% service markup. Availability and registration price are checked again after payment; renewal prices can change.
+                      Prices are based on the registrar’s current annual registration and renewal rates plus AfuCloud’s {quote.markupPercent}% service markup. Availability and registration price are checked again after payment; renewal prices can change.
                     </p>
                   </div>
                   {!requirements?.supported && (
@@ -915,7 +915,7 @@ export function DomainRegistrationPanel({
 
           {order.status === 'processing' && (
             <div className="mt-3 flex flex-wrap items-center gap-3">
-              <p className="text-sm text-muted-foreground">Cloudflare is processing the registration.</p>
+              <p className="text-sm text-muted-foreground">The registration is processing.</p>
               <Button type="button" variant="outline" size="sm" onClick={() => void loadOrder(order.id)} disabled={busy === 'order'}>
                 {busy === 'order' ? 'Checking…' : 'Check registration status'}
               </Button>
@@ -936,7 +936,7 @@ export function DomainRegistrationPanel({
           <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
             <div>
               <h3 className="font-semibold">Your domain orders</h3>
-              <p className="mt-1 text-xs text-muted-foreground">AfuCloud purchases appear here; connected DNS domains are listed separately. Registration dates are shown only when confirmed by Cloudflare.</p>
+              <p className="mt-1 text-xs text-muted-foreground">AfuCloud purchases appear here; connected DNS domains are listed separately. Registration dates are shown only when confirmed by the registrar.</p>
             </div>
             {ordersQuery.isFetching && <span className="text-xs text-muted-foreground">Refreshing…</span>}
           </div>

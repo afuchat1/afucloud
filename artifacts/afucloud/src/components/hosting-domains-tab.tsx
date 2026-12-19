@@ -14,6 +14,7 @@ export type HostingDomain = {
   verificationStatus: string;
   sslStatus: string;
   dnsRecord: { type: string; name: string; value: string };
+  dns?: { configured: boolean; message: string };
 };
 
 type Props = {
@@ -45,7 +46,9 @@ export function HostingDomainsTab({ projectId }: Props) {
       invalidate();
       toast({
         title: 'Domain added',
-        description: `Point a CNAME for ${domain.hostname} at ${domain.dnsRecord.value}, then check the status.`,
+        description:
+          domain.dns?.message ??
+          `Point a CNAME for ${domain.hostname} at ${domain.dnsRecord.value}, then check the status.`,
       });
     },
     onError: (error: Error) => {
@@ -63,7 +66,7 @@ export function HostingDomainsTab({ projectId }: Props) {
         description:
           domain.verificationStatus === 'verified'
             ? `${domain.hostname} now serves this site.`
-            : `Cloudflare has not confirmed ${domain.hostname} yet. DNS changes can take a few minutes.`,
+            : `AfuCloud has not confirmed ${domain.hostname} yet. DNS changes can take a few minutes.`,
       });
     },
     onError: (error: Error) => {
@@ -124,7 +127,7 @@ export function HostingDomainsTab({ projectId }: Props) {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          Add the domain here, then create a CNAME record at your DNS provider pointing it at the target below.
+          Add the domain here. If it lives in your connected DNS account, AfuCloud points it at this site for you.
         </p>
         {addMutation.error && <p className="text-xs text-destructive">{(addMutation.error as Error).message}</p>}
       </form>

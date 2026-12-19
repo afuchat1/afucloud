@@ -45,13 +45,13 @@ export function TurnstileWidget({ action, onToken, resetSignal }: TurnstileWidge
         if (cancelled) return;
         const key = result.turnstileSiteKey?.trim();
         if (!key) {
-          setError("Cloudflare verification is not configured. Please try again later.");
+          setError("AfuCloud verification is not configured. Please try again later.");
           return;
         }
         setSiteKey(key);
       })
       .catch(() => {
-        if (!cancelled) setError("Cloudflare verification could not be loaded. Refresh and try again.");
+        if (!cancelled) setError("AfuCloud verification could not be loaded. Refresh and try again.");
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -65,7 +65,7 @@ export function TurnstileWidget({ action, onToken, resetSignal }: TurnstileWidge
     if (!siteKey || !scriptReady || !containerRef.current) return;
     const turnstile = window.turnstile;
     if (!turnstile) {
-      setError("Cloudflare verification could not be loaded. Refresh and try again.");
+      setError("AfuCloud verification could not be loaded. Refresh and try again.");
       return;
     }
 
@@ -85,7 +85,7 @@ export function TurnstileWidget({ action, onToken, resetSignal }: TurnstileWidge
       },
       "error-callback": () => {
         onToken(null);
-        setError("Cloudflare verification failed. Refresh and try again.");
+        setError("AfuCloud verification failed. Refresh and try again.");
       },
     });
   }, [action, onToken, scriptReady, siteKey]);
@@ -115,10 +115,10 @@ export function TurnstileWidget({ action, onToken, resetSignal }: TurnstileWidge
           src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
           strategy="afterInteractive"
           onReady={() => setScriptReady(true)}
-          onError={() => setError("Cloudflare verification could not be loaded. Refresh and try again.")}
+          onError={() => setError("AfuCloud verification could not be loaded. Refresh and try again.")}
         />
       )}
-      <span className="sr-only">Complete Cloudflare human verification</span>
+      <span className="sr-only">Complete AfuCloud human verification</span>
       <div ref={containerRef} className="flex min-h-[65px] justify-center" />
       {isLoading && (
         <p className="text-center text-xs text-muted-foreground" role="status">

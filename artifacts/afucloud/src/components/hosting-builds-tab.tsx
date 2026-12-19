@@ -44,14 +44,14 @@ function buildSteps(deployment: HostingDeployment): BuildStep[] {
     {
       key: 'build',
       label: 'Build',
-      detail: 'Cloudflare Pages clones the repository and runs the build command',
+      detail: 'AfuCloud clones the repository and runs the build command',
       at: deployment.startedAt ?? null,
       state: failed ? 'failed' : building ? 'active' : ready ? 'done' : active ? 'pending' : 'pending',
     },
     {
       key: 'deploy',
       label: 'Deploy',
-      detail: 'Uploading the built assets to Cloudflare',
+      detail: 'Uploading the built assets to the AfuCloud edge',
       at: ready ? deployment.completedAt ?? null : null,
       state: failed ? 'pending' : ready ? 'done' : 'pending',
     },

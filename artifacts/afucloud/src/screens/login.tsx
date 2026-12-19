@@ -36,7 +36,7 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loginTurnstileToken) {
-      setLoginError('Complete Cloudflare human verification before signing in.');
+      setLoginError('Complete the human verification before signing in.');
       return;
     }
 
