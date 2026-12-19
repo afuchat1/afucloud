@@ -1,4 +1,5 @@
 import { buildDnsRecordPayload, cloudflareApi } from "@workspace/cloudflare-integration";
+import { AFUCLOUD_SITE_DOMAIN, platformSiteHostname } from "@workspace/hosting-core";
 import { addPagesDomain, listPagesDomains } from "./cloudflare-pages";
 
 export interface HostingDnsOutcome {
@@ -6,7 +7,7 @@ export interface HostingDnsOutcome {
   message: string;
 }
 
-const DEFAULT_HOSTING_CNAME_DOMAIN = "hosting.afuchat.com";
+const DEFAULT_HOSTING_CNAME_DOMAIN = AFUCLOUD_SITE_DOMAIN;
 
 interface DnsZone {
   id: string;
@@ -46,11 +47,11 @@ export function platformHostingTarget(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   providerProjectName: string,
 ): string {
-  return `${providerProjectName}.${hostingCnameDomain(env)}`;
+  return platformSiteHostname(providerProjectName, hostingCnameDomain(env));
 }
 
 /**
- * Attaches the platform-owned hostname of a site (`<site>.hosting.afuchat.com`)
+ * Attaches the platform-owned hostname of a site (`preview-<site>.afuchat.com`)
  * to its provider project and returns the CNAME target customers should use.
  * The provider hostname stays a fallback when the platform hostname cannot be
  * attached, so a domain never points at a hostname that does not resolve.
@@ -65,12 +66,43 @@ export async function ensurePlatformHostingTarget(
   const target = platformHostingTarget(env, providerProjectName);
   try {
     const domains = await listPagesDomains(accessToken, accountId, providerProjectName);
-    if (domains.some(domain => normalizeTarget(domain.name) === target)) return target;
-    await addPagesDomain(accessToken, accountId, providerProjectName, target);
+    if (!domains.some(domain => normalizeTarget(domain.name) === target)) {
+      await addPagesDomain(accessToken, accountId, providerProjectName, target);
+    }
+    // Attaching the hostname does not create its DNS record through the API, so
+    // the platform hostname is only usable once its CNAME exists in the zone.
+    await ensurePlatformTargetRecord(accessToken, target, providerTarget);
     return target;
   } catch {
     return providerTarget;
   }
+}
+
+/**
+ * Creates the CNAME that publishes a site on its platform hostname, when the
+ * platform domain's zone is reachable with the connected account.
+ */
+async function ensurePlatformTargetRecord(
+  accessToken: string,
+  hostname: string,
+  providerTarget: string,
+): Promise<void> {
+  const zone = await findZone(accessToken, hostname);
+  if (!zone) throw new Error(`${hostname} is not in a reachable zone`);
+  const existing = await cloudflareApi<DnsRecordRow[]>(
+    accessToken,
+    `zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`,
+  );
+  if ((existing.result ?? []).length) return;
+  await cloudflareApi(accessToken, `zones/${zone.id}/dns_records`, {
+    method: "POST",
+    body: JSON.stringify(
+      buildDnsRecordPayload(
+        { type: "CNAME", name: hostname, content: providerTarget, proxied: true, ttl: 1 },
+        zone.name,
+      ),
+    ),
+  });
 }
 
 async function findZone(accessToken: string, hostname: string): Promise<DnsZone | null> {

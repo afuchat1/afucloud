@@ -7,6 +7,7 @@ import {
   hostingProjectsTable,
   projectsTable,
 } from "@workspace/db";
+import { platformSiteUrl } from "@workspace/hosting-core";
 import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
 import { getBillingSummary } from "../lib/billing";
 import {
@@ -74,7 +75,7 @@ async function buildSnapshot(userId: string): Promise<AccountSnapshot> {
     hosting: hosting.map(project => ({
       name: project.name,
       repository: project.repository,
-      url: project.providerProjectName ? `https://${project.providerProjectName}.pages.dev` : null,
+      url: project.providerProjectName ? platformSiteUrl(project.providerProjectName) : null,
     })),
   };
 }

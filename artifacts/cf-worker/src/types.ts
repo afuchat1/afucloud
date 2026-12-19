@@ -16,7 +16,7 @@ export interface Env {
   DASHBOARD_ALLOWED_ORIGINS?: string;
   NODE_ENV: string;
   AFU_CUSTOM_HOSTNAME_TARGET?: string;
-  // Platform-owned domain hosting sites are pointed at, e.g. hosting.afuchat.com
+  // Platform-owned domain hosting sites are published on, e.g. preview-<site>.afuchat.com
   AFU_HOSTING_CNAME_DOMAIN?: string;
   CLOUDFLARE_OAUTH_CLIENT_ID?: string;
   CLOUDFLARE_OAUTH_REDIRECT_URI?: string;

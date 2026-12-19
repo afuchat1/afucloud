@@ -19,6 +19,7 @@ import {
   type ProjectStarterAnswer,
 } from "../lib/ai";
 import { executeCopilotAction, type CopilotActionResult } from "../lib/ai-actions";
+import { platformSiteUrl } from "@workspace/hosting-core";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 
 const ai = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -69,7 +70,7 @@ async function buildSnapshot(
     hosting: hosting.slice(0, 12).map((project: any) => ({
       name: project.name,
       repository: project.repository_full_name,
-      url: project.provider_project_name ? `https://${project.provider_project_name}.pages.dev` : null,
+      url: project.provider_project_name ? platformSiteUrl(project.provider_project_name) : null,
     })),
   };
 }

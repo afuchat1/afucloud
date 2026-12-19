@@ -24,8 +24,8 @@ R2_BUCKET_NAME = "afucloud-images"
 CLOUDFLARE_ACCOUNT_ID = "42e79186125e8ff83e51f15816e074de"
 AFU_CUSTOM_HOSTNAME_TARGET = "verify.afuchat.com"
 # Platform-owned domain every site is pointed at, so customer DNS never names the
-# hosting provider. Each site is attached as <site>.<AFU_HOSTING_CNAME_DOMAIN>.
-AFU_HOSTING_CNAME_DOMAIN = "hosting.afuchat.com"
+# hosting provider. Each site is attached as preview-<site>.<AFU_HOSTING_CNAME_DOMAIN>.
+AFU_HOSTING_CNAME_DOMAIN = "afuchat.com"
 CLOUDFLARE_R2_ACCESS_KEY_ID = "40916680c4892042d4ce49396ef62819"
 API_BASE_URL = "https://api.afuchat.com"
 PUBLIC_SITE_URL = "https://cloud.afuchat.com"

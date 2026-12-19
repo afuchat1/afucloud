@@ -42,6 +42,34 @@ export function constantTimeEqual(left: string, right: string): boolean {
   return difference === 0;
 }
 
+/** The AfuCloud domain every hosted site is published under. */
+export const AFUCLOUD_SITE_DOMAIN = "afuchat.com";
+
+/**
+ * Public label of a hosted site: its provider project name without the internal
+ * `afu-` prefix, so a site reads as `preview-<project>.afuchat.com`.
+ */
+export function siteLabel(providerProjectName: string): string {
+  const name = providerProjectName.trim().toLowerCase();
+  return name.replace(/^afu-/, "") || name;
+}
+
+/** Platform-owned hostname of a hosted site, e.g. `preview-amkaweesi.afuchat.com`. */
+export function platformSiteHostname(
+  providerProjectName: string,
+  domain: string = AFUCLOUD_SITE_DOMAIN,
+): string {
+  return `preview-${siteLabel(providerProjectName)}.${domain}`;
+}
+
+/** Public URL a hosted site is served from. */
+export function platformSiteUrl(
+  providerProjectName: string,
+  domain: string = AFUCLOUD_SITE_DOMAIN,
+): string {
+  return `https://${platformSiteHostname(providerProjectName, domain)}`;
+}
+
 function encryptionKey(encodedKey: string): Promise<CryptoKey> {
   const keyBytes = base64UrlToBytes(encodedKey);
   if (keyBytes.length !== 32) {
