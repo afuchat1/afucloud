@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import {
   assertCloudflareId,
   buildDnsRecordPayload,
@@ -105,8 +105,13 @@ function isAllowedReturnOrigin(origin: string, req: Request): boolean {
 }
 
 async function findConnection(userId: string) {
+  // Domain features use the person's own connection; tenant connections
+  // belong to hosting and are never read here.
   const [connection] = await db.select().from(cloudflareConnectionsTable)
-    .where(eq(cloudflareConnectionsTable.userId, userId)).limit(1);
+    .where(and(
+      eq(cloudflareConnectionsTable.userId, userId),
+      isNull(cloudflareConnectionsTable.organizationId),
+    )).limit(1);
   return connection;
 }
 
@@ -285,16 +290,13 @@ router.use((req: Request, res: Response, next: NextFunction) => {
         scopes: tokens.scope?.split(/\s+/).filter(Boolean) ?? [],
         updatedAt: new Date(),
       };
-      await db.insert(cloudflareConnectionsTable).values(values).onConflictDoUpdate({
-        target: cloudflareConnectionsTable.userId,
-        set: {
-          encryptedAccessToken: values.encryptedAccessToken,
-          encryptedRefreshToken: values.encryptedRefreshToken,
-          accessExpiresAt: values.accessExpiresAt,
-          scopes: values.scopes,
-          updatedAt: values.updatedAt,
-        },
-      });
+      // Replace this person's own connection only; a tenant connection is a
+      // separate row that the hosting service owns.
+      await db.delete(cloudflareConnectionsTable).where(and(
+        eq(cloudflareConnectionsTable.userId, claims.userId),
+        isNull(cloudflareConnectionsTable.organizationId),
+      ));
+      await db.insert(cloudflareConnectionsTable).values(values);
       res.redirect(302, `${origin}/domains?cloudflare=connected`);
     } catch {
       if (origin) res.redirect(302, `${origin}/domains?cloudflare=error`);

@@ -3,7 +3,7 @@ import type { DbClient, Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
 import { enqueueDomainEmail } from "../lib/email-outbox";
 import { getCloudflareUserAccessToken } from "../lib/cloudflare-account-token";
-import { requireAccountAuth, requireAuth } from "../middleware/auth";
+import { canManageOrganization, requireAccountAuth, requireAuth } from "../middleware/auth";
 import {
   assertCloudflareId,
   buildDnsRecordPayload,
@@ -226,14 +226,24 @@ cloudflare.get("/callback", async c => {
     const encryptedRefreshToken = token.refresh_token ? await encryptToken(token.refresh_token, settings) : null;
     stage = "connection_persistence";
     const db = createDbClient(c.env);
-    await db.upsertCloudflareConnection({
-      user_id: claims.userId,
+    const connection = {
       encrypted_access_token: encryptedAccessToken,
       encrypted_refresh_token: encryptedRefreshToken,
       access_expires_at: new Date(Date.now() + token.expires_in * 1000).toISOString(),
       scopes: token.scope ? token.scope.split(/\s+/).filter(Boolean) : [],
       updated_at: new Date().toISOString(),
-    });
+    };
+    // A tenant connection deploys that organization's sites; a personal one
+    // backs the domain features of the person who connected it.
+    if (claims.organizationId) {
+      await db.saveOrganizationCloudflareConnection({
+        ...connection,
+        organization_id: claims.organizationId,
+        user_id: claims.userId,
+      });
+    } else {
+      await db.upsertCloudflareConnection({ ...connection, user_id: claims.userId });
+    }
     return redirect("connected");
   } catch (error) {
     console.error(JSON.stringify({
@@ -262,12 +272,22 @@ cloudflare.post("/connect", requireAuth, requireAccountAuth, async c => {
     const settings = oauthConfiguration(c.env);
     const origin = validReturnOrigin(CLOUDFLARE_DASHBOARD_ORIGIN, c.env);
     if (!origin) return c.json({ error: "Open Cloudflare authorization from the AfuCloud dashboard" }, 400);
-    const body = await c.req.json().catch(() => ({})) as { returnPath?: unknown };
+    const body = await c.req.json().catch(() => ({})) as { returnPath?: unknown; scope?: unknown };
     const returnPath = typeof body?.returnPath === "string" && /^\/(?!\/)[A-Za-z0-9\-._~/]*$/.test(body.returnPath)
       ? body.returnPath
       : "/domains";
+    const organizationScope = body?.scope === "organization";
+    if (organizationScope && !canManageOrganization(c)) {
+      return c.json({ error: "Only organization owners and admins can connect Cloudflare for a tenant." }, 403);
+    }
     const secret = oauthStateSecret(c.env);
-    const state = await createOAuthState(c.get("userId"), secret, origin, returnPath);
+    const state = await createOAuthState(
+      c.get("userId"),
+      secret,
+      origin,
+      returnPath,
+      organizationScope ? c.get("organizationId") : undefined,
+    );
     const pkce = await createPkcePairForState(state, secret);
     return c.json({
       authorizationUrl: createCloudflareAuthorizationUrl({

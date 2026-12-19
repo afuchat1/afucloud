@@ -1,10 +1,15 @@
 import { API_BASE } from '@/lib/api-base';
 import { customFetchResponse } from '@workspace/api-client-react';
+import { organizationHeaders } from '@/lib/active-organization';
 
 export async function hostingFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await customFetchResponse(`${API_BASE}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...organizationHeaders(),
+      ...(init?.headers ?? {}),
+    },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);

@@ -11,12 +11,15 @@ import {
 } from "drizzle-orm/pg-core";
 import { z } from "zod/v4";
 import { authUsersTable } from "./auth-users";
+import { organizationsTable } from "./organizations";
 
 const afucloudSchema = pgSchema("afucloud");
 
 export const githubInstallationsTable = afucloudSchema.table("github_installations", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   installationId: text("installation_id").notNull(),
   accountLogin: text("account_login").notNull(),
   accountType: text("account_type").notNull(),
@@ -26,11 +29,13 @@ export const githubInstallationsTable = afucloudSchema.table("github_installatio
 }, (table) => ({
   installationUnique: uniqueIndex("github_installations_installation_id_unique").on(table.installationId),
   ownerIndex: index("github_installations_user_id_idx").on(table.userId),
+  organizationIndex: index("github_installations_organization_idx").on(table.organizationId),
 }));
 
 export const hostingOAuthStatesTable = afucloudSchema.table("hosting_oauth_states", {
   stateHash: text("state_hash").primaryKey(),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").references(() => organizationsTable.id, { onDelete: "cascade" }),
   githubUserId: text("github_user_id"),
   githubLogin: text("github_login"),
   githubAccessTokenEncrypted: text("github_access_token_encrypted"),
@@ -42,6 +47,8 @@ export const hostingOAuthStatesTable = afucloudSchema.table("hosting_oauth_state
 export const hostingProjectsTable = afucloudSchema.table("hosting_projects", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   githubInstallationId: uuid("github_installation_id").notNull()
     .references(() => githubInstallationsTable.id, { onDelete: "cascade" }),
   githubRepositoryId: text("github_repository_id").notNull(),
@@ -64,14 +71,17 @@ export const hostingProjectsTable = afucloudSchema.table("hosting_projects", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
-  ownerSlugUnique: uniqueIndex("hosting_projects_user_slug_unique").on(table.userId, table.slug),
+  organizationSlugUnique: uniqueIndex("hosting_projects_organization_slug_unique").on(table.organizationId, table.slug),
   repositoryIndex: index("hosting_projects_repository_idx").on(table.githubRepositoryId),
   ownerIndex: index("hosting_projects_user_id_idx").on(table.userId),
+  organizationIndex: index("hosting_projects_organization_idx").on(table.organizationId),
 }));
 
 export const hostingDeploymentsTable = afucloudSchema.table("hosting_deployments", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   projectId: uuid("project_id").notNull().references(() => hostingProjectsTable.id, { onDelete: "cascade" }),
   sourceDeploymentId: uuid("source_deployment_id"),
   environment: text("environment").notNull(),
@@ -101,6 +111,7 @@ export const hostingDeploymentsTable = afucloudSchema.table("hosting_deployments
   projectCreatedIndex: index("hosting_deployments_project_created_idx").on(table.projectId, table.createdAt),
   queueIndex: index("hosting_deployments_queue_idx").on(table.status, table.availableAt, table.createdAt),
   leaseIndex: index("hosting_deployments_lease_idx").on(table.lockedAt),
+  organizationIndex: index("hosting_deployments_organization_idx").on(table.organizationId),
 }));
 
 export const hostingDeploymentLogsTable = afucloudSchema.table("hosting_deployment_logs", {
@@ -119,6 +130,8 @@ export const hostingDeploymentLogsTable = afucloudSchema.table("hosting_deployme
 export const hostingEnvironmentVariablesTable = afucloudSchema.table("hosting_environment_variables", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   projectId: uuid("project_id").notNull().references(() => hostingProjectsTable.id, { onDelete: "cascade" }),
   environment: text("environment").notNull(),
   name: text("name").notNull(),
@@ -128,11 +141,14 @@ export const hostingEnvironmentVariablesTable = afucloudSchema.table("hosting_en
 }, (table) => ({
   nameUnique: uniqueIndex("hosting_environment_variables_name_unique").on(table.projectId, table.environment, table.name),
   projectIndex: index("hosting_environment_variables_project_idx").on(table.projectId),
+  organizationIndex: index("hosting_environment_variables_organization_idx").on(table.organizationId),
 }));
 
 export const hostingDomainsTable = afucloudSchema.table("hosting_domains", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   projectId: uuid("project_id").notNull().references(() => hostingProjectsTable.id, { onDelete: "cascade" }),
   hostname: text("hostname").notNull(),
   verificationToken: text("verification_token"),
@@ -144,6 +160,7 @@ export const hostingDomainsTable = afucloudSchema.table("hosting_domains", {
 }, (table) => ({
   hostnameUnique: uniqueIndex("hosting_domains_hostname_unique").on(table.hostname),
   projectIndex: index("hosting_domains_project_idx").on(table.projectId),
+  organizationIndex: index("hosting_domains_organization_idx").on(table.organizationId),
 }));
 
 export const hostingWebhookDeliveriesTable = afucloudSchema.table("hosting_webhook_deliveries", {

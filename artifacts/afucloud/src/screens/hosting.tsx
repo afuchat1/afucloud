@@ -29,9 +29,17 @@ import {
   type HostingProject,
 } from '@/components/hosting-project-panel';
 import { deploymentStatusLabel, isDeploymentActive, siteUrlFor, statusStyles } from '@/lib/hosting-client';
+import { OrganizationBar } from '@/components/organization-bar';
+import { getActiveOrganizationId, organizationHeaders, setActiveOrganizationId } from '@/lib/active-organization';
+import {
+  canManageOrganization,
+  organizationsFetch,
+  type Organization,
+} from '@/lib/organizations-client';
 
 const authHeaders = () => ({
   'Content-Type': 'application/json',
+  ...organizationHeaders(),
 });
 
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -90,6 +98,26 @@ export default function HostingPage() {
   const [activeProject, setActiveProject] = useState<HostingProject | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
   const [deleteTarget, setDeleteTarget] = useState<HostingProject | null>(null);
+  const [organizationId, setOrganizationId] = useState<string | null>(null);
+
+  const organizationsQuery = useQuery({
+    queryKey: ['organizations'],
+    queryFn: () => organizationsFetch<Organization[]>('/v1/organizations'),
+  });
+  const organizations = organizationsQuery.data ?? [];
+  const activeOrganization = organizations.find((organization) => organization.id === organizationId) ?? null;
+  const canManage = canManageOrganization(activeOrganization?.role);
+
+  useEffect(() => {
+    if (organizations.length === 0) return;
+    const stored = getActiveOrganizationId();
+    const next = organizations.find((organization) => organization.id === stored)?.id ?? organizations[0].id;
+    if (next !== stored) {
+      setActiveOrganizationId(next);
+      void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+    }
+    setOrganizationId((current) => (current && organizations.some((item) => item.id === current) ? current : next));
+  }, [organizations, queryClient]);
 
   const installationsQuery = useQuery({
     queryKey: ['hosting', 'installations'],
@@ -143,7 +171,7 @@ export default function HostingPage() {
     mutationFn: () =>
       jsonFetch<{ authorizationUrl: string }>('/v1/cloudflare/connect', {
         method: 'POST',
-        body: JSON.stringify({ returnPath: '/hosting' }),
+        body: JSON.stringify({ returnPath: '/hosting', scope: 'organization' }),
       }),
     onSuccess: (data) => {
       window.location.assign(data.authorizationUrl);
@@ -253,6 +281,22 @@ export default function HostingPage() {
 
   return (
     <div className="space-y-6">
+      {organizations.length > 0 && (
+        <OrganizationBar
+          organizations={organizations}
+          activeId={organizationId}
+          onSelect={(next) => {
+            setActiveOrganizationId(next);
+            setOrganizationId(next);
+            setActiveProject(null);
+            void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+          }}
+          onChanged={() => {
+            void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+          }}
+        />
+      )}
+
       <PageHeader
         title="Hosting"
         description="Deploy a GitHub repository to Cloudflare Pages and follow every build."
@@ -262,7 +306,8 @@ export default function HostingPage() {
               variant="outline"
               className="gap-2"
               onClick={() => connectMutation.mutate()}
-              disabled={connectMutation.isPending}
+              disabled={connectMutation.isPending || !canManage}
+              title={canManage ? undefined : 'Only organization owners and admins can connect GitHub'}
               data-testid="button-connect-github"
             >
               <Github className="h-4 w-4" />
@@ -271,7 +316,8 @@ export default function HostingPage() {
             <Button
               className="gap-2"
               onClick={() => setOpen(true)}
-              disabled={installations.length === 0}
+              disabled={installations.length === 0 || !canManage}
+              title={canManage ? undefined : 'Only organization owners and admins can create sites'}
               data-testid="button-new-site"
             >
               <Plus className="h-4 w-4" />
@@ -350,7 +396,7 @@ export default function HostingPage() {
                     variant="outline"
                     className="gap-1.5"
                     onClick={() => deployMutation.mutate(project.id)}
-                    disabled={busyProjectId === project.id}
+                    disabled={busyProjectId === project.id || !canManage}
                     data-testid={`button-deploy-${project.id}`}
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -400,7 +446,7 @@ export default function HostingPage() {
                     variant="ghost"
                     className="ml-auto gap-1.5 text-destructive hover:text-destructive"
                     onClick={() => setDeleteTarget(project)}
-                    disabled={deleteMutation.isPending}
+                    disabled={deleteMutation.isPending || !canManage}
                     data-testid={`button-delete-${project.id}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />

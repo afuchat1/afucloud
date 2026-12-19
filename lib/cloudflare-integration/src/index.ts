@@ -107,6 +107,7 @@ export async function createOAuthState(
   signingSecret: string,
   returnOrigin?: string,
   returnPath?: string,
+  organizationId?: string,
 ): Promise<string> {
   const payload = bytesToBase64Url(encoder.encode(JSON.stringify({
     userId,
@@ -114,6 +115,7 @@ export async function createOAuthState(
     nonce: randomUrlSafeToken(16),
     ...(returnOrigin ? { returnOrigin } : {}),
     ...(returnPath ? { returnPath } : {}),
+    ...(organizationId ? { organizationId } : {}),
   })));
   const key = await hmacKey(signingSecret);
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(payload)));
@@ -123,7 +125,7 @@ export async function createOAuthState(
 export async function verifyOAuthStateClaims(
   state: string,
   signingSecret: string,
-): Promise<{ userId: string; returnOrigin: string | null; returnPath: string | null } | null> {
+): Promise<{ userId: string; returnOrigin: string | null; returnPath: string | null; organizationId: string | null } | null> {
   const [payload, signature, ...extra] = state.split(".");
   if (!payload || !signature || extra.length) return null;
   try {
@@ -141,6 +143,7 @@ export async function verifyOAuthStateClaims(
       nonce?: unknown;
       returnOrigin?: unknown;
       returnPath?: unknown;
+      organizationId?: unknown;
     };
     if (
       typeof claims.userId !== "string" ||
@@ -148,12 +151,14 @@ export async function verifyOAuthStateClaims(
       claims.expiresAt < Math.floor(Date.now() / 1000) ||
       typeof claims.nonce !== "string" ||
       (claims.returnOrigin !== undefined && typeof claims.returnOrigin !== "string") ||
-      (claims.returnPath !== undefined && typeof claims.returnPath !== "string")
+      (claims.returnPath !== undefined && typeof claims.returnPath !== "string") ||
+      (claims.organizationId !== undefined && typeof claims.organizationId !== "string")
     ) return null;
     return {
       userId: claims.userId,
       returnOrigin: typeof claims.returnOrigin === "string" ? claims.returnOrigin : null,
       returnPath: typeof claims.returnPath === "string" ? claims.returnPath : null,
+      organizationId: typeof claims.organizationId === "string" ? claims.organizationId : null,
     };
   } catch {
     return null;
