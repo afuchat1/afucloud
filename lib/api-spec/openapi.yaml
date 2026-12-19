@@ -1118,7 +1118,7 @@ components:
       properties:
         currentTier:
           type: string
-          enum: [free, pro, business]
+          enum: [free, standard, pro, platinum]
         subscription:
           anyOf:
             - $ref: "#/components/schemas/BillingSubscription"
@@ -1139,6 +1139,107 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BillingPlan"
+        ecosystem:
+          anyOf:
+            - $ref: "#/components/schemas/EcosystemSummary"
+            - type: "null"
+    EcosystemProduct:
+      type: object
+      required: [key, name]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+    EcosystemPlan:
+      type: object
+      required:
+        [key, tier, name, description, acoinPrice, durationDays, afuchatFeatures, afucloudFeatures, features, limits, products]
+      properties:
+        key:
+          type: string
+          enum: [standard, pro, platinum]
+        tier:
+          type: ["string", "null"]
+        name:
+          type: string
+        description:
+          type: string
+        acoinPrice:
+          type: number
+        durationDays:
+          type: number
+        afuchatFeatures:
+          type: array
+          items:
+            type: string
+        afucloudFeatures:
+          type: array
+          items:
+            type: string
+        features:
+          type: array
+          items:
+            type: string
+        limits:
+          type: object
+          required: [projects, storageContainers, apiKeys, maxFileSizeBytes]
+          properties:
+            projects:
+              type: number
+            storageContainers:
+              type: number
+            apiKeys:
+              type: number
+            maxFileSizeBytes:
+              type: number
+        products:
+          type: array
+          items:
+            type: string
+    EcosystemSubscription:
+      type: object
+      required: [planKey, name, tier, status, startedAt, expiresAt, source, covers]
+      properties:
+        planKey:
+          type: string
+          enum: [standard, pro, platinum]
+        name:
+          type: string
+        tier:
+          type: ["string", "null"]
+        status:
+          type: string
+        startedAt:
+          type: ["string", "null"]
+          format: date-time
+        expiresAt:
+          type: ["string", "null"]
+          format: date-time
+        source:
+          type: string
+        covers:
+          type: array
+          items:
+            type: string
+    EcosystemSummary:
+      type: object
+      required: [products, plans, subscription, upgradeUrl]
+      properties:
+        products:
+          type: array
+          items:
+            $ref: "#/components/schemas/EcosystemProduct"
+        plans:
+          type: array
+          items:
+            $ref: "#/components/schemas/EcosystemPlan"
+        subscription:
+          anyOf:
+            - $ref: "#/components/schemas/EcosystemSubscription"
+            - type: "null"
+        upgradeUrl:
+          type: string
     BillingCheckoutInput:
       type: object
       required: [planKey]
