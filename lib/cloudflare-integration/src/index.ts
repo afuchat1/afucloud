@@ -4,7 +4,7 @@ const decoder = new TextDecoder();
 export const CLOUDFLARE_DASHBOARD_ORIGIN = "https://cloud.afuchat.com";
 
 export const CLOUDFLARE_OAUTH_SCOPES = [
-  "account.read",
+  "account-settings.read",
   "zone.read",
   "dns.read",
   "dns.write",
@@ -106,12 +106,14 @@ export async function createOAuthState(
   userId: string,
   signingSecret: string,
   returnOrigin?: string,
+  returnPath?: string,
 ): Promise<string> {
   const payload = bytesToBase64Url(encoder.encode(JSON.stringify({
     userId,
     expiresAt: Math.floor(Date.now() / 1000) + 600,
     nonce: randomUrlSafeToken(16),
     ...(returnOrigin ? { returnOrigin } : {}),
+    ...(returnPath ? { returnPath } : {}),
   })));
   const key = await hmacKey(signingSecret);
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(payload)));
@@ -121,7 +123,7 @@ export async function createOAuthState(
 export async function verifyOAuthStateClaims(
   state: string,
   signingSecret: string,
-): Promise<{ userId: string; returnOrigin: string | null } | null> {
+): Promise<{ userId: string; returnOrigin: string | null; returnPath: string | null } | null> {
   const [payload, signature, ...extra] = state.split(".");
   if (!payload || !signature || extra.length) return null;
   try {
@@ -138,17 +140,20 @@ export async function verifyOAuthStateClaims(
       expiresAt?: unknown;
       nonce?: unknown;
       returnOrigin?: unknown;
+      returnPath?: unknown;
     };
     if (
       typeof claims.userId !== "string" ||
       typeof claims.expiresAt !== "number" ||
       claims.expiresAt < Math.floor(Date.now() / 1000) ||
       typeof claims.nonce !== "string" ||
-      (claims.returnOrigin !== undefined && typeof claims.returnOrigin !== "string")
+      (claims.returnOrigin !== undefined && typeof claims.returnOrigin !== "string") ||
+      (claims.returnPath !== undefined && typeof claims.returnPath !== "string")
     ) return null;
     return {
       userId: claims.userId,
       returnOrigin: typeof claims.returnOrigin === "string" ? claims.returnOrigin : null,
+      returnPath: typeof claims.returnPath === "string" ? claims.returnPath : null,
     };
   } catch {
     return null;

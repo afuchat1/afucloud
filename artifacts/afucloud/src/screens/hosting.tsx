@@ -144,6 +144,20 @@ export default function HostingPage() {
     },
   });
 
+  const cloudflareReconnectMutation = useMutation({
+    mutationFn: () =>
+      jsonFetch<{ authorizationUrl: string }>('/v1/cloudflare/connect', {
+        method: 'POST',
+        body: JSON.stringify({ returnPath: '/hosting' }),
+      }),
+    onSuccess: (data) => {
+      window.location.assign(data.authorizationUrl);
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Cloudflare could not be connected', description: error.message, variant: 'destructive' });
+    },
+  });
+
   const createMutation = useMutation({
     mutationFn: () =>
       jsonFetch<HostingProject>('/v1/hosting/projects', {
@@ -198,6 +212,25 @@ export default function HostingPage() {
     });
     void router.replace('/hosting', undefined, { shallow: true });
     void queryClient.invalidateQueries({ queryKey: ['hosting'] });
+  }, [router, queryClient, toast]);
+
+  useEffect(() => {
+    const status = typeof router.query.cloudflare === 'string' ? router.query.cloudflare : null;
+    if (!status) return;
+    if (status === 'connected') {
+      toast({
+        title: 'Cloudflare reconnected',
+        description: 'Pages access is now available. Pick an account to create your site.',
+      });
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'cloudflare-accounts'] });
+    } else {
+      toast({
+        title: 'Cloudflare connection failed',
+        description: 'Start the connection again and approve the Pages permissions.',
+        variant: 'destructive',
+      });
+    }
+    void router.replace('/hosting', undefined, { shallow: true });
   }, [router, queryClient, toast]);
 
   const handleCreate = (event: React.FormEvent) => {
@@ -436,7 +469,7 @@ export default function HostingPage() {
                   {accountsQuery.isLoading
                     ? 'Loading accounts…'
                     : (accountsQuery.data ?? []).length === 0
-                      ? 'Connect Cloudflare in Settings first'
+                      ? 'No Cloudflare account available'
                       : 'Select an account'}
                 </option>
                 {(accountsQuery.data ?? []).map((account) => (
@@ -446,6 +479,18 @@ export default function HostingPage() {
                 ))}
               </select>
               {accountsQuery.error && <p className="text-xs text-destructive">{(accountsQuery.error as Error).message}</p>}
+              {!accountsQuery.isLoading && (accountsQuery.error || (accountsQuery.data ?? []).length === 0) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => cloudflareReconnectMutation.mutate()}
+                  disabled={cloudflareReconnectMutation.isPending}
+                  data-testid="button-reconnect-cloudflare"
+                >
+                  {cloudflareReconnectMutation.isPending ? 'Opening Cloudflare…' : 'Reconnect Cloudflare'}
+                </Button>
+              )}
             </div>
 
             <div className="space-y-2">
