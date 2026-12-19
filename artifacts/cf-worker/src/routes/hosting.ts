@@ -192,6 +192,7 @@ function requestError(error: unknown): { status: number; message: string } {
   const message = error instanceof Error ? error.message : "";
   if (message.includes("not configured")) return { status: 503, message };
   if (message.includes("Connect a Cloudflare account")) return { status: 409, message };
+  if (message.startsWith("GitHub")) return { status: 502, message };
   return { status: 502, message: "A hosting provider could not complete the request. Try again shortly." };
 }
 
