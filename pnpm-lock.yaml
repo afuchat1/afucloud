@@ -384,6 +384,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/hosting-core':
+        specifier: workspace:*
+        version: link:../../lib/hosting-core
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -445,6 +448,9 @@ importers:
       '@workspace/cloudflare-integration':
         specifier: workspace:*
         version: link:../../lib/cloudflare-integration
+      '@workspace/hosting-core':
+        specifier: workspace:*
+        version: link:../../lib/hosting-core
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
@@ -695,6 +701,8 @@ importers:
       drizzle-kit:
         specifier: ^0.31.10
         version: 0.31.10
+
+  lib/hosting-core: {}
 
   scripts:
     devDependencies:
