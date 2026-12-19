@@ -109,6 +109,47 @@ function pemBytes(privateKey: string): ArrayBuffer {
   return toArrayBuffer(base64UrlToBytes(contents.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")));
 }
 
+function derLength(length: number): number[] {
+  if (length < 0x80) return [length];
+  const bytes: number[] = [];
+  for (let value = length; value > 0; value = Math.floor(value / 256)) bytes.unshift(value % 256);
+  return [0x80 | bytes.length, ...bytes];
+}
+
+function derElement(tag: number, content: Uint8Array): Uint8Array {
+  const header = [tag, ...derLength(content.length)];
+  const result = new Uint8Array(header.length + content.length);
+  result.set(header);
+  result.set(content, header.length);
+  return result;
+}
+
+function isPkcs8Key(der: Uint8Array): boolean {
+  // PrivateKeyInfo: SEQUENCE { INTEGER 0, SEQUENCE { OID, ... } }.
+  // RSAPrivateKey (PKCS#1) starts its second element with an INTEGER instead.
+  return der[0] === 0x30 && der[4] === 0x02 && der[5] === 0x01 && der[6] === 0x00 && der[7] === 0x30 && der[8] === 0x0d;
+}
+
+function pkcs8FromPkcs1(der: Uint8Array): Uint8Array {
+  const rsaEncryption = new Uint8Array([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00]);
+  return derElement(0x30, new Uint8Array([
+    ...derElement(0x02, new Uint8Array([0x00])),
+    ...derElement(0x30, rsaEncryption),
+    ...derElement(0x04, der),
+  ]));
+}
+
+// GitHub Apps hand out PKCS#1 keys ("RSA PRIVATE KEY"), but WebCrypto only
+// imports PKCS#8, so normalise whichever form the secret holds.
+function rsaPrivateKeyBytes(privateKey: string): ArrayBuffer {
+  // Drop the PEM armour first: its words are alphanumeric and would otherwise
+  // survive the base64 filter below and corrupt the key.
+  const armor = /-{3,}(?:BEGIN|END)[^-]*-{3,}/g;
+  const base64 = privateKey.replace(armor, "").replace(/[^A-Za-z0-9+/=]/g, "");
+  const der = new Uint8Array(pemBytes(base64));
+  return toArrayBuffer(isPkcs8Key(der) ? der : pkcs8FromPkcs1(der));
+}
+
 export async function createGitHubAppJwt(appId: string, privateKey: string): Promise<string> {
   if (!appId || !privateKey) throw new Error("GitHub App credentials are not configured");
   const now = Math.floor(Date.now() / 1000);
@@ -119,13 +160,18 @@ export async function createGitHubAppJwt(appId: string, privateKey: string): Pro
     iss: appId,
   })));
   const unsigned = `${header}.${payload}`;
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    pemBytes(privateKey),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  let key: CryptoKey;
+  try {
+    key = await crypto.subtle.importKey(
+      "pkcs8",
+      rsaPrivateKeyBytes(privateKey),
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+  } catch {
+    throw new Error("GitHub App private key could not be read. Update GITHUB_APP_PRIVATE_KEY on the API worker.");
+  }
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, encoder.encode(unsigned));
   return `${unsigned}.${bytesToBase64Url(new Uint8Array(signature))}`;
 }
