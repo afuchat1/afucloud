@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { hostingFetch } from '@/lib/hosting-client';
-import { CheckCircle2, Copy, Globe, Loader2, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Globe, Loader2, Settings2, Trash2 } from 'lucide-react';
 
 export type HostingDomain = {
   id: string;
@@ -25,6 +25,7 @@ export function HostingDomainsTab({ projectId }: Props) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [hostname, setHostname] = useState('');
+  const [managedId, setManagedId] = useState<string | null>(null);
 
   const domainsQuery = useQuery({
     queryKey: ['hosting', 'domains', projectId],
@@ -146,6 +147,9 @@ export function HostingDomainsTab({ projectId }: Props) {
               const verified = domain.verificationStatus === 'verified';
               const verifying = verifyMutation.isPending && verifyMutation.variables === domain.id;
               const removing = removeMutation.isPending && removeMutation.variables === domain.id;
+              // A verified domain is live: show the domain itself, and keep the
+              // DNS details behind Manage.
+              const showConfiguration = !verified || managedId === domain.id;
               return (
                 <li
                   key={domain.id}
@@ -155,7 +159,20 @@ export function HostingDomainsTab({ projectId }: Props) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate text-sm font-medium text-foreground">{domain.hostname}</span>
+                      {verified ? (
+                        <a
+                          href={`https://${domain.hostname}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                          data-testid={`link-domain-${domain.id}`}
+                        >
+                          <span className="truncate">{domain.hostname}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        </a>
+                      ) : (
+                        <span className="truncate text-sm font-medium text-foreground">{domain.hostname}</span>
+                      )}
                       <Badge
                         className={
                           verified
@@ -166,51 +183,65 @@ export function HostingDomainsTab({ projectId }: Props) {
                         {verified ? 'Verified' : domain.verificationStatus || 'Pending'}
                       </Badge>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    {verified && (
                       <Button
                         size="sm"
                         variant="outline"
                         className="h-8 gap-1.5"
-                        onClick={() => verifyMutation.mutate(domain.id)}
-                        disabled={verifying}
-                        data-testid={`button-verify-${domain.id}`}
+                        onClick={() => setManagedId(showConfiguration ? null : domain.id)}
+                        data-testid={`button-manage-${domain.id}`}
                       >
-                        {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                        {verifying ? 'Checking…' : 'Check status'}
+                        <Settings2 className="h-3.5 w-3.5" />
+                        {showConfiguration ? 'Close' : 'Manage'}
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 gap-1.5 text-destructive hover:text-destructive"
-                        onClick={() => removeMutation.mutate(domain.id)}
-                        disabled={removing}
-                        data-testid={`button-remove-${domain.id}`}
-                      >
-                        {removing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                        Remove
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 rounded-md bg-muted/40 p-2 font-mono text-xs text-foreground">
-                    <p>
-                      {domain.dnsRecord.type} <span className="text-muted-foreground">{domain.dnsRecord.name}</span>{' '}
-                      → {domain.dnsRecord.value}
-                    </p>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                      onClick={() => copy(domain.dnsRecord.value)}
-                    >
-                      <Copy className="h-3 w-3" />
-                      Copy target
-                    </button>
-                    {domain.sslStatus && (
-                      <span className="text-xs text-muted-foreground">SSL {domain.sslStatus}</span>
                     )}
                   </div>
+
+                  {showConfiguration && (
+                    <>
+                      <div className="mt-2 rounded-md bg-muted/40 p-2 font-mono text-xs text-foreground">
+                        <p>
+                          {domain.dnsRecord.type} <span className="text-muted-foreground">{domain.dnsRecord.name}</span>{' '}
+                          → {domain.dnsRecord.value}
+                        </p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                          onClick={() => copy(domain.dnsRecord.value)}
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy target
+                        </button>
+                        {domain.sslStatus && (
+                          <span className="text-xs text-muted-foreground">SSL {domain.sslStatus}</span>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 gap-1.5"
+                          onClick={() => verifyMutation.mutate(domain.id)}
+                          disabled={verifying}
+                          data-testid={`button-verify-${domain.id}`}
+                        >
+                          {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                          {verifying ? 'Checking…' : 'Check status'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 gap-1.5 text-destructive hover:text-destructive"
+                          onClick={() => removeMutation.mutate(domain.id)}
+                          disabled={removing}
+                          data-testid={`button-remove-${domain.id}`}
+                        >
+                          {removing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                          Remove
+                        </Button>
+                      </div>
+                    </>
+                  )}
                 </li>
               );
             })}

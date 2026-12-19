@@ -3,7 +3,7 @@ import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { getCloudflareOrganizationAccessToken } from "../lib/cloudflare-account-token";
-import { pointHostingDomainAtSite } from "../lib/hosting-dns";
+import { ensurePlatformHostingTarget, pointHostingDomainAtSite } from "../lib/hosting-dns";
 import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
 import {
   addPagesDomain,
@@ -317,6 +317,30 @@ function pagesSourceConfig(project: any): Record<string, unknown> {
     production_deployments_enabled: false,
     preview_deployment_setting: "none",
   };
+}
+
+/**
+ * The CNAME target customers see for a site. It is the platform-owned hostname
+ * whenever that can be attached, so the provider is never published in DNS.
+ */
+async function hostingTargetForProject(
+  db: DbClient,
+  env: Env,
+  organizationId: string,
+  project: any,
+): Promise<string> {
+  const providerTarget = `${project.provider_project_name}.pages.dev`;
+  try {
+    const token = await cloudflareTokenForProject(db, organizationId, env);
+    return await ensurePlatformHostingTarget(
+      token,
+      env,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
+  } catch {
+    return providerTarget;
+  }
 }
 
 async function cloudflareTokenForProject(db: DbClient, organizationId: string, env: Env): Promise<string> {
@@ -873,6 +897,11 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     });
     providerCreated = true;
 
+    // Every site gets a platform-owned hostname so customers point DNS at
+    // AfuCloud rather than the provider. Best-effort: the provider hostname is
+    // the fallback when it cannot be attached.
+    await ensurePlatformHostingTarget(accessToken, c.env, providerAccountId, providerProjectName);
+
     const project = await db.createHostingProject({
       user_id: userId,
       organization_id: organizationId,
@@ -1371,7 +1400,7 @@ hosting.get("/projects/:projectId/domains", requireAuth, requireAccountAuth, asy
     const project = await ownedProject(db, c.req.param("projectId"), organizationId);
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
     const domains = await db.getHostingDomains(project.id, organizationId);
-    const target = `${project.provider_project_name}.pages.dev`;
+    const target = await hostingTargetForProject(db, c.env, organizationId, project);
     return c.json(domains.map(domain => publicDomain(domain, target)));
   } catch {
     return c.json({ error: "Hosting domains could not be loaded." }, 502);
@@ -1415,7 +1444,12 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
       resource_id: domain.id,
       metadata: { projectId: project.id, hostname },
     });
-    const target = `${project.provider_project_name}.pages.dev`;
+    const target = await ensurePlatformHostingTarget(
+      token,
+      c.env,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
     // Hosting and DNS are one product: when the domain lives in the connected
     // account, adding it here also points it at the site.
     const dns = await pointHostingDomainAtSite(token, hostname, target);
@@ -1451,7 +1485,15 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
     });
     if (!updated) throw new Error("Hosting domain status could not be saved.");
     return c.json({
-      ...publicDomain(updated, `${project.provider_project_name}.pages.dev`),
+      ...publicDomain(
+        updated,
+        await ensurePlatformHostingTarget(
+          token,
+          c.env,
+          project.provider_account_id,
+          project.provider_project_name,
+        ),
+      ),
       checkedAt: new Date().toISOString(),
     });
   } catch (error) {

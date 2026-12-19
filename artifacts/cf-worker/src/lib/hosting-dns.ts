@@ -1,9 +1,12 @@
 import { buildDnsRecordPayload, cloudflareApi } from "@workspace/cloudflare-integration";
+import { addPagesDomain, listPagesDomains } from "./cloudflare-pages";
 
 export interface HostingDnsOutcome {
   configured: boolean;
   message: string;
 }
+
+const DEFAULT_HOSTING_CNAME_DOMAIN = "hosting.afuchat.com";
 
 interface DnsZone {
   id: string;
@@ -24,6 +27,50 @@ function domainSuffixes(hostname: string): string[] {
 
 function normalizeTarget(value: string): string {
   return value.trim().toLowerCase().replace(/\.$/, "");
+}
+
+/**
+ * The platform domain every site is pointed at, so customers never publish a
+ * provider hostname in their DNS. Overridable per environment.
+ */
+export function hostingCnameDomain(env: { AFU_HOSTING_CNAME_DOMAIN?: string }): string {
+  const domain = normalizeTarget(env.AFU_HOSTING_CNAME_DOMAIN || DEFAULT_HOSTING_CNAME_DOMAIN);
+  const labels = domain.split(".");
+  if (labels.length < 2 || labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
+    return DEFAULT_HOSTING_CNAME_DOMAIN;
+  }
+  return domain;
+}
+
+export function platformHostingTarget(
+  env: { AFU_HOSTING_CNAME_DOMAIN?: string },
+  providerProjectName: string,
+): string {
+  return `${providerProjectName}.${hostingCnameDomain(env)}`;
+}
+
+/**
+ * Attaches the platform-owned hostname of a site (`<site>.hosting.afuchat.com`)
+ * to its provider project and returns the CNAME target customers should use.
+ * The provider hostname stays a fallback when the platform hostname cannot be
+ * attached, so a domain never points at a hostname that does not resolve.
+ */
+export async function ensurePlatformHostingTarget(
+  accessToken: string,
+  env: { AFU_HOSTING_CNAME_DOMAIN?: string },
+  accountId: string,
+  providerProjectName: string,
+): Promise<string> {
+  const providerTarget = `${providerProjectName}.pages.dev`;
+  const target = platformHostingTarget(env, providerProjectName);
+  try {
+    const domains = await listPagesDomains(accessToken, accountId, providerProjectName);
+    if (domains.some(domain => normalizeTarget(domain.name) === target)) return target;
+    await addPagesDomain(accessToken, accountId, providerProjectName, target);
+    return target;
+  } catch {
+    return providerTarget;
+  }
 }
 
 async function findZone(accessToken: string, hostname: string): Promise<DnsZone | null> {
