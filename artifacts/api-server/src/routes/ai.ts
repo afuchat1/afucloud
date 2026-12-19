@@ -75,8 +75,8 @@ async function buildSnapshot(userId: string): Promise<AccountSnapshot> {
   };
 }
 
-// POST /v1/ai/copilot — dashboard assistant.
-router.post("/v1/ai/copilot", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+// POST /v1/assistant/copilot — dashboard assistant.
+router.post("/v1/assistant/copilot", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
   const history = normalizeHistory(req.body?.messages);
   if (history.length === 0 || history[history.length - 1].role !== "user") {
     res.status(400).json({ error: "A user message is required." });
@@ -92,8 +92,8 @@ router.post("/v1/ai/copilot", requireAuth, requireAccountAuth, async (req: AuthR
   }
 });
 
-// POST /v1/ai/deploy-doctor — explains a failed deployment from its build log.
-router.post("/v1/ai/deploy-doctor", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+// POST /v1/assistant/deploy-doctor — explains a failed deployment from its build log.
+router.post("/v1/assistant/deploy-doctor", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
   const deploymentId = typeof req.body?.deploymentId === "string" ? req.body.deploymentId : "";
   if (!deploymentId) {
     res.status(400).json({ error: "deploymentId is required." });
@@ -146,8 +146,8 @@ router.post("/v1/ai/deploy-doctor", requireAuth, requireAccountAuth, async (req:
   }
 });
 
-// POST /v1/ai/project-starter — turns one line into a project draft.
-router.post("/v1/ai/project-starter", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+// POST /v1/assistant/project-starter — turns one line into a project draft.
+router.post("/v1/assistant/project-starter", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
   const idea = typeof req.body?.idea === "string" ? req.body.idea.trim() : "";
   if (idea.length < 4) {
     res.status(400).json({ error: "Describe the project in a few words." });

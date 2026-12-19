@@ -70,7 +70,7 @@ async function buildSnapshot(
   };
 }
 
-// POST /v1/ai/copilot — dashboard assistant.
+// POST /v1/assistant/copilot — dashboard assistant.
 ai.post("/copilot", async c => {
   const body = await c.req.json().catch(() => ({} as any));
   const history = normalizeHistory(body?.messages);
@@ -88,7 +88,7 @@ ai.post("/copilot", async c => {
   }
 });
 
-// POST /v1/ai/deploy-doctor — explains a failed deployment from its build log.
+// POST /v1/assistant/deploy-doctor — explains a failed deployment from its build log.
 ai.post("/deploy-doctor", async c => {
   const body = await c.req.json().catch(() => ({} as any));
   const deploymentId = typeof body?.deploymentId === "string" ? body.deploymentId : "";
@@ -125,7 +125,7 @@ ai.post("/deploy-doctor", async c => {
   }
 });
 
-// POST /v1/ai/project-starter — turns one line into a project draft.
+// POST /v1/assistant/project-starter — turns one line into a project draft.
 ai.post("/project-starter", async c => {
   const body = await c.req.json().catch(() => ({} as any));
   const idea = typeof body?.idea === "string" ? body.idea.trim() : "";

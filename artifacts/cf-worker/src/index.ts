@@ -96,7 +96,9 @@ function mountApiRoutes(prefix: string) {
   app.route(`${prefix}/billing`, billingRoutes);
   app.route(`${prefix}/hosting`, hostingRoutes);
   app.route(`${prefix}/organizations`, organizationRoutes);
-  app.route(`${prefix}/ai`, aiRoutes);
+  // /v1/ai/* on api.afuchat.com belongs to the Engagera API, so AfuCloud's own
+  // AI surfaces live under /v1/assistant/*.
+  app.route(`${prefix}/assistant`, aiRoutes);
   app.route(`${prefix}/storage-containers`, storageContainerRoutes);
 
   // Images: /{prefix}/projects/:projectId/images/*

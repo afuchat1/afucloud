@@ -38,13 +38,13 @@ async function aiPost<T>(path: string, body: unknown): Promise<T> {
 }
 
 export function askCopilot(messages: CopilotMessage[], page?: string): Promise<CopilotReply> {
-  return aiPost<CopilotReply>('/v1/ai/copilot', { messages, page });
+  return aiPost<CopilotReply>('/v1/assistant/copilot', { messages, page });
 }
 
 export function diagnoseDeployment(deploymentId: string): Promise<DeployDiagnosis> {
-  return aiPost<DeployDiagnosis>('/v1/ai/deploy-doctor', { deploymentId });
+  return aiPost<DeployDiagnosis>('/v1/assistant/deploy-doctor', { deploymentId });
 }
 
 export function draftProject(idea: string): Promise<ProjectDraft> {
-  return aiPost<ProjectDraft>('/v1/ai/project-starter', { idea });
+  return aiPost<ProjectDraft>('/v1/assistant/project-starter', { idea });
 }
