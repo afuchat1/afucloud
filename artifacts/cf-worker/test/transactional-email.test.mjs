@@ -28,6 +28,21 @@ test("domain lifecycle emails use AfuCloud branding and first-party links", () =
   assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
 });
 
+test("new sign-in alerts are AfuCloud branded and show the address, device and time", () => {
+  const email = renderTransactionalEmail(
+    "new_login_ip",
+    { ip: "203.0.113.9", userAgent: "Firefox on <Linux>", loginAt: "2026-12-19T14:30:00.000Z" },
+    "Alex",
+  );
+
+  assert.match(email.subject, /AfuCloud/);
+  assert.match(email.html, /203\.0\.113\.9/);
+  assert.match(email.html, /Firefox on &lt;Linux&gt;/);
+  assert.match(email.html, /https:\/\/cloud\.afuchat\.com\/settings/);
+  assert.doesNotMatch(email.html, /<Linux>/);
+  assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
+});
+
 test("the text alternative is readable and includes an AfuCloud action link", () => {
   const email = renderTransactionalEmail("welcome", {}, "Alex");
   assert.match(email.text, /Welcome, Alex/);

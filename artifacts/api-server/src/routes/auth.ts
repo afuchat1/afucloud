@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { authUsersTable, db, profilesTable, refreshTokensTable } from "@workspace/db";
+import { authUsersTable, db, emailOutboxTable, loginIpsTable, profilesTable, refreshTokensTable } from "@workspace/db";
 import {
   hashPassword,
   verifyPassword,
@@ -70,6 +70,57 @@ function getAuthName(email: string, metadata: unknown): string {
   const values = metadata && typeof metadata === "object" ? metadata as AuthMetadata : {};
   const name = values.name ?? values.full_name ?? values.display_name;
   return typeof name === "string" && name.trim() ? name.trim() : email.split("@")[0];
+}
+
+type ClientAddressRequest = { ip?: string; get(name: string): string | undefined };
+
+function normalizeIp(value: string | undefined | null): string | null {
+  const ip = typeof value === "string" ? value.trim() : "";
+  if (!ip) return null;
+  return ip.replace(/^::ffff:/, "").slice(0, 64);
+}
+
+/**
+ * Records the sign-in address in AfuCloud's own history and, the first time an
+ * address is seen for an account, queues an AfuCloud security email.
+ *
+ * The history lives in AfuCloud's schema, so a sign-in on another Afu product
+ * neither suppresses an AfuCloud alert nor triggers one on AfuCloud's behalf.
+ */
+async function recordAfuCloudSignIn(
+  authUser: typeof authUsersTable.$inferSelect,
+  profile: typeof profilesTable.$inferSelect,
+  req: ClientAddressRequest,
+  options: { notify: boolean },
+): Promise<void> {
+  const ip = normalizeIp(req.ip);
+  if (!ip) return;
+  const userAgent = req.get("user-agent")?.slice(0, 255) ?? null;
+
+  const [firstSeen] = await db.insert(loginIpsTable)
+    .values({ userId: authUser.id, ip, userAgent })
+    .onConflictDoNothing()
+    .returning({ id: loginIpsTable.id });
+
+  if (!firstSeen) {
+    await db.update(loginIpsTable)
+      .set({ lastSeenAt: new Date() })
+      .where(and(eq(loginIpsTable.userId, authUser.id), eq(loginIpsTable.ip, ip)));
+    return;
+  }
+
+  const recipientEmail = (profile.email ?? authUser.email ?? "").trim().toLowerCase();
+  if (!options.notify || !profile.emailVerified || !recipientEmail) return;
+
+  const ipKey = crypto.createHash("sha256").update(ip).digest("hex").slice(0, 24);
+  await db.insert(emailOutboxTable).values({
+    eventKey: `new-login-ip:${authUser.id}:${ipKey}`,
+    userId: authUser.id,
+    recipientEmail,
+    recipientName: profile.name ?? profile.fullName ?? null,
+    templateKey: "new_login_ip",
+    payload: { ip, userAgent, loginAt: new Date().toISOString() },
+  }).onConflictDoNothing();
 }
 
 function authUnavailable(res: Parameters<Parameters<typeof router.post>[1]>[1], operation: string, error: unknown): void {
@@ -253,6 +304,16 @@ router.post("/v1/dashboard/session/register", rejectDeveloperCredential, require
     rawUserMetaData: { name },
   }).returning();
   const user = await ensureAfuCloudProfile(authUser);
+  // A brand-new account's first address is recorded silently: the owner does not
+  // need an alert about the sign-up they just made.
+  try {
+    await recordAfuCloudSignIn(authUser, user, req, { notify: false });
+  } catch (error) {
+    logger.warn(
+      { operation: "auth.register.new_ip_notice", message: error instanceof Error ? error.message : String(error) },
+      "Sign-in address could not be recorded",
+    );
+  }
   const accessToken = signAccessToken({ userId: authUser.id, email: authUser.email ?? email });
   const rawRefresh = generateSecureToken();
   await db.insert(refreshTokensTable).values({
@@ -285,6 +346,14 @@ router.post("/v1/dashboard/session/login", rejectDeveloperCredential, requireCsr
       return;
     }
     const user = await ensureAfuCloudProfile(sharedAuthUser);
+    try {
+      await recordAfuCloudSignIn(sharedAuthUser, user, req, { notify: true });
+    } catch (error) {
+      logger.warn(
+        { operation: "auth.login.new_ip_notice", message: error instanceof Error ? error.message : String(error) },
+        "New sign-in notice could not be recorded",
+      );
+    }
     const accessToken = signAccessToken({ userId: sharedAuthUser.id, email: sharedAuthUser.email ?? email });
     const rawRefresh = generateSecureToken();
     await db.insert(refreshTokensTable).values({

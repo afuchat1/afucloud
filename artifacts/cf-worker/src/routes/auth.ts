@@ -1,7 +1,7 @@
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
-import { createDbClient } from "../lib/db";
+import { createDbClient, type DbClient } from "../lib/db";
 import { enqueueEmailForUser } from "../lib/email-outbox";
 import { getTurnstileSiteKey, isTurnstileEnforced, verifyTurnstileToken } from "../lib/turnstile";
 import {
@@ -34,6 +34,56 @@ const ACCESS_COOKIE_MAX_AGE = 60 * 60;
 // sign out or clear their browser data.
 const REFRESH_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 const DEFAULT_PUBLIC_SITE_URL = "https://cloud.afuchat.com";
+
+function normalizeClientIp(value: string | undefined | null): string | null {
+  const ip = typeof value === "string" ? value.trim() : "";
+  if (!ip) return null;
+  return ip.replace(/^::ffff:/, "").slice(0, 64);
+}
+
+async function shortHash(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 24);
+}
+
+/**
+ * Records the sign-in address in AfuCloud's own history and, the first time an
+ * address is seen for an account, queues an AfuCloud security email.
+ *
+ * The history lives in AfuCloud's schema, so a sign-in on another Afu product
+ * neither suppresses an AfuCloud alert nor triggers one on AfuCloud's behalf.
+ */
+async function recordAfuCloudSignIn(
+  db: DbClient,
+  user: { user_id: string; email?: string | null; email_verified?: boolean; name?: string | null; full_name?: string | null },
+  ip: string | null,
+  userAgent: string | null,
+  notify: boolean,
+): Promise<void> {
+  if (!ip) return;
+  const firstSeen = await db.recordLoginIp({ user_id: user.user_id, ip, user_agent: userAgent });
+  if (!firstSeen || !notify) return;
+
+  const recipientEmail = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+  if (!user.email_verified || !recipientEmail) return;
+
+  await db.enqueueEmailOutbox({
+    event_key: `new-login-ip:${user.user_id}:${await shortHash(ip)}`,
+    user_id: user.user_id,
+    recipient_email: recipientEmail,
+    recipient_name: user.name ?? user.full_name ?? null,
+    template_key: "new_login_ip",
+    payload: { ip, userAgent, loginAt: new Date().toISOString() },
+    status: "pending",
+  });
+}
+
+function clientAddress(headers: { ip?: string; forwarded?: string }): string | null {
+  return normalizeClientIp(headers.ip) ?? normalizeClientIp(headers.forwarded?.split(",")[0]);
+}
 
 function confirmationRedirectUrl(env: Env): string {
   let siteUrl = DEFAULT_PUBLIC_SITE_URL;
@@ -266,6 +316,19 @@ auth.post("/register", rejectDeveloperCredential, requireCsrf, async (c) => {
     return c.json({ error: "Your account was created, but setup could not finish. Please sign in shortly." }, 503);
   }
   await db.logActivity({ user_id: user.user_id, action: "register", resource: "user", resource_id: user.user_id });
+  // A brand-new account's first address is recorded silently: the owner does not
+  // need an alert about the sign-up they just made.
+  try {
+    await recordAfuCloudSignIn(
+      db,
+      user,
+      clientAddress({ ip: c.req.header("CF-Connecting-IP"), forwarded: c.req.header("X-Forwarded-For") }),
+      c.req.header("User-Agent")?.slice(0, 255) ?? null,
+      false,
+    );
+  } catch {
+    console.error("[AfuCloud Auth] sign-in address could not be recorded");
+  }
 
   if (confirmationRequired) {
     return c.json({ confirmationRequired: true, email: user.email }, 202);
@@ -400,6 +463,17 @@ auth.post("/login", rejectDeveloperCredential, requireCsrf, async (c) => {
   }
   if (!sharedAuthUser) return c.json({ error: "Invalid credentials" }, 401);
   const user = await ensureAfuCloudProfile(db, sharedAuthUser);
+  try {
+    await recordAfuCloudSignIn(
+      db,
+      user,
+      clientAddress({ ip: c.req.header("CF-Connecting-IP"), forwarded: c.req.header("X-Forwarded-For") }),
+      c.req.header("User-Agent")?.slice(0, 255) ?? null,
+      true,
+    );
+  } catch {
+    console.error("[AfuCloud Auth] new sign-in notice could not be recorded");
+  }
   const accessToken = await signAccessToken({ userId: user.user_id, email: user.email }, c.env);
   const rawRefresh = generateSecureToken();
   await db.createRefreshToken({

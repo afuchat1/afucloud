@@ -7,7 +7,8 @@ export type EmailTemplateKey =
   | "domain_registration_review"
   | "domain_registration_refunded"
   | "domain_expiry_reminder"
-  | "domain_expired";
+  | "domain_expired"
+  | "new_login_ip";
 
 export interface EmailOutboxMessage {
   id: string;
@@ -62,6 +63,17 @@ function formatDate(value: unknown): string | null {
     day: "numeric",
     timeZone: "UTC",
   }).format(date);
+}
+
+function formatDateTime(value: unknown): string {
+  if (typeof value !== "string") return "just now";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "just now";
+  return `${new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }).format(date)} UTC`;
 }
 
 function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>, recipientName: string | null) {
@@ -139,6 +151,22 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
           "AfuCloud renewal checkout is not available yet. Open your domain details to review the registration and next steps.",
         ],
         action: { label: "Review domain details", url: `${SITE_URL}/domains` },
+      };
+    }
+    case "new_login_ip": {
+      const ip = escapeHtml(cleanText(payload.ip, "an unknown address", 45));
+      const device = escapeHtml(cleanText(payload.userAgent, "an unrecognised device", 180));
+      const when = escapeHtml(formatDateTime(payload.loginAt));
+      return {
+        subject: "New sign-in to your AfuCloud account",
+        preheader: "AfuCloud saw a sign-in from a new IP address.",
+        title: "New sign-in to AfuCloud",
+        paragraphs: [
+          `Your AfuCloud account was signed in to from a new IP address: ${ip}.`,
+          `Device: ${device} · Time: ${when}.`,
+          "If this was you, no action is needed. If it was not, change your password in Account settings right away.",
+        ],
+        action: { label: "Review account security", url: `${SITE_URL}/settings` },
       };
     }
     case "domain_expired":

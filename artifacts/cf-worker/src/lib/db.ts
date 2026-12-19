@@ -157,6 +157,19 @@ export function createDbClient(env: Env) {
       await request(`/refresh_tokens?user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
     },
 
+    // ── Sign-in IP history ──────────────────────────────────────────────────
+    async recordLoginIp(data: { user_id: string; ip: string; user_agent: string | null }) {
+      const r = await request(
+        "/login_ips?on_conflict=user_id,ip",
+        "POST",
+        data,
+        { Prefer: "resolution=ignore-duplicates,return=representation" },
+      );
+      if (!r.ok) throw new Error(`Sign-in address could not be recorded: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+
     // ── Projects ────────────────────────────────────────────────────────────
     async getProjects(userId: string) {
       const r = await request(`/projects?user_id=eq.${userId}&order=created_at.desc`);
