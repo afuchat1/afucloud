@@ -6,6 +6,7 @@ import {
   getEncryptionKeyBytes,
   isCloudflareOAuthConfigured,
   refreshCloudflareToken,
+  tokenRefreshDue,
   type CloudflareTokenResponse,
   type OAuthEnvironment,
 } from "@workspace/cloudflare-integration";
@@ -48,7 +49,7 @@ export async function getCloudflareOrganizationAccessToken(
   if (!Number.isFinite(expiresAt)) {
     throw new CloudflareRequestError("Cloudflare connection is invalid. Reconnect Cloudflare.", 401);
   }
-  if (expiresAt <= Date.now() + 60_000) {
+  if (tokenRefreshDue(expiresAt)) {
     if (!connection.encrypted_refresh_token) {
       throw new CloudflareRequestError("Cloudflare access expired. Reconnect Cloudflare.", 401);
     }
@@ -58,6 +59,14 @@ export async function getCloudflareOrganizationAccessToken(
     try {
       refreshed = await refreshCloudflareToken(refreshToken, settings);
     } catch {
+      // The keep-alive cron or a concurrent request may have rotated the token
+      // while this exchange was in flight; use its result instead of reporting
+      // a live connection as broken.
+      const latest = await db.getOrganizationCloudflareConnection(organizationId);
+      const latestExpiry = latest ? Date.parse(latest.access_expires_at) : NaN;
+      if (latest && Number.isFinite(latestExpiry) && !tokenRefreshDue(latestExpiry)) {
+        return decryptToken(latest.encrypted_access_token, oauthEnv(env));
+      }
       throw new CloudflareRequestError("Cloudflare access expired. Reconnect Cloudflare.", 401);
     }
     const nextRefreshToken = refreshed.refresh_token ?? refreshToken;
@@ -89,7 +98,7 @@ export async function getCloudflareUserAccessToken(
   if (!Number.isFinite(expiresAt)) {
     throw new CloudflareRequestError("Cloudflare connection is invalid. Reconnect Cloudflare.", 401);
   }
-  if (expiresAt <= Date.now() + 60_000) {
+  if (tokenRefreshDue(expiresAt)) {
     if (!connection.encrypted_refresh_token) {
       throw new CloudflareRequestError("Cloudflare access expired. Reconnect Cloudflare.", 401);
     }
@@ -99,6 +108,14 @@ export async function getCloudflareUserAccessToken(
     try {
       refreshed = await refreshCloudflareToken(refreshToken, settings);
     } catch {
+      // The keep-alive cron or a concurrent request may have rotated the token
+      // while this exchange was in flight; use its result instead of reporting
+      // a live connection as broken.
+      const latest = await db.getCloudflareConnection(userId);
+      const latestExpiry = latest ? Date.parse(latest.access_expires_at) : NaN;
+      if (latest && Number.isFinite(latestExpiry) && !tokenRefreshDue(latestExpiry)) {
+        return decryptToken(latest.encrypted_access_token, oauthEnv(env));
+      }
       throw new CloudflareRequestError("Cloudflare access expired. Reconnect Cloudflare.", 401);
     }
     const nextRefreshToken = refreshed.refresh_token ?? refreshToken;

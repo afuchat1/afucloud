@@ -7,6 +7,12 @@ import { normalizePagesLogs, type PagesLog } from "./pages-logs";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
 
+/**
+ * Cloudflare Pages build variable that disables the automatic frozen-lockfile
+ * install, so the install step AfuCloud puts in build_command is the one that runs.
+ */
+export const SKIP_DEPENDENCY_INSTALL = "SKIP_DEPENDENCY_INSTALL";
+
 export interface CloudflareAccount {
   id: string;
   name: string;
@@ -67,17 +73,17 @@ export async function listCloudflareAccounts(accessToken: string): Promise<Cloud
     const totalPages = result.result_info?.total_pages;
     if (totalPages ? page >= totalPages : batch.length < 50) return accounts;
   }
-  throw new CloudflareRequestError("Too many Cloudflare accounts to list safely", 502);
+  throw new CloudflareRequestError("Too many accounts to list safely", 502);
 }
 
 function assertAccountId(accountId: string): string {
-  if (!/^[a-f0-9]{32}$/i.test(accountId)) throw new Error("Invalid Cloudflare account identifier");
+  if (!/^[a-f0-9]{32}$/i.test(accountId)) throw new Error("Invalid account identifier");
   return accountId;
 }
 
 function assertPagesProjectName(projectName: string): string {
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(projectName)) {
-    throw new Error("Invalid Cloudflare Pages project name");
+    throw new Error("Invalid site identifier");
   }
   return projectName;
 }
@@ -105,7 +111,7 @@ async function pagesApi<T>(
   const envelope = await response.json().catch(() => ({})) as CloudflareApiEnvelope<T>;
   if (!response.ok || envelope.success !== true) {
     throw new CloudflareRequestError(
-      "Cloudflare Pages could not complete the request",
+      "AfuCloud hosting could not complete the request",
       response.status || 502,
       undefined,
       response.status,
@@ -137,7 +143,7 @@ export async function createPagesProject(
   );
   if (buildSteps.length) buildConfig.build_command = buildSteps.join(" && ");
   if (input.outputDirectory) buildConfig.destination_dir = input.outputDirectory;
-  const body = {
+  const body: Record<string, unknown> = {
     name: input.projectName,
     production_branch: input.productionBranch,
     build_config: buildConfig,
@@ -157,6 +163,15 @@ export async function createPagesProject(
       },
     },
   };
+  // Cloudflare's automatic install runs with a frozen lockfile, so a repository
+  // whose lockfile lags package.json fails before the build ever starts and the
+  // site stays blank. When AfuCloud supplies the install step, skip it and let
+  // build_command install with the project's own command instead.
+  if (input.installCommand?.trim()) {
+    body.deployment_configs = {
+      production: { env_vars: { [SKIP_DEPENDENCY_INSTALL]: { type: "plain_text", value: "1" } } },
+    };
+  }
   return pagesApi<PagesProject>(
     accessToken,
     `accounts/${assertAccountId(input.accountId)}/pages/projects`,

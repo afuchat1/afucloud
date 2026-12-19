@@ -1,10 +1,19 @@
-import { Link } from '@/lib/navigation';
+import { Link, useLocation } from '@/lib/navigation';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { Button } from '@/components/ui/button';
+import { PublicMobileMenu, type PublicNavLink } from '@/components/public-mobile-menu';
 import { useDashboardSessionVisibility } from '@/hooks/use-dashboard-session-visibility';
+
+const publicNavigation: PublicNavLink[] = [
+  { label: 'Features', href: '/#features' },
+  { label: 'Pricing', href: '/#pricing' },
+  { label: 'Docs', href: '/docs' },
+  { label: 'Roadmap', href: '/roadmap' },
+];
 
 export function PublicHeader() {
   const session = useDashboardSessionVisibility();
+  const [location] = useLocation();
 
   return (
     <header className="sticky top-0 z-40 border-b border-border/50 bg-background/90 backdrop-blur-sm">
@@ -31,6 +40,7 @@ export function PublicHeader() {
           {session === 'authenticated' && (
             <Button asChild size="sm" data-testid="button-dashboard"><Link href="/dashboard">Dashboard</Link></Button>
           )}
+          <PublicMobileMenu links={publicNavigation} activeHref={location} />
         </div>
       </div>
     </header>

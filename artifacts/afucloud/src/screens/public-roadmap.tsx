@@ -12,7 +12,15 @@ import {
 import { Button } from '@/components/ui/button';
 import { CompanyFooter } from '@/components/company-footer';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
+import { PublicMobileMenu, type PublicNavLink } from '@/components/public-mobile-menu';
 import { useDashboardSessionVisibility } from '@/hooks/use-dashboard-session-visibility';
+
+const roadmapNavigation: PublicNavLink[] = [
+  { label: 'Features', href: '/#features' },
+  { label: 'Pricing', href: '/#pricing' },
+  { label: 'Docs', href: '/docs' },
+  { label: 'Roadmap', href: '/roadmap' },
+];
 
 const domainRoadmap = [
   {
@@ -75,21 +83,24 @@ export default function PublicRoadmapPage() {
             <Link href="/docs" className="hover:text-foreground transition-colors">Docs</Link>
             <Link href="/roadmap" className="font-medium text-foreground">Roadmap</Link>
           </nav>
-          {session === 'unauthenticated' && (
-            <div className="flex items-center gap-3">
-              <Link href="/login">
-                <Button variant="ghost" size="sm">Sign in</Button>
+          <div className="flex items-center gap-2 sm:gap-3">
+            {session === 'unauthenticated' && (
+              <>
+                <Link href="/login" className="hidden sm:block">
+                  <Button variant="ghost" size="sm">Sign in</Button>
+                </Link>
+                <Link href="/register">
+                  <Button size="sm">Get started</Button>
+                </Link>
+              </>
+            )}
+            {isSignedIn && (
+              <Link href="/dashboard">
+                <Button size="sm">Dashboard</Button>
               </Link>
-              <Link href="/register">
-                <Button size="sm">Get started</Button>
-              </Link>
-            </div>
-          )}
-          {isSignedIn && (
-            <Link href="/dashboard">
-              <Button size="sm">Dashboard</Button>
-            </Link>
-          )}
+            )}
+            <PublicMobileMenu links={roadmapNavigation} activeHref="/roadmap" />
+          </div>
         </div>
       </header>
 

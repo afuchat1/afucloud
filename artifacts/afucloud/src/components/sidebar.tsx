@@ -5,6 +5,7 @@ import { clearAuthTokens, dashboardSessionRequest, prepareDashboardCsrf, type Da
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
+import { SidebarSearch, SidebarSearchResults } from '@/components/sidebar-search';
 import {
   LayoutDashboard,
   FolderOpen,
@@ -56,6 +57,8 @@ interface SidebarProps {
 
 function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; showLogo?: boolean }) {
   const [location, setLocation] = useLocation();
+  const [searchQuery, setSearchQuery] = useState('');
+  const searching = searchQuery.trim().length > 0;
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const projectMatch = location.match(/^\/projects\/([^/]+)(?:\/(api-keys|webhooks|analytics))?$/);
@@ -157,6 +160,14 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
 
       {/* Main Navigation */}
       <nav aria-label="Main navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-5">
+        <div className="px-0.5">
+          <SidebarSearch value={searchQuery} onChange={setSearchQuery} onNavigate={handleNavClick} />
+        </div>
+
+        {searching ? (
+          <SidebarSearchResults query={searchQuery} onNavigate={handleNavClick} />
+        ) : (
+          <>
         <section>
           <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
             Overview
@@ -287,6 +298,8 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
           </p>
           {accountNavigation.map((item) => renderNavItem(item))}
         </section>
+          </>
+        )}
       </nav>
 
       {/* User section */}

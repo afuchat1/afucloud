@@ -95,10 +95,10 @@ function publicError(error: unknown): { status: number; message: string } {
     if (error.status === 401 || error.status === 403) {
       return { status: 409, message: "Cloudflare access expired or lacks DNS permissions. Reconnect Cloudflare and approve DNS access." };
     }
-    if (error.status === 404) return { status: 404, message: "Cloudflare resource not found in the connected zone" };
+    if (error.status === 404) return { status: 404, message: "DNS record not found in the connected zone" };
     if (error.status === 503) return { status: 503, message: error.message };
   }
-  return { status: 502, message: "Cloudflare could not complete the request. Try again shortly." };
+  return { status: 502, message: "AfuCloud DNS could not complete the request. Try again shortly." };
 }
 
 function safeHttpStatus(error: unknown): number | undefined {
@@ -119,7 +119,7 @@ async function listZones(accessToken: string): Promise<CloudflareZone[]> {
     const totalPages = result.result_info?.total_pages;
     if (totalPages ? page >= totalPages : (result.result ?? []).length < 50) return zones;
   }
-  throw new CloudflareRequestError("Too many Cloudflare zones to list safely", 502);
+  throw new CloudflareRequestError("Too many zones to list safely", 502);
 }
 
 async function findZone(accessToken: string, domainName: string): Promise<CloudflareZone | null> {
@@ -194,7 +194,7 @@ cloudflare.get("/callback", async c => {
   const state = c.req.query("state") ?? "";
   const claims = await verifyOAuthStateClaims(state, c.env.CLOUDFLARE_OAUTH_STATE_SECRET ?? "");
   const returnOrigin = validReturnOrigin(claims?.returnOrigin ?? undefined, c.env);
-  if (!claims || !returnOrigin) return c.text("Cloudflare authorization state is invalid or expired.", 400);
+  if (!claims || !returnOrigin) return c.text("The connection state is invalid or expired. Start again.", 400);
 
   const returnPath = claims?.returnPath && /^\/(?!\/)[A-Za-z0-9\-._~/]*$/.test(claims.returnPath)
     ? claims.returnPath
@@ -257,14 +257,26 @@ cloudflare.get("/callback", async c => {
   }
 });
 
+// Reports what actually works, not just whether a row exists: a stored
+// connection whose token can no longer be renewed is reported as needing a
+// reconnect, so the dashboard never shows a dead connection as connected.
 cloudflare.get("/connection", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
-  const connection = await db.getCloudflareConnection(c.get("userId"));
-  return c.json({
-    connected: Boolean(connection),
-    expiresAt: connection?.access_expires_at ?? null,
-    scopes: connection?.scopes ?? [],
-  });
+  const userId = c.get("userId");
+  const connection = await db.getCloudflareConnection(userId);
+  if (!connection) {
+    return c.json({ connected: false, needsReconnect: false, expiresAt: null, scopes: [] });
+  }
+  const details = {
+    expiresAt: connection.access_expires_at ?? null,
+    scopes: connection.scopes ?? [],
+  };
+  try {
+    await getCloudflareUserAccessToken(db, userId, c.env);
+    return c.json({ connected: true, needsReconnect: false, ...details });
+  } catch {
+    return c.json({ connected: false, needsReconnect: true, ...details });
+  }
 });
 
 cloudflare.post("/connect", requireAuth, requireAccountAuth, async c => {
@@ -353,7 +365,7 @@ dns.get("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
     const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
     const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
     const records = await listRecords(token, zone.id);
     const search = (c.req.query("search") ?? "").trim().toLowerCase();
     const type = (c.req.query("type") ?? "").trim().toUpperCase();
@@ -387,7 +399,7 @@ dns.post("/:domainId/hostnames/auto-configure", requireAuth, requireAccountAuth,
     const target = hostnameDnsTarget(c.env);
     const token = await getCloudflareUserAccessToken(db, userId, c.env);
     const zone = await findZone(token, domain.hostname);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
 
     const records = await listRecords(token, zone.id);
     const rootName = normalizeDnsName(domain.hostname);
@@ -565,7 +577,7 @@ dns.post("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
     const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
     const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
     let payload: Record<string, unknown>;
     try {
       payload = buildDnsRecordPayload(await c.req.json(), zone.name);
@@ -589,7 +601,7 @@ dns.patch("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, a
     const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
     const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
     let recordId: string;
     let payload: Record<string, unknown>;
     try {
@@ -616,7 +628,7 @@ dns.delete("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, 
     const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
     const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
     let recordId: string;
     try {
       recordId = assertCloudflareId(c.req.param("recordId"));
@@ -638,7 +650,7 @@ dns.post("/:domainId/dns-records/:recordId/verify", requireAuth, requireAccountA
     const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
     const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
     let recordId: string;
     try {
       recordId = assertCloudflareId(c.req.param("recordId"));
@@ -667,7 +679,7 @@ dns.post("/:domainId/auto-configure", requireAuth, requireAccountAuth, async c =
     const domain = await db.getDomain(c.req.param("domainId"), c.get("userId"));
     if (!domain) return c.json({ error: "Domain not found" }, 404);
     const zone = await findZone(token, domain.hostname);
-    if (!zone) return c.json({ error: "This domain is not an accessible Cloudflare zone for the connected account" }, 409);
+    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
 
     const recordName = `_afu-verification.${domain.hostname}`;
     const records = await listRecords(token, zone.id);
@@ -724,8 +736,8 @@ dns.post("/:domainId/auto-configure", requireAuth, requireAccountAuth, async c =
       created,
       publiclyVisible,
       message: publiclyVisible
-        ? "Cloudflare added the ownership record and public DNS can see it."
-        : "Cloudflare added the ownership record. Public DNS propagation is still pending.",
+        ? "AfuCloud added the ownership record and public DNS can see it."
+        : "AfuCloud added the ownership record. Public DNS propagation is still pending.",
     });
   } catch (error) {
     const result = publicError(error);

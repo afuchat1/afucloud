@@ -27,6 +27,18 @@ export interface OAuthEnvironment {
   CLOUDFLARE_TOKEN_ENCRYPTION_KEY?: string;
 }
 
+/**
+ * Access tokens are refreshed this long before they expire. Cloudflare access
+ * tokens last 15 minutes, so a five-minute margin means a scheduled refresh
+ * always renews the token before any request can find it expired.
+ */
+export const CLOUDFLARE_TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
+
+/** True when a stored access token is close enough to expiry to refresh now. */
+export function tokenRefreshDue(expiresAtMs: number, now = Date.now()): boolean {
+  return !Number.isFinite(expiresAtMs) || expiresAtMs - now <= CLOUDFLARE_TOKEN_REFRESH_MARGIN_MS;
+}
+
 export interface CloudflareTokenResponse {
   access_token: string;
   refresh_token?: string;
@@ -381,7 +393,7 @@ function normalizeRecordName(input: unknown, zoneName: string): string {
 export function buildDnsRecordPayload(input: DnsRecordInput, zoneName: string): Record<string, unknown> {
   const type = typeof input.type === "string" ? input.type.trim().toUpperCase() : "";
   if (!CLOUDFLARE_DNS_RECORD_TYPES.includes(type as typeof CLOUDFLARE_DNS_RECORD_TYPES[number])) {
-    throw new Error("Choose a DNS record type supported by Cloudflare");
+    throw new Error("Choose a supported DNS record type");
   }
   const name = normalizeRecordName(input.name, zoneName);
   const content = input.content;
@@ -393,7 +405,7 @@ export function buildDnsRecordPayload(input: DnsRecordInput, zoneName: string): 
     throw new Error("Record content or advanced data is required");
   }
   if (content !== undefined && content !== null && String(content).length > 4096) {
-    throw new Error("Record content exceeds Cloudflare's 4,096 byte DNS wire-format limit");
+    throw new Error("Record content exceeds the 4,096 byte DNS limit");
   }
   if (data != null && JSON.stringify(data).length > 8192) {
     throw new Error("Advanced record data is too large");
@@ -440,6 +452,6 @@ export function buildDnsRecordPayload(input: DnsRecordInput, zoneName: string): 
 }
 
 export function assertCloudflareId(value: string): string {
-  if (!/^[a-f0-9]{32}$/i.test(value)) throw new Error("Invalid Cloudflare identifier");
+  if (!/^[a-f0-9]{32}$/i.test(value)) throw new Error("Invalid identifier");
   return value;
 }

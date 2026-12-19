@@ -564,9 +564,9 @@ const isValid = crypto.timingSafeEqual(
                 Search for a domain, review current registration and renewal pricing, then complete checkout. Supported terms and any registry-specific contact fields come from the registrar.
               </p>
               <ul className="list-inside list-disc space-y-2 text-sm text-muted-foreground">
-                <li>You are the legal registrant. Contact details are checked before checkout, are not saved to the order, and are sent to Cloudflare when you submit the paid registration.</li>
+                <li>You are the legal registrant. Contact details are checked before checkout, are not saved to the order, and are sent to our registration partner when you submit the paid registration.</li>
                 <li>The checkout total uses the current registration price for year one and the current renewal price for any additional selected years. The renewal price can change.</li>
-                <li>Automatic renewal is off. Cloudflare’s Registrar API does not currently support renewals, so renewal checkout is unavailable. The dashboard shows a reminder based on the expiry date Cloudflare confirms.</li>
+                <li>Automatic renewal is off. The registrar API does not currently support renewals, so renewal checkout is unavailable. The dashboard shows a reminder based on the expiry date the registrar confirms.</li>
                 <li>Completed registrations are non-refundable. If a registration cannot be completed after checkout, contact AfuCloud support.</li>
                 <li>Premium domains and non-USD quotes are not supported.</li>
               </ul>

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -41,6 +42,7 @@ export type HostingProject = {
   repositoryFullName: string;
   productionBranch: string;
   providerProjectName?: string | null;
+  previewDeploymentsEnabled?: boolean;
   latestDeployment: HostingDeployment | null;
 };
 
@@ -56,8 +58,31 @@ type Props = {
 
 export function HostingProjectPanel({ project, open, initialTab, onOpenChange, onDeploy, deploying, onDelete }: Props) {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState('builds');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [autoDeploy, setAutoDeploy] = useState(project?.previewDeploymentsEnabled !== false);
+
+  const autoDeployMutation = useMutation({
+    mutationFn: (enabled: boolean) =>
+      hostingFetch<{ previewDeploymentsEnabled?: boolean }>(`/v1/hosting/projects/${project!.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ previewDeploymentsEnabled: enabled }),
+      }),
+    onSuccess: (_updated, enabled) => {
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
+      toast({
+        title: enabled ? 'Auto-deploy on' : 'Auto-deploy off',
+        description: enabled
+          ? 'Pull requests and branch updates now deploy a preview automatically.'
+          : 'Only manual deploys and production branch updates deploy this site.',
+      });
+    },
+    onError: (error: Error, enabled: boolean) => {
+      setAutoDeploy(!enabled);
+      toast({ title: 'Could not change auto-deploy', description: error.message, variant: 'destructive' });
+    },
+  });
 
   const deploymentsQuery = useQuery({
     queryKey: ['hosting', 'deployments', project?.id],
@@ -77,8 +102,9 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
     if (open) {
       setSelectedId(null);
       setTab(initialTab ?? 'builds');
+      setAutoDeploy(project?.previewDeploymentsEnabled !== false);
     }
-  }, [open, project?.id, initialTab]);
+  }, [open, project?.id, project?.previewDeploymentsEnabled, initialTab]);
 
   const copy = async (value: string) => {
     try {
@@ -136,6 +162,24 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                     </Button>
                   </div>
                 )}
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-md border border-border p-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">Auto-deploy</p>
+                  <p className="text-xs text-muted-foreground">
+                    Deploy every pull request and branch update automatically.
+                  </p>
+                </div>
+                <Switch
+                  checked={autoDeploy}
+                  onCheckedChange={(checked) => {
+                    setAutoDeploy(checked);
+                    autoDeployMutation.mutate(checked);
+                  }}
+                  disabled={autoDeployMutation.isPending}
+                  aria-label="Auto-deploy on pull requests and branch updates"
+                  data-testid="switch-auto-deploy"
+                />
               </div>
             </div>
 

@@ -50,7 +50,17 @@ export function isDeploymentActive(status: string | null | undefined): boolean {
   return Boolean(status && activeDeploymentStatuses.includes(status));
 }
 
+/** Every site is published under the AfuCloud domain, never the provider's. */
+export const AFUCLOUD_SITE_DOMAIN = 'afuchat.com';
+
+/** Mirrors `platformSiteUrl` in @workspace/hosting-core for the browser bundle. */
+export function platformSiteUrl(providerProjectName: string): string {
+  const name = providerProjectName.trim().toLowerCase();
+  const label = name.replace(/^afu-/, '') || name;
+  return `https://preview-${label}.${AFUCLOUD_SITE_DOMAIN}`;
+}
+
 export function siteUrlFor(providerProjectName: string | null | undefined, hasReadyDeployment: boolean): string | null {
   if (!providerProjectName || !hasReadyDeployment) return null;
-  return `https://${providerProjectName}.pages.dev`;
+  return platformSiteUrl(providerProjectName);
 }

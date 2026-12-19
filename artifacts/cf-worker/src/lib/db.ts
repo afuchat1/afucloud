@@ -723,6 +723,20 @@ export function createDbClient(env: Env) {
       const r = await request(`/cloudflare_connections?organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
       if (!r.ok) throw new Error(`Cloudflare connection removal failed: HTTP ${r.status}`);
     },
+    /** Connections whose access token expires at or before the cutoff, so a
+     *  scheduled job can renew them before they lapse. */
+    async listCloudflareConnectionsDue(cutoffIso: string) {
+      const r = await request(
+        `/cloudflare_connections?access_expires_at=lte.${encodeURIComponent(cutoffIso)}` +
+        "&select=user_id,organization_id,encrypted_refresh_token,access_expires_at&limit=200",
+      );
+      return checkedRows<{
+        user_id: string | null;
+        organization_id: string | null;
+        encrypted_refresh_token: string | null;
+        access_expires_at: string;
+      }>(r, "Cloudflare connection sweep");
+    },
 
     // ── Storage containers and objects ────────────────────────────────────────
     async getStorageContainers(userId: string) {
