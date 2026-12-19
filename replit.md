@@ -85,7 +85,7 @@ workflow is stale or the development handler is missing.
 
 ## Infrastructure
 
-- **Database**: Supabase PostgreSQL (project: `poijhidfekwfthyksatp`, region: eu-west-1), with shared identities in Supabase's `auth.users`; shared profiles live in `accounts.profiles`, while AfuCloud-owned data lives in the `afucloud` schema
+- **Database**: Supabase PostgreSQL (project: `rhnsjqqtdzlkvqazfcbg` / afuchat, region: eu-north-1), with shared identities in Supabase's `auth.users`; shared profiles live in `accounts.profiles`, while AfuCloud-owned data lives in the `afucloud` schema. The afuchat project is shared with other Afu products, so AfuCloud must never read or write the `public` schema and must keep its own signup trigger (`afucloud_create_profile`) alongside the project's existing one
 - **Object storage**: Cloudflare R2 bucket `afucloud-images`
 - **Public URL contract**: images use `https://cdn.afuchat.com/cloud/images/<key>`; object-storage files use `https://cdn.afuchat.com/cloud/object/<public-key>`. `/cloud/storage/*` is a legacy read-only alias; never generate, preview, or copy API endpoints as public file URLs.
 - **Public CDN**: new AfuCloud assets use `https://cdn.afuchat.com/cloud/*`; the existing `cdn.afuchat.com` root remains attached to its current R2 bucket, and `img.afuchat.com` remains available for previously issued AfuCloud image URLs
@@ -133,7 +133,7 @@ The public host is routed through the shared gateway. AfuCloud remains isolated 
 - **CDN Worker:** `afucloud-cdn`, configured in `workers/afucloud-cdn/wrangler.toml`, handles only `cdn.afuchat.com/cloud/*`
 - **CDN compatibility:** keep the existing `cdn.afuchat.com` R2 custom-domain association and all root paths unchanged; keep `img.afuchat.com` active for old image URLs
 - **Path guard**: `pnpm run build`, `pnpm run deploy`, and `pnpm run deploy:cdn` run `test:cdn-path-contract`; do not bypass this check when changing public asset URLs or CDN route ownership
-- **Database/Auth:** Supabase project `poijhidfekwfthyksatp`
+- **Database/Auth:** Supabase project `rhnsjqqtdzlkvqazfcbg` (afuchat)
 
 Do not route another Afu product to `afucloud-api`, reassign another product's bucket or root CDN paths, or remove `/v1/*` compatibility. The public API gateway is shared infrastructure; keep its product dispatch explicit and preserve existing callers.
 
@@ -176,7 +176,7 @@ Deploy the CDN Worker before changing API responses to its `/cloud/*` URLs. Keep
 
 ### Environment variables in `wrangler.toml` (non-secret):
 
-- `SUPABASE_URL` — `https://poijhidfekwfthyksatp.supabase.co`
+- `SUPABASE_URL` — `https://rhnsjqqtdzlkvqazfcbg.supabase.co`
 - `CLOUDFLARE_ACCOUNT_ID` — `42e79186125e8ff83e51f15816e074de`
 - `CLOUDFLARE_R2_ACCESS_KEY_ID` — R2 access key ID
 - `R2_BUCKET_NAME` — `afucloud-images`
