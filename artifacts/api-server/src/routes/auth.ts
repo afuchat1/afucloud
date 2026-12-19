@@ -81,6 +81,35 @@ function normalizeIp(value: string | undefined | null): string | null {
   return ip.replace(/^::ffff:/, "").slice(0, 64);
 }
 
+/** The address and device a dashboard session is created on. */
+function requestDevice(req: ClientAddressRequest): { ip: string | null; userAgent: string | null } {
+  return {
+    ip: normalizeIp(req.ip),
+    userAgent: req.get("user-agent")?.slice(0, 255) ?? null,
+  };
+}
+
+/** The address and device of the session making this request, when known. */
+async function currentSessionDevice(
+  req: AuthRequest,
+): Promise<{ ip: string | null; userAgent: string | null } | null> {
+  if (!req.sessionId) return null;
+  const [session] = await db.select({ ip: refreshTokensTable.ip, userAgent: refreshTokensTable.userAgent })
+    .from(refreshTokensTable)
+    .where(eq(refreshTokensTable.id, req.sessionId))
+    .limit(1);
+  return session ?? null;
+}
+
+function isCurrentSessionRow(
+  row: { ip: string; userAgent: string | null },
+  current: { ip: string | null; userAgent: string | null } | null,
+  req: ClientAddressRequest,
+): boolean {
+  if (!current) return row.ip === normalizeIp(req.ip);
+  return row.ip === current.ip && (row.userAgent ?? null) === (current.userAgent ?? null);
+}
+
 /**
  * Records the sign-in address in AfuCloud's own history and, the first time an
  * address is seen for an account, queues an AfuCloud security email.
@@ -114,7 +143,11 @@ async function recordAfuCloudSignIn(
   if (!firstSeen) {
     await db.update(loginIpsTable)
       .set({ lastSeenAt: new Date() })
-      .where(and(eq(loginIpsTable.userId, authUser.id), eq(loginIpsTable.ip, ip)));
+      .where(and(
+        eq(loginIpsTable.userId, authUser.id),
+        eq(loginIpsTable.ip, ip),
+        sql`${loginIpsTable.userAgent} IS NOT DISTINCT FROM ${userAgent}`,
+      ));
     return;
   }
 
@@ -323,12 +356,17 @@ router.post("/v1/dashboard/session/register", rejectDeveloperCredential, require
       "Sign-in address could not be recorded",
     );
   }
-  const accessToken = signAccessToken({ userId: authUser.id, email: authUser.email ?? email });
   const rawRefresh = generateSecureToken();
-  await db.insert(refreshTokensTable).values({
+  const [session] = await db.insert(refreshTokensTable).values({
     userId: authUser.id,
     tokenHash: hashToken(rawRefresh),
+    ...requestDevice(req),
     expiresAt: refreshTokenExpiresAt(),
+  }).returning({ id: refreshTokensTable.id });
+  const accessToken = signAccessToken({
+    userId: authUser.id,
+    email: authUser.email ?? email,
+    sessionId: session?.id,
   });
   setDashboardCookies(res, accessToken, rawRefresh);
   res.status(201).json({ user: toApiUser(authUser, user) });
@@ -363,12 +401,17 @@ router.post("/v1/dashboard/session/login", rejectDeveloperCredential, requireCsr
         "New sign-in notice could not be recorded",
       );
     }
-    const accessToken = signAccessToken({ userId: sharedAuthUser.id, email: sharedAuthUser.email ?? email });
     const rawRefresh = generateSecureToken();
-    await db.insert(refreshTokensTable).values({
+    const [session] = await db.insert(refreshTokensTable).values({
       userId: sharedAuthUser.id,
       tokenHash: hashToken(rawRefresh),
+      ...requestDevice(req),
       expiresAt: refreshTokenExpiresAt(),
+    }).returning({ id: refreshTokensTable.id });
+    const accessToken = signAccessToken({
+      userId: sharedAuthUser.id,
+      email: sharedAuthUser.email ?? email,
+      sessionId: session?.id,
     });
     setDashboardCookies(res, accessToken, rawRefresh);
     res.json({ user: toApiUser(sharedAuthUser, user) });
@@ -407,13 +450,19 @@ router.post("/v1/dashboard/session/refresh", rejectDeveloperCredential, requireC
     return;
   }
   const user = await ensureAfuCloudProfile(authUser);
-  const accessToken = signAccessToken({ userId: authUser.id, email: authUser.email ?? "" });
   const newRaw = generateSecureToken();
   await db.delete(refreshTokensTable).where(eq(refreshTokensTable.id, record.id));
-  await db.insert(refreshTokensTable).values({
+  const [session] = await db.insert(refreshTokensTable).values({
     userId: authUser.id,
     tokenHash: hashToken(newRaw),
+    ip: record.ip ?? normalizeIp(req.ip),
+    userAgent: record.userAgent ?? requestDevice(req).userAgent,
     expiresAt: refreshTokenExpiresAt(),
+  }).returning({ id: refreshTokensTable.id });
+  const accessToken = signAccessToken({
+    userId: authUser.id,
+    email: authUser.email ?? "",
+    sessionId: session?.id,
   });
   setDashboardCookies(res, accessToken, newRaw);
   res.json({ user: toApiUser(authUser, user) });
@@ -433,15 +482,50 @@ router.get("/v1/dashboard/session/sign-ins", requireDashboardSession, async (req
     .where(eq(loginIpsTable.userId, req.userId!))
     .orderBy(desc(loginIpsTable.lastSeenAt))
     .limit(10);
+  const current = await currentSessionDevice(req);
   res.json({
     signIns: rows.map((row) => ({
+      id: row.id,
       ip: row.ip,
       userAgent: row.userAgent,
       location: formatIpLocation({ city: row.locationCity, country: row.locationCountry }),
       firstSeenAt: row.firstSeenAt.toISOString(),
       lastSeenAt: row.lastSeenAt.toISOString(),
+      current: isCurrentSessionRow(row, current, req),
     })),
   });
+});
+
+// DELETE /v1/dashboard/session/sign-ins/:id — ends every session on one device
+// and forgets it. The device making the request keeps its own session.
+router.delete("/v1/dashboard/session/sign-ins/:id", requireDashboardSession, async (req: AuthRequest, res): Promise<void> => {
+  const id = typeof req.params.id === "string" ? req.params.id : "";
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    res.status(404).json({ error: "Sign-in not found" });
+    return;
+  }
+  const [row] = await db.select()
+    .from(loginIpsTable)
+    .where(and(eq(loginIpsTable.id, id), eq(loginIpsTable.userId, req.userId!)))
+    .limit(1);
+  if (!row) {
+    res.status(404).json({ error: "Sign-in not found" });
+    return;
+  }
+
+  const current = await currentSessionDevice(req);
+  if (isCurrentSessionRow(row, current, req)) {
+    res.status(409).json({ error: "This is the device you are using. Sign out instead." });
+    return;
+  }
+
+  await db.delete(refreshTokensTable).where(and(
+    eq(refreshTokensTable.userId, req.userId!),
+    eq(refreshTokensTable.ip, row.ip),
+    sql`${refreshTokensTable.userAgent} IS NOT DISTINCT FROM ${row.userAgent}`,
+  ));
+  await db.delete(loginIpsTable).where(eq(loginIpsTable.id, row.id));
+  res.json({ message: "Device signed out" });
 });
 
 // PATCH /v1/auth/me/update
