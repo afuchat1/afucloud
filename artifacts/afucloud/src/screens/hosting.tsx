@@ -12,7 +12,13 @@ import { useToast } from '@/hooks/use-toast';
 import { formatDate } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
 import { customFetchResponse } from '@workspace/api-client-react';
-import { ExternalLink, Github, Plus, RefreshCw, Rocket } from 'lucide-react';
+import { ExternalLink, Github, Plus, RefreshCw, Rocket, Terminal } from 'lucide-react';
+import {
+  HostingProjectPanel,
+  statusStyles,
+  type HostingDeployment as Deployment,
+  type HostingProject,
+} from '@/components/hosting-project-panel';
 
 const authHeaders = () => ({
   'Content-Type': 'application/json',
@@ -40,24 +46,6 @@ type InstallationsResponse = {
   installations: Installation[];
 };
 
-type Deployment = {
-  id: string;
-  status: string;
-  environment: string;
-  branch: string;
-  commitMessage: string | null;
-  deploymentUrl: string | null;
-  createdAt: string;
-};
-
-type HostingProject = {
-  id: string;
-  name: string;
-  repositoryFullName: string;
-  productionBranch: string;
-  latestDeployment: Deployment | null;
-};
-
 type Repository = {
   id: string;
   fullName: string;
@@ -67,14 +55,6 @@ type Repository = {
 };
 
 type CloudflareAccount = { id: string; name: string };
-
-const statusStyles: Record<string, string> = {
-  success: 'border-transparent bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-  building: 'border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400',
-  queued: 'border-transparent bg-muted text-muted-foreground',
-  failure: 'border-transparent bg-destructive/15 text-destructive',
-  canceled: 'border-transparent bg-muted text-muted-foreground',
-};
 
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
   connected: { title: 'GitHub connected', description: 'Your repositories are now available for hosting.', failed: false },
@@ -97,6 +77,7 @@ export default function HostingPage() {
   const [branch, setBranch] = useState('');
   const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
+  const [activeProject, setActiveProject] = useState<HostingProject | null>(null);
 
   const installationsQuery = useQuery({
     queryKey: ['hosting', 'installations'],
@@ -343,6 +324,16 @@ export default function HostingPage() {
                     <RefreshCw className="h-3.5 w-3.5" />
                     {busyProjectId === project.id ? 'Queueing…' : 'Deploy'}
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5"
+                    onClick={() => setActiveProject(project)}
+                    data-testid={`button-logs-${project.id}`}
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    Logs
+                  </Button>
                   {deployment?.deploymentUrl && (
                     <a
                       href={deployment.deploymentUrl}
@@ -360,6 +351,16 @@ export default function HostingPage() {
           })}
         </div>
       )}
+
+      <HostingProjectPanel
+        project={activeProject}
+        open={Boolean(activeProject)}
+        onOpenChange={(next) => {
+          if (!next) setActiveProject(null);
+        }}
+        onDeploy={(projectId) => deployMutation.mutate(projectId)}
+        deploying={deployMutation.isPending}
+      />
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
