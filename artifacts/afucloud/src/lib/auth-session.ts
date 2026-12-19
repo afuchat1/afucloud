@@ -1,4 +1,4 @@
-import { clearCsrfToken, customFetch } from "@workspace/api-client-react";
+import { clearCsrfToken, customFetch, refreshCsrfToken } from "@workspace/api-client-react";
 
 export interface DashboardUser {
   id: string;
@@ -89,6 +89,15 @@ export function clearAuthTokens(): void {
 
 export function clearLegacyAuthTokens(): void {
   clearAuthTokens();
+}
+
+/**
+ * Signing out clears the CSRF cookie on the server, so fetch a token for the
+ * cookie that replaces it right away — the next sign-in then works without
+ * reloading the page.
+ */
+export function prepareDashboardCsrf(): Promise<string | null> {
+  return refreshCsrfToken();
 }
 
 export function dashboardSessionRequest<T = unknown>(

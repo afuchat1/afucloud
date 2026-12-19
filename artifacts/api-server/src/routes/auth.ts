@@ -57,6 +57,9 @@ function clearDashboardCookies(res: Parameters<Parameters<typeof router.post>[1]
 }
 
 router.get("/v1/dashboard/session/csrf", rejectDeveloperCredential, (req: AuthRequest, res): void => {
+  // The token is only valid alongside the cookie set with this response, so it
+  // must never be cached by the browser or an intermediate proxy.
+  res.set("Cache-Control", "no-store");
   const existing = req.cookies?.[DASHBOARD_CSRF_COOKIE];
   const csrfToken = typeof existing === "string" && /^[a-f0-9]{64}$/i.test(existing)
     ? existing

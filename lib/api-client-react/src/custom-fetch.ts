@@ -347,7 +347,15 @@ async function getDashboardCsrfToken(input: RequestInfo | URL): Promise<string> 
   if (_csrfToken) return _csrfToken;
   const endpoint = getDashboardSessionEndpoint(input, "csrf");
 
-  const response = await fetch(endpoint, { method: "GET", credentials: "include", headers: { accept: "application/json" } });
+  // The token is paired with a cookie the server just set, so it must never
+  // come from a cached response — a cached body carries a token whose cookie
+  // may already be gone (for example right after signing out).
+  const response = await fetch(endpoint, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+    headers: { accept: "application/json" },
+  });
   if (!response.ok) throw new Error(`Unable to initialize dashboard session security (HTTP ${response.status})`);
   const body = await response.json() as { csrfToken?: unknown };
   if (typeof body.csrfToken !== "string" || !body.csrfToken) {
@@ -355,6 +363,22 @@ async function getDashboardCsrfToken(input: RequestInfo | URL): Promise<string> 
   }
   _csrfToken = body.csrfToken;
   return _csrfToken;
+}
+
+/**
+ * Drop the cached CSRF token and fetch a fresh one. Sign-out clears the CSRF
+ * cookie server-side, so the next request needs a token issued for the cookie
+ * that replaces it — otherwise the first sign-in after signing out fails.
+ */
+export async function refreshCsrfToken(): Promise<string | null> {
+  _csrfToken = null;
+  if (typeof window === "undefined") return null;
+  try {
+    // Same path shape the generated client uses, so the proxy prefix is kept.
+    return await getDashboardCsrfToken("/api/v1/dashboard/session/csrf");
+  } catch {
+    return null;
+  }
 }
 
 async function refreshDashboardSession(input: RequestInfo | URL): Promise<boolean> {
@@ -429,6 +453,21 @@ export async function customFetchResponse(
   let response = await fetch(firstInput, fetchInit);
   const requestUrl = typeof window !== "undefined" ? new URL(resolveUrl(input), window.location.href) : null;
   const isSessionEndpoint = requestUrl?.pathname.includes("/dashboard/session/") ?? false;
+  // A stale token (cookie replaced or cleared, for example by signing out) is
+  // recoverable: fetch the token again and repeat the request once.
+  if (
+    response.status === 403 &&
+    typeof window !== "undefined" &&
+    !hasDeveloperCredential &&
+    !["GET", "HEAD", "OPTIONS"].includes(method)
+  ) {
+    const rejected = await response.clone().json().catch(() => null) as { error?: unknown } | null;
+    if (typeof rejected?.error === "string" && /csrf/i.test(rejected.error)) {
+      _csrfToken = null;
+      headers.set("X-Afu-CSRF", await getDashboardCsrfToken(input));
+      response = await fetch(isRequest(input) ? input.clone() : input, fetchInit);
+    }
+  }
   if (response.status === 401 && typeof window !== "undefined" && !hasDeveloperCredential && !isSessionEndpoint) {
     if (await refreshDashboardSession(input)) {
       const retryInput = isRequest(input) ? input.clone() : input;

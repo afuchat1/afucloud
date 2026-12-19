@@ -9,7 +9,7 @@ import { PasswordInput } from '@/components/ui/password-input';
 import { useToast } from '@/hooks/use-toast';
 import { CreditCard, Copy, ExternalLink, RefreshCw, User, Shield, LogOut, Monitor } from 'lucide-react';
 import { deviceLabel, signInTime } from '@/lib/device-label';
-import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, type DashboardUser } from '@/lib/auth-session';
+import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, prepareDashboardCsrf, type DashboardUser } from '@/lib/auth-session';
 import { customFetch } from '@workspace/api-client-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -229,6 +229,7 @@ export default function SettingsPage() {
     mutationFn: () => dashboardSessionRequest('logout', { method: 'POST' }),
     onSuccess: () => {
       clearAuthTokens();
+      void prepareDashboardCsrf();
       queryClient.clear();
       setLocation('/login');
     },
