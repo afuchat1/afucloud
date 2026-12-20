@@ -362,56 +362,58 @@ export default function DomainsPage() {
         })}
       </section>
 
-      <section
-        data-testid="domain-cart-summary"
-        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-card p-4 sm:p-5"
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <ShoppingCart className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="font-semibold">Shopping Cart</p>
-            <p className="text-xs text-muted-foreground">
-              {cart.length} domain{cart.length === 1 ? '' : 's'} selected
-            </p>
-          </div>
-        </div>
-
-        <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:justify-end">
-          <div className="flex items-center gap-2">
-            <span className="text-xl font-bold text-primary" data-testid="text-cart-total">
-              {formatMoney(cartTotal, 'USD')}
+      {cart.length > 0 && (
+        <section
+          data-testid="domain-cart-summary"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-card p-4 sm:p-5"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <ShoppingCart className="h-5 w-5" />
             </span>
-            {cart.length > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setCart([])}
-                className="text-muted-foreground"
-                aria-label="Empty cart"
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            )}
+            <div className="min-w-0">
+              <p className="font-semibold">Shopping Cart</p>
+              <p className="text-xs text-muted-foreground">
+                {cart.length} domain{cart.length === 1 ? '' : 's'} selected
+              </p>
+            </div>
           </div>
-          <Button
-            type="button"
-            disabled={cart.length === 0}
-            onClick={() => {
-              setCheckoutError('');
-              setAcceptedTerms(false);
-              setCheckoutOpen(true);
-            }}
-            data-testid="button-continue-to-cart-checkout"
-            className="h-11 rounded-xl px-5 font-semibold"
-          >
-            Continue to Checkout
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Button>
-        </div>
-      </section>
+
+          <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:justify-end">
+            <div className="flex items-center gap-2">
+              <span className="text-xl font-bold text-primary" data-testid="text-cart-total">
+                {formatMoney(cartTotal, 'USD')}
+              </span>
+              {cart.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setCart([])}
+                  className="text-muted-foreground"
+                  aria-label="Empty cart"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+            <Button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={() => {
+                setCheckoutError('');
+                setAcceptedTerms(false);
+                setCheckoutOpen(true);
+              }}
+              data-testid="button-continue-to-cart-checkout"
+              className="h-11 rounded-xl px-5 font-semibold"
+            >
+              Continue to Checkout
+              <ArrowRight className="ml-2 h-4 w-4" />
+            </Button>
+          </div>
+        </section>
+      )}
 
       {cart.length > 0 && (
         <div className="rounded-2xl border border-card-border bg-card p-4">
