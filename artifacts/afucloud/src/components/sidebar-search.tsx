@@ -44,14 +44,14 @@ export function SidebarSearch({
         placeholder="Search features"
         aria-label="Search features"
         data-testid="input-sidebar-search"
-        className="h-9 w-full rounded-lg border border-sidebar-border bg-sidebar-accent/40 pl-8 pr-8 text-[13px] text-sidebar-foreground placeholder:text-sidebar-foreground/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring [&::-webkit-search-cancel-button]:hidden"
+        className="h-9 w-full rounded-lg border border-sidebar-border bg-sidebar-accent/40 pl-8 pr-8 text-[13px] text-sidebar-foreground placeholder:text-sidebar-foreground/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label="Clear search"
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-sidebar-foreground/45 hover:text-sidebar-foreground transition-colors"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-sidebar-foreground/65 hover:text-sidebar-foreground transition-colors"
         >
           <X className="h-3.5 w-3.5" />
         </button>
