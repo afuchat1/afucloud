@@ -102,7 +102,7 @@ export function HostingBuildsTab({
   onDeploy,
   deploying,
 }: Props) {
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const logBoxRef = useRef<HTMLDivElement | null>(null);
   const active = isDeploymentActive(selected?.status);
   const [diagnosis, setDiagnosis] = useState<DeployDiagnosis | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
@@ -143,8 +143,11 @@ export function HostingBuildsTab({
     [logsQuery.data],
   );
 
+  // Follow new output inside the terminal only, so the panel itself never jumps
+  // away from the deployment summary at the top.
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ block: 'end' });
+    const box = logBoxRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [logs.length, selected?.id]);
 
   const steps = selected ? buildSteps(selected) : [];
@@ -168,15 +171,15 @@ export function HostingBuildsTab({
         </span>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-[15rem_minmax(0,1fr)]">
-        <div className="space-y-2">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-[17rem_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-2">
           <h4 className="text-sm font-medium">Deployments</h4>
           {loading ? (
             <div className="h-16 animate-pulse rounded-md border border-white/15 bg-white/[0.05]" />
           ) : deployments.length === 0 ? (
             <p className="text-sm text-white/80">No deployments yet. Deploy to start the first build.</p>
           ) : (
-            <ul className="max-h-64 divide-y divide-white/10 overflow-y-auto rounded-md border border-white/15 md:max-h-[26rem]">
+            <ul className="max-h-56 divide-y divide-white/10 overflow-y-auto rounded-lg border border-white/15 md:max-h-[30rem]">
               {deployments.map((item) => (
                 <li key={item.id}>
                   <button
@@ -305,7 +308,8 @@ export function HostingBuildsTab({
                   {active && <span className="text-xs text-white/80">Live</span>}
                 </div>
                 <div
-                  className="max-h-64 overflow-y-auto rounded-md border border-white/15 bg-white/[0.05] p-3 font-mono text-xs leading-relaxed text-white"
+                  ref={logBoxRef}
+                  className="max-h-[45vh] overflow-y-auto rounded-lg border border-white/15 bg-black/25 p-3 font-mono text-xs leading-relaxed text-white sm:max-h-[30rem]"
                   data-testid="deployment-logs"
                 >
                   {logsQuery.isLoading ? (
@@ -321,7 +325,7 @@ export function HostingBuildsTab({
                       {logs.map((log, index) => (
                         <p
                           key={`${log.sequence}-${index}`}
-                          className={`grid grid-cols-[1.75rem_4.75rem_minmax(0,1fr)] items-baseline gap-x-2 ${
+                          className={`grid grid-cols-[1.75rem_5.25rem_minmax(0,1fr)] items-baseline gap-x-3 ${
                             log.level === 'error' ? 'text-[#FF8A82]' : undefined
                           }`}
                         >
@@ -332,7 +336,6 @@ export function HostingBuildsTab({
                           <span className="whitespace-pre-wrap break-words">{log.message}</span>
                         </p>
                       ))}
-                      <div ref={logEndRef} />
                     </>
                   )}
                 </div>

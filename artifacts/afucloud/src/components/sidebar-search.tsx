@@ -44,7 +44,7 @@ export function SidebarSearch({
         placeholder="Search features"
         aria-label="Search features"
         data-testid="input-sidebar-search"
-        className="h-9 w-full rounded-lg border border-sidebar-border bg-sidebar-accent/40 pl-8 pr-8 text-[13px] text-sidebar-foreground placeholder:text-sidebar-foreground/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring [&::-webkit-search-cancel-button]:hidden"
+        className="h-9 w-full rounded-lg border border-sidebar-border bg-sidebar-accent/40 pl-8 pr-8 text-[13px] text-sidebar-foreground placeholder:text-sidebar-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
         <button
@@ -74,7 +74,7 @@ export function SidebarSearchResults({
     return (
       <p
         data-testid="text-sidebar-search-empty"
-        className="px-3 py-2 text-[13px] text-sidebar-foreground/55"
+        className="px-3 py-2 text-[13px] text-sidebar-foreground/75"
       >
         No features match “{query.trim()}”.
       </p>

@@ -72,9 +72,9 @@ function formatDuration(start?: string | null, end?: string | null): string {
 
 function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-baseline gap-2">
-      <span className="w-[92px] shrink-0 text-[11px] font-medium text-white/85">{label}</span>
-      <span className="min-w-0 flex-1 text-[12px] font-semibold text-white">{children}</span>
+    <div className="flex min-w-0 items-baseline gap-3">
+      <span className="w-[104px] shrink-0 text-[12px] font-medium text-white/80">{label}</span>
+      <span className="min-w-0 flex-1 text-[13px] font-semibold text-white">{children}</span>
     </div>
   );
 }
@@ -145,8 +145,19 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-full flex-col gap-0 overflow-hidden border-white/15 bg-[#333939] p-0 text-white sm:max-w-3xl">
-        <div className="flex items-start gap-3 border-b border-white/10 px-4 py-3.5 pr-12">
+      <DialogContent
+        data-testid="deployment-details-panel"
+        className={cn(
+          // The whole panel is the single scroll region, so its content flows
+          // like a page instead of scrolling inside a small card.
+          'flex flex-col gap-0 overflow-y-auto overscroll-contain rounded-none border-0 bg-[#333939] p-0 text-white',
+          // Mobile: a full-screen page with room for every row and button.
+          'inset-0 left-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-none translate-x-0 translate-y-0',
+          // Desktop: a wide, tall panel that keeps the same single scroll.
+          'sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[92vh] sm:max-h-[92vh] sm:max-w-5xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:border-white/15',
+        )}
+      >
+        <div className="flex items-start gap-3 border-b border-white/10 px-4 py-4 pr-12 sm:px-6">
           <span
             className={cn(
               'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md',
@@ -170,10 +181,10 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <DialogTitle className="text-[20px] font-bold leading-tight tracking-tight text-white">
+            <DialogTitle className="text-[22px] font-bold leading-tight tracking-tight text-white">
               Deployment Details
             </DialogTitle>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-white/85">
+            <p className="mt-1 truncate text-[12px] font-medium text-white/85">
               {project?.name ?? 'Site'} · {project?.repositoryFullName ?? ''}
             </p>
           </div>
@@ -186,14 +197,14 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
 
         {project && (
           <>
-            <div className="border-b border-white/10 px-4 py-3">
-              <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
+            <div className="border-b border-white/10 px-4 py-4 sm:px-6">
+              <div className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
                 <MetaRow label="Project">{project.name}</MetaRow>
                 <MetaRow label="Status">
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 font-semibold',
-                      failed ? 'text-[#FF8A82]' : live ? 'text-[#07965B]' : 'text-[#F0B34B]',
+                      failed ? 'text-[#FF8A82]' : live ? 'text-[#3FDB9C]' : 'text-[#F0B34B]',
                     )}
                   >
                     {live && <Check className="h-3 w-3" aria-hidden="true" />}
@@ -216,9 +227,9 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                   </span>
                 </MetaRow>
                 <MetaRow label="URL">
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span
-                      className={cn('truncate font-mono text-[11px]', openUrl ? 'text-[#3FDB9C]' : 'text-white/85')}
+                      className={cn('min-w-0 break-all font-mono text-[11px]', openUrl ? 'text-[#3FDB9C]' : 'text-white/85')}
                       data-testid="site-url"
                     >
                       {openUrl ?? 'No live URL yet'}
@@ -252,10 +263,10 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 </MetaRow>
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-white/10 px-2.5 py-1.5">
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="text-[12px] font-semibold text-white">Auto-deploy</p>
-                  <p className="text-[11px] font-medium leading-snug text-white/85">
+                  <p className="text-[13px] font-semibold text-white">Auto-deploy</p>
+                  <p className="text-[12px] font-medium leading-snug text-white/85">
                     Deploy every pull request and branch update automatically.
                   </p>
                 </div>
@@ -272,7 +283,11 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               </div>
             </div>
 
-            <div className="flex items-center gap-4 border-b border-white/10 px-4" role="tablist" aria-label="Deployment views">
+            <div
+              className="sticky top-0 z-10 flex items-center gap-5 border-b border-white/10 bg-[#333939] px-4 sm:px-6"
+              role="tablist"
+              aria-label="Deployment views"
+            >
               {panelTabs.map((item) => (
                 <button
                   key={item.key}
@@ -282,9 +297,9 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                   onClick={() => setTab(item.key)}
                   data-testid={item.testId}
                   className={cn(
-                    '-mb-px border-b-2 py-2.5 text-[14px] font-semibold transition-colors',
+                    '-mb-px border-b-2 py-3 text-[14px] font-semibold transition-colors',
                     tab === item.key
-                      ? 'border-[#07965B] text-white'
+                      ? 'border-[#3FDB9C] text-white'
                       : 'border-transparent text-white/85 hover:text-white',
                   )}
                 >
@@ -293,7 +308,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               ))}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <div className="px-4 py-4 sm:px-6 sm:py-5">
               {tab === 'builds' && (
                 <HostingBuildsTab
                   projectId={project.id}
@@ -318,15 +333,15 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               {tab === 'domains' && <HostingDomainsTab projectId={project.id} />}
             </div>
 
-            <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2.5">
+            <div className="sticky bottom-0 z-10 mt-auto flex items-center justify-between gap-3 border-t border-white/10 bg-[#333939] px-4 py-3 sm:px-6">
               {onDelete ? (
                 <button
                   type="button"
                   onClick={onDelete}
                   data-testid="button-delete-site"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 px-2.5 py-1.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/[0.06]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/25 px-3 py-2 text-[12px] font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/[0.08]"
                 >
-                  <Trash2 className="h-3 w-3 text-[#FF8A82]" aria-hidden="true" />
+                  <Trash2 className="h-3.5 w-3.5 text-[#FF8A82]" aria-hidden="true" />
                   Delete site
                 </button>
               ) : (
@@ -335,7 +350,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
-                className="rounded-md bg-[#07965B] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#068A53]"
+                className="rounded-md bg-[#07965B] px-4 py-2 text-[12px] font-bold text-white ring-1 ring-white/20 transition-colors hover:bg-[#068A53]"
               >
                 Close
               </button>

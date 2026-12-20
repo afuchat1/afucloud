@@ -16,9 +16,9 @@ export function consoleStatusClass(status: string | null | undefined): string {
 }
 
 function StatusPill({ status }: { status: string | null | undefined }) {
-  if (!status) return <span className="text-[11px] text-white/70">—</span>;
+  if (!status) return <span className="text-[11px] text-white/80">—</span>;
   return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-[2px] text-[10px] font-semibold', consoleStatusClass(status))}>
+    <span className={cn('inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold', consoleStatusClass(status))}>
       <span className="h-1 w-1 rounded-full bg-current" aria-hidden="true" />
       {deploymentStatusLabel(status)}
     </span>
@@ -116,7 +116,7 @@ export function HostingStats({ sites, live, building, failed }: { sites: number;
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {stats.map((stat) => (
-        <div key={stat.label} className="rounded-md bg-white/[0.07] px-3 py-3 ring-1 ring-white/10">
+        <div key={stat.label} className="rounded-lg bg-white/[0.08] px-3 py-3 ring-1 ring-white/15">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">{stat.label}</p>
           <p className={cn('mt-1.5 font-mono text-[30px] font-bold leading-none', stat.tone)}>{stat.value}</p>
         </div>

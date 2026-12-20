@@ -169,14 +169,14 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
         ) : (
           <>
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/85">
             Overview
           </p>
           {renderNavItem({ name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard })}
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/85">
             AfuCloud products
           </p>
           <div className="space-y-1">
@@ -197,14 +197,14 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
                   <ImageIcon className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">Image delivery</span>
-                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/65 transition-transform duration-200', expandedProducts.images && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/80 transition-transform duration-200', expandedProducts.images && 'rotate-180')} aria-hidden="true" />
               </button>
               {expandedProducts.images && (
                 <div id="image-product-navigation" className="ml-[22px] mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
                   {renderNavItem({ name: 'Projects', href: '/projects', icon: FolderOpen }, true, true)}
                   {projectId && (
                     <div className="ml-2 mt-1 border-l border-sidebar-border/70 pl-2">
-                      <p className="mb-1 px-2 pt-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/70">Current project</p>
+                      <p className="mb-1 px-2 pt-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/85">Current project</p>
                       <div className="space-y-0.5">
                         {renderNavItem({ name: 'Image library', href: `/projects/${projectId}`, icon: ImageIcon }, true, true)}
                         {renderNavItem({ name: 'API keys', href: `/projects/${projectId}/api-keys`, icon: Key }, true)}
@@ -234,7 +234,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
                   <Database className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">Object storage</span>
-                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/65 transition-transform duration-200', expandedProducts.storage && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/80 transition-transform duration-200', expandedProducts.storage && 'rotate-180')} aria-hidden="true" />
               </button>
               {expandedProducts.storage && (
                 <div id="storage-product-navigation" className="ml-[22px] mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
@@ -260,7 +260,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
                   <Globe2 className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">Custom domains</span>
-                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/65 transition-transform duration-200', expandedProducts.domains && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/80 transition-transform duration-200', expandedProducts.domains && 'rotate-180')} aria-hidden="true" />
               </button>
               {expandedProducts.domains && (
                 <div id="domains-product-navigation" className="ml-[22px] mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
@@ -272,28 +272,28 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/85">
             Platform
           </p>
           <div className="space-y-0.5">{platformNavigation.map((item) => renderNavItem(item))}</div>
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/85">
             Developer
           </p>
           {developerNavigation.map((item) => renderNavItem(item))}
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/85">
             Resources
           </p>
           <div className="space-y-0.5">{resourceNavigation.map((item) => renderNavItem(item))}</div>
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/85">
             Account
           </p>
           {accountNavigation.map((item) => renderNavItem(item))}
