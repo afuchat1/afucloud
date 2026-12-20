@@ -103,7 +103,7 @@ router.post("/v1/assistant/copilot", requireAuth, requireAccountAuth, async (req
         res.json({ reply: text, model, action });
         return;
       }
-      action = await executeCopilotAction(request, { userId: req.userId! });
+      action = await executeCopilotAction(request, { userId: req.userId!, sessionId: req.sessionId });
       messages.push(
         { role: "assistant", content: text },
         { role: "user", content: `Result of ${request.action}: ${action.summary}` },

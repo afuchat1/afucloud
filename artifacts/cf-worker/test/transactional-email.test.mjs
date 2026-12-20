@@ -50,6 +50,27 @@ test("new sign-in alerts are AfuCloud branded and show the address, device, loca
   assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
 });
 
+test("password reset emails link only to AfuCloud's own reset page", () => {
+  const email = renderTransactionalEmail(
+    "password_reset",
+    { resetUrl: "https://cloud.afuchat.com/reset-password?token=abc123" },
+    "Alex",
+  );
+
+  assert.match(email.subject, /Reset your AfuCloud password/);
+  assert.match(email.html, /https:\/\/cloud\.afuchat\.com\/reset-password\?token=abc123/);
+  assert.match(email.text, /Choose a new password: https:\/\/cloud\.afuchat\.com\/reset-password\?token=abc123/);
+  assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
+
+  const tampered = renderTransactionalEmail(
+    "password_reset",
+    { resetUrl: "https://evil.example/reset-password?token=abc123" },
+    "Alex",
+  );
+  assert.doesNotMatch(tampered.html, /evil\.example/);
+  assert.match(tampered.html, /https:\/\/cloud\.afuchat\.com\/forgot-password/);
+});
+
 test("a sign-in alert without a resolved location still reads correctly", () => {
   const email = renderTransactionalEmail(
     "new_login_ip",

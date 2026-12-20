@@ -17,10 +17,11 @@ billing.use("*", requireAuth, requireAccountAuth);
 async function billingSummary(env: Env, userId: string) {
   const db = createDbClient(env);
   const entitlements = await getEntitlements(db, env, userId);
-  const [projects, containers, apiKeys] = await Promise.all([
+  const [projects, containers, apiKeys, storageBytes] = await Promise.all([
     db.getProjects(userId),
     db.getStorageContainers(userId),
     db.getApiKeyCountForUser(userId),
+    db.getAccountStorageUsed(userId),
   ]);
 
   return {
@@ -37,7 +38,9 @@ async function billingSummary(env: Env, userId: string) {
       projects: projects.length,
       storageContainers: containers.length,
       apiKeys,
+      storageBytes,
     },
+    limits: entitlements.tier.limits,
     plans: Object.values(BILLING_TIERS),
     ecosystem: entitlements.ecosystem,
   };

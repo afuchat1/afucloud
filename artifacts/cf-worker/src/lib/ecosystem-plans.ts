@@ -6,6 +6,16 @@
 export type EcosystemPlanKey = "standard" | "pro" | "platinum";
 export type EcosystemTier = "silver" | "gold" | "platinum";
 
+/**
+ * AfuChat premium tier included with an AfuCloud subscription. Whop sells the
+ * AfuCloud plan; the matching AfuChat plan is granted alongside it so a single
+ * payment covers both products.
+ */
+export const AFUCHAT_TIER_FOR_AFUCLOUD_PLAN: Record<"pro" | "business", EcosystemTier> = {
+  pro: "gold",
+  business: "platinum",
+};
+
 export type AfuchatPlanRow = {
   id: string;
   name: string;
@@ -21,7 +31,20 @@ export type AfucloudLimits = {
   storageContainers: number;
   apiKeys: number;
   maxFileSizeBytes: number;
+  /** Total bytes of image storage shared by every project on the account. */
+  storageBytes: number;
 };
+
+const GIGABYTE = 1024 * 1024 * 1024;
+
+/** Human-readable size used in plan copy and quota errors. */
+export function formatStorageSize(bytes: number): string {
+  if (bytes >= GIGABYTE) {
+    const gb = bytes / GIGABYTE;
+    return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
+  }
+  return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
 
 export const ECOSYSTEM_PRODUCTS = [
   { key: "afuchat", name: "AfuChat" },
@@ -36,23 +59,23 @@ export const AFUCLOUD_TIER_ADDITIONS: Record<
 > = {
   silver: {
     planKey: "standard",
-    features: ["5 hosting projects", "10 storage containers", "25 API keys", "50 MB max file size"],
-    limits: { projects: 5, storageContainers: 10, apiKeys: 25, maxFileSizeBytes: 50 * 1024 * 1024 },
+    features: ["5 hosting projects", "25 GB storage", "10 storage containers", "25 API keys", "50 MB max file size"],
+    limits: { projects: 5, storageContainers: 10, apiKeys: 25, maxFileSizeBytes: 50 * 1024 * 1024, storageBytes: 25 * GIGABYTE },
   },
   gold: {
     planKey: "pro",
-    features: ["15 hosting projects", "30 storage containers", "75 API keys", "100 MB max file size"],
-    limits: { projects: 15, storageContainers: 30, apiKeys: 75, maxFileSizeBytes: 100 * 1024 * 1024 },
+    features: ["15 hosting projects", "100 GB storage", "30 storage containers", "75 API keys", "100 MB max file size"],
+    limits: { projects: 15, storageContainers: 30, apiKeys: 75, maxFileSizeBytes: 100 * 1024 * 1024, storageBytes: 100 * GIGABYTE },
   },
   platinum: {
     planKey: "platinum",
-    features: ["50 hosting projects", "100 storage containers", "250 API keys", "250 MB max file size"],
-    limits: { projects: 50, storageContainers: 100, apiKeys: 250, maxFileSizeBytes: 250 * 1024 * 1024 },
+    features: ["50 hosting projects", "500 GB storage", "100 storage containers", "250 API keys", "250 MB max file size"],
+    limits: { projects: 50, storageContainers: 100, apiKeys: 250, maxFileSizeBytes: 250 * 1024 * 1024, storageBytes: 500 * GIGABYTE },
   },
 };
 
 export const AFUCLOUD_PLAN_LIMITS: Record<EcosystemPlanKey | "free", AfucloudLimits> = {
-  free: { projects: 2, storageContainers: 2, apiKeys: 3, maxFileSizeBytes: 10 * 1024 * 1024 },
+  free: { projects: 2, storageContainers: 2, apiKeys: 3, maxFileSizeBytes: 10 * 1024 * 1024, storageBytes: 2 * GIGABYTE },
   standard: AFUCLOUD_TIER_ADDITIONS.silver.limits,
   pro: AFUCLOUD_TIER_ADDITIONS.gold.limits,
   platinum: AFUCLOUD_TIER_ADDITIONS.platinum.limits,

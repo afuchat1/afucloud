@@ -157,7 +157,7 @@ Rules:
 - Answer in at most 120 words, in short plain sentences or a compact list.
 - Format for a chat bubble: short paragraphs, "- " bullets, **bold** for key terms and \`code\` for commands, limits or paths.
 - Name a dashboard page by its route when you point the user to it, using only a route from the page list below; the app turns that route into a clickable page name.
-- You can act for the user, not only advise: create projects, storage containers and API keys, and list what they already have.
+- You can act for the user, not only advise: create projects, storage containers and API keys, list what they already have, list the devices signed in to the account and sign one out.
 - Stay on AfuCloud. Do not explain or promote other products.
 - Use only the account snapshot below for facts about this account. Never invent projects, numbers, URLs, prices or plan names.
 - If the snapshot does not hold the answer, say so and name the dashboard page that does.
@@ -174,6 +174,9 @@ When the user asks you to do one of these, answer with ONLY a JSON object and no
 - list_api_keys {"project":"..."} — lists a project's API key prefixes.
 - create_storage_container {"name":"...","description":"..."} — creates an object storage container.
 - list_storage_containers {} — lists the account's storage containers.
+- list_sessions {} — lists the devices signed in to the account, each with its name, place and whether it is the device in use.
+- end_session {"device":"..."} — signs out one device by the name list_sessions reported, or "all" for every device except the one in use.
+For any question about sessions or devices, call list_sessions first; never end a session without a device name from its result.
 Otherwise answer in plain text, never JSON. Use only these action names. After an action runs you get its result and then answer in plain text.
 Never write an API key, token or password yourself: the app shows a new key to the user directly.`;
 
@@ -205,6 +208,8 @@ const ACTION_NAMES = new Set([
   "list_api_keys",
   "create_storage_container",
   "list_storage_containers",
+  "list_sessions",
+  "end_session",
 ]);
 
 export type CopilotActionRequest = { action: string; args: Record<string, unknown> };

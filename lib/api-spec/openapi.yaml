@@ -1084,7 +1084,7 @@ components:
           type: number
         limits:
           type: object
-          required: [projects, storageContainers, apiKeys, maxFileSizeBytes]
+          required: [projects, storageContainers, apiKeys, maxFileSizeBytes, storageBytes]
           properties:
             projects:
               type: number
@@ -1093,6 +1093,8 @@ components:
             apiKeys:
               type: number
             maxFileSizeBytes:
+              type: number
+            storageBytes:
               type: number
     BillingSubscription:
       type: object
@@ -1127,13 +1129,29 @@ components:
           type: boolean
         usage:
           type: object
-          required: [projects, storageContainers, apiKeys]
+          required: [projects, storageContainers, apiKeys, storageBytes]
           properties:
             projects:
               type: number
             storageContainers:
               type: number
             apiKeys:
+              type: number
+            storageBytes:
+              type: number
+        limits:
+          type: object
+          required: [projects, storageContainers, apiKeys, maxFileSizeBytes, storageBytes]
+          properties:
+            projects:
+              type: number
+            storageContainers:
+              type: number
+            apiKeys:
+              type: number
+            maxFileSizeBytes:
+              type: number
+            storageBytes:
               type: number
         plans:
           type: array
@@ -1183,7 +1201,7 @@ components:
             type: string
         limits:
           type: object
-          required: [projects, storageContainers, apiKeys, maxFileSizeBytes]
+          required: [projects, storageContainers, apiKeys, maxFileSizeBytes, storageBytes]
           properties:
             projects:
               type: number
@@ -1192,6 +1210,8 @@ components:
             apiKeys:
               type: number
             maxFileSizeBytes:
+              type: number
+            storageBytes:
               type: number
         products:
           type: array
@@ -1410,6 +1430,10 @@ components:
           items:
             type: string
         album:
+          type: ["string", "null"]
+        takenAt:
+          type: ["string", "null"]
+        origin:
           type: ["string", "null"]
         deletedAt:
           type: ["string", "null"]

@@ -7,6 +7,7 @@ import { enqueueEmailForUser } from "../lib/email-outbox";
 import { getTurnstileSiteKey, isTurnstileEnforced, verifyTurnstileToken } from "../lib/turnstile";
 import { formatIpLocation, requestIpLocation, type IpLocation } from "../lib/ip-location";
 import {
+  findSupabaseUserByEmail,
   resendSignupConfirmation,
   signInWithSupabase,
   signUpWithSupabase,
@@ -429,6 +430,122 @@ auth.post("/resend-confirmation", rejectDeveloperCredential, requireCsrf, async 
   }
 
   return c.json({ message: "If this account needs verification, a confirmation email has been sent." }, 202);
+});
+
+/**
+ * AfuCloud mints and emails its own reset links instead of calling Supabase's
+ * recovery endpoint, so AfuChat's password-reset mailer and templates stay
+ * untouched. Only a hash of the token is stored, in AfuCloud's own schema.
+ */
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+function passwordResetUrl(env: Env, token: string): string {
+  let siteUrl = DEFAULT_PUBLIC_SITE_URL;
+  try {
+    const configured = new URL(env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL);
+    if (configured.protocol === "https:" && configured.hostname === "cloud.afuchat.com") {
+      siteUrl = configured.origin;
+    }
+  } catch {}
+  const url = new URL("/reset-password", siteUrl);
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
+auth.post("/forgot-password", rejectDeveloperCredential, requireCsrf, async (c) => {
+  const payload = await c.req.json().catch(() => null);
+  const body = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? payload as Record<string, unknown>
+    : {};
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: "Enter a valid email address." }, 400);
+  }
+
+  const verification = !isTurnstileEnforced(c.env)
+    && (typeof body.turnstileToken !== "string" || body.turnstileToken.length === 0)
+    ? "verified"
+    : await verifyTurnstileToken(c.env, body.turnstileToken, "afu_reset", c.req.header("CF-Connecting-IP"));
+  if (verification !== "verified") {
+    return c.json({
+      error: verification === "unavailable"
+        ? "Human verification is temporarily unavailable. Please try again shortly."
+        : "Complete the Cloudflare human verification and try again.",
+    }, verification === "unavailable" ? 503 : 403);
+  }
+
+  // The same answer either way, so the endpoint cannot be used to discover accounts.
+  const response = { message: "If an AfuCloud account uses that address, a reset link is on its way." };
+
+  try {
+    const db = createDbClient(c.env);
+    const authUser = await findSupabaseUserByEmail(c.env, email);
+    if (!authUser || !authUser.email_confirmed_at) return c.json(response, 202);
+
+    const profile = await db.getUserById(authUser.id).catch(() => null);
+    const rawToken = generateSecureToken();
+    await db.deleteUnusedPasswordResetTokens(authUser.id);
+    const created = await db.createPasswordResetToken({
+      user_id: authUser.id,
+      token_hash: await hashToken(rawToken),
+      expires_at: new Date(Date.now() + PASSWORD_RESET_TTL_MS).toISOString(),
+      requested_ip: normalizeClientIp(c.req.header("CF-Connecting-IP")),
+    });
+    if (!created) return c.json(response, 202);
+
+    await db.enqueueEmailOutbox({
+      event_key: `password-reset:${created.id}`,
+      user_id: authUser.id,
+      recipient_email: email,
+      recipient_name: typeof profile?.name === "string" ? profile.name : null,
+      template_key: "password_reset",
+      payload: { resetUrl: passwordResetUrl(c.env, rawToken) },
+      status: "pending",
+    });
+  } catch {
+    console.error("[AfuCloud Auth] password reset could not be queued");
+    return c.json({ error: "Could not send a reset email right now. Please try again shortly." }, 503);
+  }
+
+  return c.json(response, 202);
+});
+
+auth.post("/reset-password", rejectDeveloperCredential, requireCsrf, async (c) => {
+  const payload = await c.req.json().catch(() => null);
+  const body = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? payload as Record<string, unknown>
+    : {};
+  const token = typeof body.token === "string" ? body.token.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!token || token.length > 512) {
+    return c.json({ error: "This reset link is not valid. Request a new one." }, 400);
+  }
+  if (password.length < 8) return c.json({ error: "Password must be at least 8 characters" }, 400);
+
+  const db = createDbClient(c.env);
+  let record: { id: string; user_id: string; expires_at: string; used_at: string | null } | null = null;
+  try {
+    record = await db.getPasswordResetToken(await hashToken(token));
+  } catch {
+    return c.json({ error: "Could not update the password right now. Please try again shortly." }, 503);
+  }
+  if (!record || record.used_at || Date.parse(record.expires_at) < Date.now()) {
+    return c.json({ error: "This reset link has expired or was already used. Request a new one." }, 400);
+  }
+
+  const updated = await updatePasswordWithSupabase(c.env, record.user_id, password);
+  if (!updated) {
+    return c.json({ error: "Could not update the password right now. Please try again shortly." }, 502);
+  }
+  await db.markPasswordResetTokenUsed(record.id).catch(() => {
+    console.error("[AfuCloud Auth] password reset link could not be closed");
+  });
+  // A reset ends every existing session: the old password may be in someone else's hands.
+  await db.deleteRefreshTokensByUserId(record.user_id).catch(() => {
+    console.error("[AfuCloud Auth] existing sessions could not be ended after a reset");
+  });
+
+  return c.json({ message: "Password updated. Sign in with your new password." });
 });
 
 auth.post("/confirm-email", rejectDeveloperCredential, requireCsrf, async (c) => {

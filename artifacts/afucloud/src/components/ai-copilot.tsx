@@ -85,7 +85,7 @@ export function AiCopilot() {
                   AfuCloud Copilot
                 </SheetTitle>
                 <SheetDescription className="text-xs">
-                  Uses your account and can create projects, containers and API keys.
+                  Uses your account, creates projects, containers and API keys, and signs out devices.
                 </SheetDescription>
               </div>
               <CopilotModelPicker value={model} onChange={setModel} />

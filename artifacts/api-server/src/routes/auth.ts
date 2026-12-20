@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { authUsersTable, db, emailOutboxTable, loginIpsTable, profilesTable, refreshTokensTable } from "@workspace/db";
+import { authUsersTable, db, emailOutboxTable, loginIpsTable, passwordResetTokensTable, profilesTable, refreshTokensTable } from "@workspace/db";
 import {
   hashPassword,
   verifyPassword,
@@ -566,6 +566,117 @@ router.patch("/v1/dashboard/session/me/password", requireDashboardSession, async
     .set({ encryptedPassword, updatedAt: new Date() })
     .where(eq(authUsersTable.id, req.userId!));
   res.json({ message: "Password updated successfully" });
+});
+
+const DEFAULT_PUBLIC_SITE_URL = "https://cloud.afuchat.com";
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * AfuCloud mints and emails its own reset links instead of calling Supabase's
+ * recovery endpoint, so AfuChat's password-reset mailer and templates stay
+ * untouched. Only a hash of the token is stored, in AfuCloud's own schema.
+ */
+function passwordResetUrl(token: string): string {
+  let siteUrl = DEFAULT_PUBLIC_SITE_URL;
+  try {
+    const configured = new URL(process.env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL);
+    if (configured.protocol === "https:" && configured.hostname === "cloud.afuchat.com") {
+      siteUrl = configured.origin;
+    }
+  } catch {}
+  const url = new URL("/reset-password", siteUrl);
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
+// POST /v1/dashboard/session/forgot-password
+router.post("/v1/dashboard/session/forgot-password", rejectDeveloperCredential, requireCsrf, async (req, res): Promise<void> => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: "Enter a valid email address." });
+    return;
+  }
+  if (!(await requireHumanVerification(res, req.body?.turnstileToken, "afu_reset", req.ip))) return;
+
+  // The same answer either way, so the endpoint cannot be used to discover accounts.
+  const response = { message: "If an AfuCloud account uses that address, a reset link is on its way." };
+
+  try {
+    const authUser = await findSharedAuthUser(email);
+    if (!authUser || !authUser.emailConfirmedAt) {
+      res.status(202).json(response);
+      return;
+    }
+    const [profile] = await db.select().from(profilesTable).where(eq(profilesTable.userId, authUser.id)).limit(1);
+    const rawToken = generateSecureToken();
+    await db.delete(passwordResetTokensTable).where(and(
+      eq(passwordResetTokensTable.userId, authUser.id),
+      isNull(passwordResetTokensTable.usedAt),
+    ));
+    const [created] = await db.insert(passwordResetTokensTable).values({
+      userId: authUser.id,
+      tokenHash: hashToken(rawToken),
+      expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      requestedIp: normalizeIp(req.ip),
+    }).returning({ id: passwordResetTokensTable.id });
+    if (!created) {
+      res.status(202).json(response);
+      return;
+    }
+    await db.insert(emailOutboxTable).values({
+      eventKey: `password-reset:${created.id}`,
+      userId: authUser.id,
+      recipientEmail: email,
+      recipientName: profile?.name ?? profile?.fullName ?? null,
+      templateKey: "password_reset",
+      payload: { resetUrl: passwordResetUrl(rawToken) },
+    }).onConflictDoNothing();
+  } catch (error) {
+    authUnavailable(res, "auth.forgot_password", error);
+    return;
+  }
+
+  res.status(202).json(response);
+});
+
+// POST /v1/dashboard/session/reset-password
+router.post("/v1/dashboard/session/reset-password", rejectDeveloperCredential, requireCsrf, async (req, res): Promise<void> => {
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!token || token.length > 512) {
+    res.status(400).json({ error: "This reset link is not valid. Request a new one." });
+    return;
+  }
+  if (password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" });
+    return;
+  }
+
+  try {
+    const [record] = await db.select()
+      .from(passwordResetTokensTable)
+      .where(eq(passwordResetTokensTable.tokenHash, hashToken(token)))
+      .limit(1);
+    if (!record || record.usedAt || record.expiresAt.getTime() < Date.now()) {
+      res.status(400).json({ error: "This reset link has expired or was already used. Request a new one." });
+      return;
+    }
+
+    const encryptedPassword = await hashPassword(password);
+    await db.update(authUsersTable)
+      .set({ encryptedPassword, updatedAt: new Date() })
+      .where(eq(authUsersTable.id, record.userId));
+    await db.update(passwordResetTokensTable)
+      .set({ usedAt: new Date() })
+      .where(eq(passwordResetTokensTable.id, record.id));
+    // A reset ends every existing session: the old password may be in someone else's hands.
+    await db.delete(refreshTokensTable).where(eq(refreshTokensTable.userId, record.userId));
+  } catch (error) {
+    authUnavailable(res, "auth.reset_password", error);
+    return;
+  }
+
+  res.json({ message: "Password updated. Sign in with your new password." });
 });
 
 export default router;

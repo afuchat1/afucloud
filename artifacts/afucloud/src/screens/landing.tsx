@@ -41,43 +41,33 @@ const plans = [
   {
     key: 'free',
     name: 'Free',
-    price: 'Free',
+    price: '$0',
     period: 'forever',
     trial: null,
     description: 'For trying AfuCloud and small projects.',
-    features: ['2 projects', '2 storage containers', '3 API keys', '10 MB max file size'],
+    features: ['2 projects', '2 GB storage', '2 storage containers', '3 API keys', '10 MB max file size'],
     cta: 'Get started',
-  },
-  {
-    key: 'standard',
-    name: 'Standard',
-    price: '299 ACoins',
-    period: '/30 days',
-    trial: null,
-    description: 'Essential premium features for casual users.',
-    features: ['All AfuChat Standard features', '5 hosting projects', '10 storage containers', '25 API keys', '50 MB max file size'],
-    cta: 'Upgrade in AfuChat',
   },
   {
     key: 'pro',
     name: 'Pro',
-    price: '599 ACoins',
-    period: '/30 days',
-    trial: null,
-    description: 'Enhanced features for active creators.',
-    features: ['All AfuChat Pro features', '15 hosting projects', '30 storage containers', '75 API keys', '100 MB max file size'],
-    cta: 'Upgrade in AfuChat',
-    highlight: true,
+    price: '$12',
+    period: '/month',
+    trial: '7-day free trial',
+    description: 'For individual developers running production projects.',
+    features: ['10 projects', '100 GB storage', '25 storage containers', '50 API keys', '100 MB max file size', 'AfuChat Pro premium included'],
+    cta: 'Start free trial',
   },
   {
-    key: 'platinum',
-    name: 'Platinum',
-    price: '2,500 ACoins',
-    period: '/year',
-    trial: null,
-    description: 'Ultimate access with all premium features.',
-    features: ['All AfuChat Platinum features', '50 hosting projects', '100 storage containers', '250 API keys', '250 MB max file size'],
-    cta: 'Upgrade in AfuChat',
+    key: 'business',
+    name: 'Business',
+    price: '$39',
+    period: '/month',
+    trial: '7-day free trial',
+    description: 'For teams managing multiple production projects.',
+    features: ['50 projects', '500 GB storage', '100 storage containers', '250 API keys', '250 MB max file size', 'AfuChat Platinum premium included'],
+    cta: 'Start free trial',
+    highlight: true,
   },
 ];
 
@@ -279,26 +269,18 @@ export default function LandingPage() {
                   </li>
                 ))}
               </ul>
-              {plan.key === 'free' ? (
-                canShowAccountActions && (
-                  <Link href={isSignedIn ? '/dashboard' : '/login'}>
-                    <Button className="w-full" variant="outline" size="sm">
-                      {isSignedIn ? 'Open dashboard' : plan.cta}
-                    </Button>
-                  </Link>
-                )
-              ) : (
-                <a href="https://www.afuchat.com" target="_blank" rel="noreferrer">
+              {canShowAccountActions && (
+                <Link href={isSignedIn ? (plan.key === 'free' ? '/dashboard' : '/settings') : '/register'}>
                   <Button className="w-full" variant={plan.highlight ? 'default' : 'outline'} size="sm">
-                    {plan.cta}
+                    {isSignedIn && plan.key === 'free' ? 'Open dashboard' : plan.cta}
                   </Button>
-                </a>
+                </Link>
               )}
             </div>
           ))}
         </div>
         <p className="mx-auto mt-5 max-w-2xl text-center text-xs leading-5 text-muted-foreground">
-          One subscription covers AfuChat, Engagera AI and AfuCloud. Upgrade once in AfuChat with ACoins and the same plan unlocks premium features in every Afu product, including AfuCloud hosting.
+          Prices are in US dollars, billed monthly through Whop. Every paid AfuCloud plan also unlocks AfuChat premium: Pro includes AfuChat Pro, Business includes AfuChat Platinum.
         </p>
       </section>
 

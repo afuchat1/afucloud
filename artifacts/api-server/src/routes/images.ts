@@ -3,6 +3,7 @@ import { eq, and, isNull, isNotNull, sql, desc } from "drizzle-orm";
 import { db, imagesTable, projectsTable } from "@workspace/db";
 import { requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject } from "../lib/storage";
+import { checkUploadQuota, type UploadQuotaCheck } from "../lib/storage-quota";
 import crypto from "crypto";
 
 const router: IRouter = Router();
@@ -26,9 +27,30 @@ function toApiImage(img: typeof imagesTable.$inferSelect) {
     favorite: img.favorite,
     tags: img.tags ?? [],
     album: img.album,
+    takenAt: img.takenAt?.toISOString() ?? null,
+    origin: img.origin,
     deletedAt: img.deletedAt?.toISOString() ?? null,
     createdAt: img.createdAt.toISOString(),
     updatedAt: img.updatedAt?.toISOString() ?? null,
+  };
+}
+
+/** Capture metadata sent by the browser after it decoded and read the file. */
+function captureMetadata(takenAt: unknown, origin: unknown) {
+  const parsed = takenAt ? new Date(String(takenAt)) : null;
+  const validTakenAt = parsed && Number.isFinite(parsed.getTime()) ? parsed : null;
+  const cleanOrigin = typeof origin === "string" ? origin.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  return { takenAt: validTakenAt, origin: cleanOrigin || null };
+}
+
+/** Body returned when an upload would break the account's storage plan. */
+function quotaErrorBody(check: Extract<UploadQuotaCheck, { allowed: false }>) {
+  return {
+    error: check.error,
+    upgradeRequired: true,
+    tier: check.quota.planKey,
+    limitBytes: check.quota.limitBytes,
+    usedBytes: check.quota.usedBytes,
   };
 }
 
@@ -174,8 +196,10 @@ router.delete("/v1/projects/:projectId/images/:id/permanent", requireAuth, async
 router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
   if (!await assertProjectOwner(projectId, req.userId!, res)) return;
-  const { filename, contentType, name } = req.body ?? {};
+  const { filename, contentType, name, size } = req.body ?? {};
   if (!filename || !contentType) { res.status(400).json({ error: "filename and contentType are required" }); return; }
+  const quotaCheck = await checkUploadQuota(req.userId!, Number(size) || 0);
+  if (!quotaCheck.allowed) { res.status(quotaCheck.status).json(quotaErrorBody(quotaCheck)); return; }
   const originalFilename = String(filename).split(/[\\/]/).pop()!.trim();
   const ext = originalFilename.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const imageId = crypto.randomUUID();
@@ -190,17 +214,29 @@ router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req
 router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
   if (!await assertProjectOwner(projectId, req.userId!, res)) return;
-  const { imageId, key, width, height, size, tags, album, originalName, name, contentType } = req.body ?? {};
+  const { imageId, key, width, height, size, tags, album, originalName, name, contentType, takenAt, origin } = req.body ?? {};
   if (!imageId || !key) { res.status(400).json({ error: "imageId and key are required" }); return; }
+  if (size != null && Number(size) <= 0) { res.status(400).json({ error: "Empty file — the image could not be read" }); return; }
   const expectedPrefix = `${req.userId}/${projectId}/`;
   if (typeof key !== "string" || !key.startsWith(expectedPrefix)) {
     res.status(400).json({ error: "Invalid storage key" });
     return;
   }
+  const capture = captureMetadata(takenAt, origin);
   const [existing] = await db.select().from(imagesTable)
     .where(and(eq(imagesTable.id, imageId), eq(imagesTable.projectId, projectId))).limit(1);
+  // The account quota is checked again here, against the confirmed size. A
+  // retried confirmation only adds what the existing row does not already hold.
+  const quotaCheck = await checkUploadQuota(req.userId!, Number(size ?? 0) - Number(existing?.size ?? 0));
+  if (!quotaCheck.allowed) {
+    // The object is already in storage but never becomes an image; drop it so a
+    // rejected upload does not sit there using space.
+    if (!existing) deleteObject(key).catch(() => {});
+    res.status(quotaCheck.status).json(quotaErrorBody(quotaCheck));
+    return;
+  }
   if (existing) {
-    const updates: Record<string, unknown> = {};
+    const updates: Record<string, unknown> = { ...capture };
     if (width != null) updates.width = width;
     if (height != null) updates.height = height;
     if (size != null) updates.size = size;
@@ -212,7 +248,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
   }
   const normalizedOriginalName = String(originalName ?? name ?? "image").split(/[\\/]/).pop()!.trim() || "image";
   const ext = key.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const updates: Record<string, unknown> = {};
+  const updates: Record<string, unknown> = { ...capture };
   if (width != null) updates.width = width;
   if (height != null) updates.height = height;
   if (size != null) updates.size = size;

@@ -97,7 +97,12 @@ ai.post("/copilot", async c => {
       if (!request) {
         return c.json({ reply: text, model, action });
       }
-      action = await executeCopilotAction(request, { db, env: c.env, userId: c.get("userId") });
+      action = await executeCopilotAction(request, {
+        db,
+        env: c.env,
+        userId: c.get("userId"),
+        sessionId: c.get("sessionId"),
+      });
       messages.push(
         { role: "assistant", content: text },
         { role: "user", content: `Result of ${request.action}: ${action.summary}` },

@@ -35,6 +35,57 @@ function environment(value: unknown): "development" | "testing" | "production" {
   return value === "production" || value === "testing" ? value : "development";
 }
 
+/** A short readable name for a browser's user agent. */
+function deviceName(userAgent: string | null): string {
+  if (!userAgent) return "Unknown device";
+  const browser = /Edg\//.test(userAgent) ? "Edge"
+    : /OPR\//.test(userAgent) ? "Opera"
+    : /Chrome\//.test(userAgent) ? "Chrome"
+    : /Firefox\//.test(userAgent) ? "Firefox"
+    : /Safari\//.test(userAgent) ? "Safari"
+    : "Browser";
+  const platform = /Android/.test(userAgent) ? "Android"
+    : /iPhone|iPad|iPod/.test(userAgent) ? "iOS"
+    : /Windows/.test(userAgent) ? "Windows"
+    : /Mac OS X/.test(userAgent) ? "macOS"
+    : /Linux/.test(userAgent) ? "Linux"
+    : "";
+  return platform ? `${browser} on ${platform}` : browser;
+}
+
+type SignedInDevice = {
+  id: string;
+  device: string;
+  ip: string;
+  userAgent: string | null;
+  location: string | null;
+  lastSeenAt: string;
+  current: boolean;
+};
+
+/** The devices signed in to the account, newest first, with the one in use flagged. */
+async function signedInDevices(db: DbClient, userId: string, sessionId?: string): Promise<SignedInDevice[]> {
+  const rows = await db.getLoginIps(userId, 10);
+  const current = sessionId ? await db.getRefreshTokenById(sessionId).catch(() => null) : null;
+  return rows.map((row: any) => ({
+    id: String(row.id),
+    device: deviceName(row.user_agent ?? null),
+    ip: String(row.ip ?? ""),
+    userAgent: row.user_agent ?? null,
+    location: [row.location_city, row.location_country].filter(Boolean).join(", ") || null,
+    lastSeenAt: String(row.last_seen_at ?? ""),
+    current: current
+      ? row.ip === current.ip && (row.user_agent ?? null) === (current.user_agent ?? null)
+      : false,
+  }));
+}
+
+function describeDevice(device: SignedInDevice): string {
+  const where = device.location ? ` — ${device.location}` : "";
+  const when = device.current ? "this device" : `last seen ${device.lastSeenAt.slice(0, 10)}`;
+  return `${device.device}${where} (${when})`;
+}
+
 async function findProject(db: DbClient, userId: string, reference: string) {
   if (reference) {
     const projects = await db.getProjects(userId);
@@ -50,9 +101,9 @@ async function findProject(db: DbClient, userId: string, reference: string) {
 /** Runs one platform action for the user and describes what happened. */
 export async function executeCopilotAction(
   request: CopilotActionRequest,
-  ctx: { db: DbClient; env: Env; userId: string },
+  ctx: { db: DbClient; env: Env; userId: string; sessionId?: string },
 ): Promise<CopilotActionResult> {
-  const { db, env, userId } = ctx;
+  const { db, env, userId, sessionId } = ctx;
   const args = request.args;
 
   switch (request.action) {
@@ -198,6 +249,56 @@ export async function executeCopilotAction(
           ? `The account has ${containers.length} storage container(s): ${containers.slice(0, 20).map((container: any) => container.name).join(", ")}.`
           : "The account has no storage containers yet.",
         data: { containers: containers.slice(0, 20).map((container: any) => ({ id: container.id, name: container.name })) },
+      };
+    }
+
+    case "list_sessions": {
+      const devices = await signedInDevices(db, userId, sessionId);
+      return {
+        ok: true,
+        kind: "list_sessions",
+        summary: devices.length
+          ? `${devices.length} device(s) are signed in: ${devices.map(describeDevice).join("; ")}.`
+          : "No devices are signed in to this account.",
+        data: { devices },
+      };
+    }
+
+    case "end_session": {
+      const reference = text(args.device, 80).toLowerCase();
+      const devices = await signedInDevices(db, userId, sessionId);
+      const others = devices.filter(device => !device.current);
+      const everyOther = !reference || ["all", "every", "everything", "others", "other devices"].includes(reference);
+      const targets = everyOther
+        ? others
+        : others.filter(device => device.id === reference || device.device.toLowerCase().includes(reference));
+
+      if (targets.length === 0) {
+        const matchedCurrent = !everyOther && devices.some(device => device.current
+          && (device.id === reference || device.device.toLowerCase().includes(reference)));
+        return {
+          ok: false,
+          kind: "end_session",
+          summary: matchedCurrent
+            ? "That is the device you are using. Sign out instead, or name another device."
+            : others.length === 0
+              ? "Only the device you are using is signed in, so there is nothing to end."
+              : `No other device matches "${text(args.device, 80)}". Signed-in devices: ${others.map(describeDevice).join("; ")}.`,
+        };
+      }
+
+      for (const target of targets) {
+        await db.deleteRefreshTokensByDevice(userId, target.ip, target.userAgent);
+        await db.deleteLoginIp(target.id);
+      }
+
+      const remaining = devices.length - targets.length;
+      return {
+        ok: true,
+        kind: "end_session",
+        summary: `Signed out ${targets.length} device(s): ${targets.map(device => device.device).join(", ")}. `
+          + `${remaining} device(s) stay signed in.`,
+        data: { ended: targets.map(device => device.device), page: "/activity" },
       };
     }
 

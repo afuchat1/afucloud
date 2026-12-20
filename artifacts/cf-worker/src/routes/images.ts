@@ -5,6 +5,7 @@ import { requireAuth, requireProjectAuth } from "../middleware/auth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject } from "../lib/storage";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError, getEntitlements } from "../lib/billing";
+import { formatStorageSize } from "../lib/ecosystem-plans";
 
 const images = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -25,6 +26,8 @@ function toApiImage(img: any, env: Env) {
     favorite: img.favorite,
     tags: img.tags ?? [],
     album: img.album,
+    takenAt: img.taken_at ?? null,
+    origin: img.origin ?? null,
     deletedAt: img.deleted_at ?? null,
     createdAt: img.created_at,
     updatedAt: img.updated_at ?? null,
@@ -34,6 +37,29 @@ function toApiImage(img: any, env: Env) {
 async function assertProjectOwner(db: ReturnType<typeof createDbClient>, projectId: string, userId: string): Promise<boolean> {
   const project = await db.getProject(projectId, userId);
   return !!project;
+}
+
+/**
+ * The plan's storage allowance is shared by every project on the account, so a
+ * full account stops uploads everywhere. Returns null when the upload fits.
+ */
+async function storageQuotaError(
+  db: ReturnType<typeof createDbClient>,
+  userId: string,
+  entitlements: Awaited<ReturnType<typeof getEntitlements>>,
+  incomingBytes: number,
+) {
+  const limitBytes = entitlements.tier.limits.storageBytes;
+  const usedBytes = await db.getAccountStorageUsed(userId);
+  const size = Number.isFinite(incomingBytes) ? Math.max(0, incomingBytes) : 0;
+  if (usedBytes + size <= limitBytes) return null;
+  return {
+    error: `Your ${entitlements.tier.name} plan includes ${formatStorageSize(limitBytes)} of storage across all projects, and ${formatStorageSize(usedBytes)} is already used. Delete files or upgrade your plan to upload more.`,
+    upgradeRequired: true,
+    tier: entitlements.tierKey,
+    limitBytes,
+    usedBytes,
+  };
 }
 
 // GET /v1/projects/:projectId/images
@@ -99,6 +125,8 @@ images.post("/upload-url", requireAuth, async (c) => {
       tier: entitlements.tierKey,
     }, 413);
   }
+  const quotaError = await storageQuotaError(db, c.get("userId"), entitlements, Number(size) || 0);
+  if (quotaError) return c.json(quotaError, 403);
   const ext = filename.split(".").pop()?.toLowerCase() ?? "jpg";
   const imageId = crypto.randomUUID();
   const key = buildStorageKey(c.get("userId"), projectId, imageId, ext);
@@ -112,7 +140,7 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
   if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
-  const { imageId, key, width, height, tags, album } = await c.req.json().catch(() => ({}));
+  const { imageId, key, width, height, tags, album, takenAt, origin } = await c.req.json().catch(() => ({}));
   if (!imageId || !key) return c.json({ error: "imageId and key are required" }, 400);
   const image = await db.getImage(imageId, projectId);
   if (!image || image.storage_key !== key) return c.json({ error: "Image upload was not found" }, 404);
@@ -135,12 +163,21 @@ images.post("/confirm-upload", requireAuth, async (c) => {
       tier: entitlements.tierKey,
     }, 413);
   }
+  const quotaError = await storageQuotaError(db, c.get("userId"), entitlements, uploadedObject.size - (image.size ?? 0));
+  if (quotaError) {
+    await deleteObject(image.storage_key, c.env);
+    await db.hardDeleteImage(image.id);
+    return c.json(quotaError, 403);
+  }
   const updates: Record<string, unknown> = {};
   if (width != null) updates.width = width;
   if (height != null) updates.height = height;
   updates.size = uploadedObject.size;
   if (tags != null) updates.tags = tags;
   if (album != null) updates.album = album;
+  const parsedTakenAt = takenAt ? new Date(String(takenAt)) : null;
+  if (parsedTakenAt && Number.isFinite(parsedTakenAt.getTime())) updates.taken_at = parsedTakenAt.toISOString();
+  if (typeof origin === "string" && origin.trim()) updates.origin = origin.replace(/\s+/g, " ").trim().slice(0, 120);
   const img = await db.updateImage(imageId, updates);
   if (!img) return c.json({ error: "Image not found" }, 404);
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "upload", resource: "image", resource_id: imageId });
