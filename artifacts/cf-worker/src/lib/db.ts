@@ -661,6 +661,41 @@ export function createDbClient(env: Env) {
       if (!r.ok) throw new Error(`AfuChat subscription lookup failed: HTTP ${r.status}`);
       return await r.json() as any[];
     },
+    /**
+     * Grants the AfuChat plan that an AfuCloud subscription includes. AfuChat
+     * reads its own public.user_subscriptions rows, so a paid AfuCloud plan has
+     * to appear there. Idempotent: an already-active row for that plan is kept.
+     */
+    async grantAfuchatSubscription(userId: string, planId: string, expiresAt: string) {
+      const now = encodeURIComponent(new Date().toISOString());
+      const existing = await request(
+        `/user_subscriptions?user_id=eq.${encodeURIComponent(userId)}&plan_id=eq.${encodeURIComponent(planId)}&is_active=eq.true&expires_at=gt.${now}&select=id&limit=1`,
+        "GET",
+        undefined,
+        undefined,
+        "public",
+      );
+      if (!existing.ok) throw new Error(`AfuChat subscription lookup failed: HTTP ${existing.status}`);
+      const rows = await existing.json() as any[];
+      if (rows.length > 0) return false;
+
+      const created = await request(
+        "/user_subscriptions",
+        "POST",
+        {
+          user_id: userId,
+          plan_id: planId,
+          started_at: new Date().toISOString(),
+          expires_at: expiresAt,
+          is_active: true,
+          acoin_paid: 0,
+        },
+        { Prefer: "return=representation" },
+        "public",
+      );
+      if (!created.ok) throw new Error(`AfuChat subscription could not be granted: HTTP ${created.status}`);
+      return true;
+    },
     async getApiKeyCountForUser(userId: string) {
       const projects = await fetchAllRows<{ id: string }>(
         `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,

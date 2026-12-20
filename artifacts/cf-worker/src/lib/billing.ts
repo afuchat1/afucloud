@@ -1,6 +1,7 @@
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import {
+  AFUCHAT_TIER_FOR_AFUCLOUD_PLAN,
   AFUCLOUD_PLAN_LIMITS,
   AFUCLOUD_PLAN_NAMES,
   ECOSYSTEM_PRODUCTS,
@@ -323,6 +324,33 @@ async function verifyMembership(env: Env, membershipId: string, subscription: an
   };
 }
 
+/**
+ * An AfuCloud subscription includes AfuChat premium. Whop stays the access
+ * authority; an active membership is mirrored into the AfuChat plan row the
+ * AfuChat app reads. A grant failure never blocks AfuCloud entitlements.
+ */
+async function grantAfuchatPremium(
+  db: Db,
+  userId: string,
+  subscription: any,
+  currentPeriodEnd: string | null,
+) {
+  if (!hasPaidAccess(subscription?.status)) return;
+  const afuchatTier = AFUCHAT_TIER_FOR_AFUCLOUD_PLAN[subscription?.tier_key as "pro" | "business"];
+  if (!afuchatTier) return;
+
+  try {
+    const plans = await db.getAfuchatPlans();
+    const plan = plans.find(row => (row.tier ?? "").toLowerCase() === afuchatTier);
+    if (!plan?.id) return;
+    const days = Number(plan.duration_days) > 0 ? Number(plan.duration_days) : 30;
+    const fallbackExpiry = new Date(Date.now() + days * 86_400_000).toISOString();
+    await db.grantAfuchatSubscription(userId, plan.id, currentPeriodEnd ?? fallbackExpiry);
+  } catch (error) {
+    console.error("[billing] AfuChat premium grant failed", error);
+  }
+}
+
 async function persistVerifiedMembership(
   db: Db,
   env: Env,
@@ -332,7 +360,7 @@ async function persistVerifiedMembership(
   paymentId?: string | null,
 ) {
   const verified = await verifyMembership(env, membershipId, subscription);
-  return db.upsertBillingSubscription({
+  const saved = await db.upsertBillingSubscription({
     user_id: userId,
     tier_key: subscription.tier_key,
     status: verified.status,
@@ -345,6 +373,8 @@ async function persistVerifiedMembership(
     manage_url: verified.manage_url,
     updated_at: new Date().toISOString(),
   });
+  await grantAfuchatPremium(db, userId, saved ?? subscription, verified.current_period_end);
+  return saved;
 }
 
 /**
@@ -358,7 +388,7 @@ export async function resolveSubscription(db: Db, env: Env, userId: string): Pro
 
   if (subscription.whop_membership_id) {
     const verified = await verifyMembership(env, subscription.whop_membership_id, subscription);
-    return await db.upsertBillingSubscription({
+    const saved = await db.upsertBillingSubscription({
       ...subscription,
       status: verified.status,
       current_period_end: verified.current_period_end,
@@ -366,6 +396,8 @@ export async function resolveSubscription(db: Db, env: Env, userId: string): Pro
       manage_url: verified.manage_url,
       updated_at: new Date().toISOString(),
     });
+    await grantAfuchatPremium(db, userId, saved ?? subscription, verified.current_period_end);
+    return saved;
   }
 
   const payment = await findPaidPayment(env, subscription);

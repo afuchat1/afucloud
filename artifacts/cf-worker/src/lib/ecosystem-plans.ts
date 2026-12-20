@@ -6,6 +6,16 @@
 export type EcosystemPlanKey = "standard" | "pro" | "platinum";
 export type EcosystemTier = "silver" | "gold" | "platinum";
 
+/**
+ * AfuChat premium tier included with an AfuCloud subscription. Whop sells the
+ * AfuCloud plan; the matching AfuChat plan is granted alongside it so a single
+ * payment covers both products.
+ */
+export const AFUCHAT_TIER_FOR_AFUCLOUD_PLAN: Record<"pro" | "business", EcosystemTier> = {
+  pro: "gold",
+  business: "platinum",
+};
+
 export type AfuchatPlanRow = {
   id: string;
   name: string;
