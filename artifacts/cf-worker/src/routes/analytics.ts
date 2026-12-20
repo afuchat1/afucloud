@@ -17,13 +17,14 @@ analytics.get("/overview", requireAuth, requireAccountAuth, async (c) => {
   ]);
   const totalImages = projectStats.reduce((sum, stats) => sum + stats.totalImages, 0);
   const totalStorageUsed = projectStats.reduce((sum, stats) => sum + stats.storageUsed, 0);
+  const totalApiRequests = projectStats.reduce((sum, stats) => sum + stats.apiRequests, 0);
 
   return c.json({
     totalProjects: projects.length,
     totalImages,
     totalStorageUsed,
     totalBandwidth: 0,
-    totalApiRequests: 0,
+    totalApiRequests,
     recentUploads: uploadEvents.length,
   });
 });
@@ -61,7 +62,7 @@ analytics.get("/projects/:projectId", requireAuth, requireProjectAuth, async (c)
     downloads: 0,
     storageUsed: stats.storageUsed,
     bandwidth: 0,
-    apiRequests: 0,
+    apiRequests: stats.apiRequests,
     dailyStats,
   });
 });

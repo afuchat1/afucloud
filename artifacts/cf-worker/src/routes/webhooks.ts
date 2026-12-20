@@ -7,6 +7,19 @@ const webhooks = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 webhooks.use("*", requireAuth, requireProjectAuth);
 
+// PostgREST rows are snake_case; the dashboard expects camelCase (and never
+// the signing secret), so every webhook response goes through this mapper.
+function toWebhook(w: any) {
+  return {
+    id: w.id,
+    projectId: w.project_id,
+    url: w.url,
+    events: w.events ?? [],
+    active: w.active,
+    createdAt: w.created_at,
+  };
+}
+
 // GET /v1/projects/:projectId/webhooks
 webhooks.get("/", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
@@ -14,7 +27,7 @@ webhooks.get("/", requireAuth, async (c) => {
   const project = await db.getProject(projectId, c.get("userId"));
   if (!project) return c.json({ error: "Project not found" }, 404);
   const list = await db.getWebhooks(projectId);
-  return c.json(list.map((w: any) => ({ ...w, secret: undefined })));
+  return c.json(list.map(toWebhook));
 });
 
 // POST /v1/projects/:projectId/webhooks
@@ -27,7 +40,7 @@ webhooks.post("/", requireAuth, async (c) => {
   if (!url) return c.json({ error: "url is required" }, 400);
   const wh = await db.createWebhook({ project_id: projectId, url, events, secret, active });
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "create", resource: "webhook", resource_id: wh.id });
-  return c.json({ ...wh, secret: undefined }, 201);
+  return c.json(toWebhook(wh), 201);
 });
 
 // PATCH /v1/projects/:projectId/webhooks/:whId
@@ -44,7 +57,7 @@ webhooks.patch("/:whId", requireAuth, async (c) => {
   if (body.active != null) updates.active = body.active;
   if (body.secret != null) updates.secret = body.secret;
   const wh = await db.updateWebhook(whId, projectId, updates);
-  return c.json({ ...wh, secret: undefined });
+  return c.json(toWebhook(wh));
 });
 
 // DELETE /v1/projects/:projectId/webhooks/:whId

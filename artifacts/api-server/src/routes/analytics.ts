@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { eq, and, isNull, sql, count } from "drizzle-orm";
-import { db, projectsTable, imagesTable } from "@workspace/db";
+import { db, projectsTable, imagesTable, apiRequestsTable } from "@workspace/db";
 import { requireAccountAuth, requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
@@ -65,12 +65,15 @@ router.get("/v1/projects/:projectId/analytics", requireAuth, requireProjectAuth,
     storageUsed: sql<number>`coalesce(sum(${imagesTable.size}), 0)`,
   }).from(imagesTable).where(and(eq(imagesTable.projectId, projectId), isNull(imagesTable.deletedAt)));
 
+  const [requestRow] = await db.select({ apiRequests: count(apiRequestsTable.id) }).from(apiRequestsTable)
+    .where(eq(apiRequestsTable.projectId, projectId));
+
   res.json({
     uploads: dailyStats.reduce((a, b) => a + b.uploads, 0),
     downloads: 0,
     storageUsed: Number(totals?.storageUsed ?? 0),
     bandwidth: 0,
-    apiRequests: 0,
+    apiRequests: Number(requestRow?.apiRequests ?? 0),
     dailyStats,
   });
 });

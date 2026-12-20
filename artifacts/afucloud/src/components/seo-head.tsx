@@ -77,8 +77,12 @@ const routeMetadata: Record<string, RouteMetadata> = {
     description: 'Manage your AfuCloud profile, password, subscription, billing details, and account security settings.',
   },
   '/domains': {
-    title: 'AfuCloud Domains | Image Delivery Configuration',
-    description: 'Connect and manage custom domains for branded AfuCloud image delivery and cloud storage workflows.',
+    title: 'Buy a Domain | AfuCloud',
+    description: 'Search live domain availability and buy the name you want with your AfuCloud account.',
+  },
+  '/domains/manage': {
+    title: 'Connected Domains | AfuCloud DNS',
+    description: 'Connect a Cloudflare DNS zone you control and manage its records, hostnames, and certificates.',
   },
   '/domains/[domainId]/dns': {
     title: 'AfuCloud DNS Setup | Custom Image Delivery Domains',

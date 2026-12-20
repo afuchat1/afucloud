@@ -7,6 +7,8 @@ import { Label } from '@/components/ui/label';
 import { HowItWorksLink } from '@/components/how-it-works-link';
 import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
+import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
+import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import { Link } from '@/lib/navigation';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
@@ -226,11 +228,42 @@ export function DomainRegistrationPanel({
   const searchRequestId = useRef(0);
   const handledInitialRoute = useRef('');
   const autoSubmittedOrders = useRef(new Set<string>());
+  const prefilledFromProfile = useRef(false);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
     queryFn: () => jsonFetch<DomainOrder[]>('/v1/domains/registrations/orders'),
   });
+
+  // Registrant details come from the signed-in profile instead of being typed
+  // from scratch. The person can still correct them; corrections are saved
+  // back to the profile so the next purchase is already complete.
+  const profileQuery = useQuery<DashboardUser>({
+    queryKey: dashboardSessionQueryKey,
+    queryFn: () => dashboardSessionRequest<DashboardUser>('me'),
+    staleTime: 0,
+    retry: false,
+  });
+
+  useEffect(() => {
+    const profile = profileQuery.data;
+    if (!profile || prefilledFromProfile.current || order) return;
+    prefilledFromProfile.current = true;
+    setRegistrant(current => {
+      if (Object.values(current).some(value => value)) return current;
+      return {
+        email: profile.email || '',
+        name: profile.name || '',
+        phone: profile.phone || '',
+        organization: profile.company || '',
+        street: profile.address?.street || '',
+        city: profile.address?.city || '',
+        state: profile.address?.state || '',
+        postalCode: profile.address?.postalCode || '',
+        countryCode: profile.address?.countryCode || '',
+      };
+    });
+  }, [profileQuery.data, order]);
 
   const syncOrder = (next: DomainOrder) => {
     setOrder(next);
@@ -397,6 +430,7 @@ export function DomainRegistrationPanel({
       });
       setPurchaseUrl(response.purchaseUrl);
       syncOrder(response.order);
+      await persistRegistrantToProfile(registrant);
       const savedForReturn = savePendingRegistrant(response.order.id, {
         registrant,
         contactExtensions,
@@ -429,6 +463,7 @@ export function DomainRegistrationPanel({
         body: JSON.stringify({ registrant, contactExtensions }),
       });
       syncOrder(updated);
+      await persistRegistrantToProfile(registrant);
       if (['registered', 'processing', 'manual_review', 'registration_failed', 'refunded'].includes(updated.status)) {
         clearPendingRegistrant(order.id);
       }
@@ -446,6 +481,31 @@ export function DomainRegistrationPanel({
       await loadOrder(order.id);
     } finally {
       setBusy(null);
+    }
+  };
+
+  /** Keeps the profile in step with the registrant form. Never blocks checkout. */
+  const persistRegistrantToProfile = async (person: Registrant) => {
+    try {
+      await dashboardSessionRequest('me/update', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: person.name,
+          phone: person.phone,
+          company: person.organization,
+          address: {
+            street: person.street,
+            city: person.city,
+            state: person.state,
+            postalCode: person.postalCode,
+            countryCode: person.countryCode,
+          },
+        }),
+      });
+      await queryClient.invalidateQueries({ queryKey: dashboardSessionQueryKey });
+    } catch {
+      // The profile is a convenience copy; the registration itself already has
+      // the details it needs.
     }
   };
 
@@ -490,7 +550,7 @@ export function DomainRegistrationPanel({
       <div>
         <h4 className="font-semibold">Legal registrant details</h4>
         <p className="mt-1 text-xs text-muted-foreground">
-          AfuCloud does not store these details. They stay temporarily in this browser session so registration can continue after payment, then are sent to our registration partner.
+          Filled in from your AfuCloud profile. Correct anything that changed — we save it back to your profile so the next domain is already complete.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -726,7 +786,10 @@ export function DomainRegistrationPanel({
           {!registrationPage && results.length > 0 && <p className="text-xs text-muted-foreground">Availability is checked live before a domain can be selected. Pricing is confirmed again on the registration page.</p>}
 
           {registrationPage && !initialDomainName && !order && !new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('registrationOrder') && (
-            <p className="text-sm text-muted-foreground">Choose an available domain from the search results to begin registration.</p>
+            <p className="text-sm text-muted-foreground">
+              Pick a domain first —{' '}
+              <Link href="/domains" className="font-medium text-primary hover:underline">search domain names</Link>.
+            </p>
           )}
           {quote && (
             <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">

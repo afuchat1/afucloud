@@ -122,6 +122,21 @@ export const requireAuth = createMiddleware<{
   c.set("scopes", apiKey.scopes ?? []);
   await db.touchApiKey(apiKey.id);
   await next();
+  // Count the request for the dashboard. Logging must never fail the response.
+  const entry = db.logApiRequest({
+    user_id: ownerId,
+    project_id: apiKey.project_id,
+    api_key_id: apiKey.id,
+    method: c.req.method,
+    path: new URL(c.req.url).pathname,
+    status: c.res.status,
+  }).catch(() => {});
+  try {
+    c.executionCtx.waitUntil(entry);
+  } catch {
+    // No execution context (unit tests): the write still completes on its own.
+    void entry;
+  }
 });
 
 export const requireDashboardSession = createMiddleware<{

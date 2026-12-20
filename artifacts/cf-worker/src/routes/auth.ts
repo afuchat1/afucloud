@@ -220,6 +220,13 @@ function responseUser(user: {
   avatar: string | null;
   email_verified: boolean;
   created_at: string;
+  phone?: string | null;
+  company?: string | null;
+  address_street?: string | null;
+  address_city?: string | null;
+  address_state?: string | null;
+  address_postal_code?: string | null;
+  address_country?: string | null;
 }) {
   return {
     id: user.user_id,
@@ -228,7 +235,50 @@ function responseUser(user: {
     avatar: user.avatar,
     emailVerified: user.email_verified,
     createdAt: user.created_at,
+    // Legal contact details used as the domain registrant.
+    phone: user.phone ?? null,
+    company: user.company ?? null,
+    address: {
+      street: user.address_street ?? null,
+      city: user.address_city ?? null,
+      state: user.address_state ?? null,
+      postalCode: user.address_postal_code ?? null,
+      countryCode: user.address_country ?? null,
+    },
   };
+}
+
+const PROFILE_TEXT_FIELDS = {
+  phone: "phone",
+  company: "company",
+} as const;
+
+const PROFILE_ADDRESS_FIELDS = {
+  street: "address_street",
+  city: "address_city",
+  state: "address_state",
+  postalCode: "address_postal_code",
+  countryCode: "address_country",
+} as const;
+
+function profileContactUpdates(body: Record<string, unknown>): Record<string, unknown> {
+  const updates: Record<string, unknown> = {};
+  for (const [field, column] of Object.entries(PROFILE_TEXT_FIELDS)) {
+    const value = body[field];
+    if (value === undefined) continue;
+    updates[column] = typeof value === "string" && value.trim() ? value.trim() : null;
+  }
+  const address = body.address && typeof body.address === "object" && !Array.isArray(body.address)
+    ? body.address as Record<string, unknown>
+    : null;
+  if (!address) return updates;
+  for (const [field, column] of Object.entries(PROFILE_ADDRESS_FIELDS)) {
+    const value = address[field];
+    if (value === undefined) continue;
+    const text = typeof value === "string" ? value.trim() : "";
+    updates[column] = field === "countryCode" && text ? text.toUpperCase() : (text || null);
+  }
+  return updates;
 }
 
 function getAuthName(email: string, metadata: unknown): string {
@@ -714,10 +764,11 @@ auth.get("/me", requireDashboardSession, async (c) => {
 });
 
 auth.patch("/me/update", requireDashboardSession, async (c) => {
-  const { name, avatar } = await c.req.json().catch(() => ({}));
-  const updates: Record<string, unknown> = {};
-  if (name != null) updates.name = name;
-  if (avatar !== undefined) updates.avatar = avatar;
+  const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const updates: Record<string, unknown> = { ...profileContactUpdates(body) };
+  if (body.name != null) updates.name = body.name;
+  if (body.avatar !== undefined) updates.avatar = body.avatar;
+  if (Object.keys(updates).length === 0) return c.json({ error: "Nothing to update" }, 400);
   const db = createDbClient(c.env);
   const user = await db.updateUser(c.get("userId"), updates);
   return c.json(responseUser(user));
