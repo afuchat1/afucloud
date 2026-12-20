@@ -15,6 +15,15 @@ binding = "IMAGES_BUCKET"
 bucket_name = "afucloud-images"
 # preview_bucket_name = "afucloud-images-dev"  # uncomment for local dev
 
+# ── Service bindings ─────────────────────────────────────────────────────────
+# The Engagera AI gateway (engagera-api-v2) answers api.afuchat.com/v1/ai/* on
+# this Worker's own zone. Cloudflare blocks Worker→Worker subrequests to a
+# public hostname on the same zone (error 1042), so the Copilot, Deploy Doctor
+# and project starter reach it through this binding instead.
+[[services]]
+binding = "ENGAGERA_AI"
+service = "engagera-api-v2"
+
 # ── Vars (non-secret) ─────────────────────────────────────────────────────────
 [vars]
 SUPABASE_URL = "https://rhnsjqqtdzlkvqazfcbg.supabase.co"

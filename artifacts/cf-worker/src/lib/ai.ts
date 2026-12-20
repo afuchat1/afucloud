@@ -6,7 +6,7 @@
 // The prompt builders are mirrored in artifacts/api-server/src/lib/ai.ts so the
 // local Express API answers exactly like the deployed Worker; keep both in sync.
 
-import Engagera from "@afuchat1/engagera";
+import { EngageraError, errorFromResponse } from "@afuchat1/engagera";
 import type { Env } from "../types";
 
 /** The default Engagera model for each surface. */
@@ -62,6 +62,13 @@ export class AiUnavailableError extends Error {
 const AI_ATTEMPTS = 3;
 const AI_RETRY_DELAY_MS = 600;
 
+/** Engagera's public base URL. The AI gateway is served from this Worker's own
+ * zone, and Cloudflare refuses Worker→Worker subrequests over a public hostname
+ * on the same zone (error 1042), so the deployed Worker reaches it through the
+ * ENGAGERA_AI service binding. Local dev has no binding and uses this URL. */
+const AI_BASE_URL = "https://api.afuchat.com/v1/ai";
+const AI_TIMEOUT_MS = 120_000;
+
 /** A provider hiccup the same request can recover from. The AI gateway sits
  * behind Cloudflare, which answers 5xx (522/524) when the AI origin is
  * briefly unreachable, so those are retried instead of failing the user. */
@@ -97,13 +104,49 @@ export async function withAiRetry<T>(run: () => Promise<T>, sleep: (ms: number) 
 export async function runAi(env: Env, messages: AiMessage[], model: AiModel = AI_MODELS.copilot): Promise<string> {
   const apiKey = env.ENGAGERA_API_KEY;
   if (!apiKey) throw new AiUnavailableError();
-  const client = new Engagera({ apiKey });
   return withAiRetry(async () => {
-    const reply = await client.chat.create({ messages, model });
-    const text = reply.content ?? "";
+    const text = await aiChat(env, apiKey, messages, model);
     if (!text.trim()) throw new Error("The AI model returned an empty answer.");
     return text.trim();
   });
+}
+
+/** One Engagera chat completion: through the service binding when the Worker
+ * has it, over the public URL otherwise (wrangler dev, the Express API). */
+async function aiChat(env: Env, apiKey: string, messages: AiMessage[], model: AiModel): Promise<string> {
+  const request = new Request(`${AI_BASE_URL}/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-engagera-api-key": apiKey },
+    body: JSON.stringify({ messages, model, useAfuBot: false, stream: false }),
+    signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+  });
+
+  let response: Response;
+  try {
+    response = env.ENGAGERA_AI ? await env.ENGAGERA_AI.fetch(request) : await fetch(request);
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name;
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new EngageraError(`Request timed out after ${AI_TIMEOUT_MS}ms`, { code: "timeout" });
+    }
+    throw new EngageraError(`Network request failed: ${(error as Error)?.message ?? "unknown error"}`, {
+      code: "network_error",
+      details: error,
+    });
+  }
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw errorFromResponse(
+      response.status,
+      body,
+      response.headers.get("x-request-id") ?? undefined,
+      response.headers.get("retry-after") ?? undefined,
+    );
+  }
+
+  const payload = (await response.json()) as { message?: { content?: string }; content?: string };
+  return payload.message?.content ?? payload.content ?? "";
 }
 
 /** Reads the first JSON object in a model answer, so a chatty reply still parses. */

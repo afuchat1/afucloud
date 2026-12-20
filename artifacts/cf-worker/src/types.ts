@@ -51,6 +51,9 @@ export interface Env {
 
   // Bindings
   IMAGES_BUCKET: R2Bucket;
+  // Engagera AI gateway (engagera-api-v2). Same-zone Worker→Worker calls need a
+  // service binding; the public api.afuchat.com/v1/ai URL fails with error 1042.
+  ENGAGERA_AI?: Fetcher;
 }
 
 export interface AuthVariables {

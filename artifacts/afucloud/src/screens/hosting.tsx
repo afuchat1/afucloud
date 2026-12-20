@@ -329,8 +329,8 @@ export default function HostingPage() {
         />
       )}
 
-      <section className="overflow-hidden rounded-xl bg-[#333939] text-white ring-1 ring-black/10">
-        <div className="flex items-center gap-1.5 border-b border-white/5 px-4 py-2 text-[11px] font-medium text-white/75">
+      <section className="overflow-hidden rounded-xl bg-[#333939] text-white shadow-[0_18px_48px_rgba(0,0,0,0.35)] ring-1 ring-white/15">
+        <div className="flex items-center gap-1.5 border-b border-white/10 px-4 py-2.5 text-[11px] font-medium text-white/85">
           <span>All projects</span>
           <span aria-hidden="true">/</span>
           <span>Projects</span>

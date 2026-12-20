@@ -102,7 +102,7 @@ export function HostingBuildsTab({
   onDeploy,
   deploying,
 }: Props) {
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const logBoxRef = useRef<HTMLDivElement | null>(null);
   const active = isDeploymentActive(selected?.status);
   const [diagnosis, setDiagnosis] = useState<DeployDiagnosis | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
@@ -143,8 +143,11 @@ export function HostingBuildsTab({
     [logsQuery.data],
   );
 
+  // Follow new output inside the terminal only, so the panel itself never jumps
+  // away from the deployment summary at the top.
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ block: 'end' });
+    const box = logBoxRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
   }, [logs.length, selected?.id]);
 
   const steps = selected ? buildSteps(selected) : [];
@@ -163,35 +166,35 @@ export function HostingBuildsTab({
           <RefreshCw className="h-3.5 w-3.5" />
           {deploying ? 'Queueing…' : 'Deploy now'}
         </Button>
-        <span className="text-xs text-[#7A8A86]">
+        <span className="text-xs text-white/80">
           {deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`}
         </span>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-[15rem_minmax(0,1fr)]">
-        <div className="space-y-2">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-[17rem_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-2">
           <h4 className="text-sm font-medium">Deployments</h4>
           {loading ? (
-            <div className="h-16 animate-pulse rounded-md border border-[#E3E8E6] bg-[#F3F5F6]" />
+            <div className="h-16 animate-pulse rounded-md border border-white/15 bg-white/[0.05]" />
           ) : deployments.length === 0 ? (
-            <p className="text-sm text-[#7A8A86]">No deployments yet. Deploy to start the first build.</p>
+            <p className="text-sm text-white/80">No deployments yet. Deploy to start the first build.</p>
           ) : (
-            <ul className="max-h-64 divide-y divide-[#EEF2F0] overflow-y-auto rounded-md border border-[#E3E8E6] md:max-h-[26rem]">
+            <ul className="max-h-56 divide-y divide-white/10 overflow-y-auto rounded-lg border border-white/15 md:max-h-[30rem]">
               {deployments.map((item) => (
                 <li key={item.id}>
                   <button
                     type="button"
                     onClick={() => onSelect(item.id)}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-[#F5F8F7] ${
-                      item.id === selected?.id ? 'bg-[#F2FBF7]' : ''
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/[0.06] ${
+                      item.id === selected?.id ? 'bg-[#0EA85F]/15' : ''
                     }`}
                     data-testid={`deployment-${item.id}`}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate font-medium text-[#0A1017]">
+                      <span className="block truncate font-medium text-white">
                         {item.commitMessage || item.branch}
                       </span>
-                      <span className="block truncate text-xs text-[#7A8A86]">
+                      <span className="block truncate text-xs text-white/80">
                         {item.environment} · {formatDateTime(item.createdAt)}
                       </span>
                     </span>
@@ -203,12 +206,12 @@ export function HostingBuildsTab({
               ))}
             </ul>
           )}
-          {error && <p className="text-xs text-[#E5484D]">{error}</p>}
+          {error && <p className="text-xs text-[#FF8A82]">{error}</p>}
         </div>
 
         <div className="min-w-0 space-y-4">
           {!selected ? (
-            <p className="text-sm text-[#7A8A86]">Select a deployment to follow its build step by step.</p>
+            <p className="text-sm text-white/80">Select a deployment to follow its build step by step.</p>
           ) : (
             <>
               <div className="space-y-3">
@@ -229,8 +232,8 @@ export function HostingBuildsTab({
                               : step.state === 'active'
                                 ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400'
                                 : step.state === 'failed'
-                                  ? 'border-destructive/40 bg-[#FF3B30]/12 text-[#E5484D]'
-                                  : 'border-[#E3E8E6] bg-[#F3F5F6] text-[#7A8A86]'
+                                  ? 'border-destructive/40 bg-[#FF3B30]/12 text-[#FF8A82]'
+                                  : 'border-white/15 bg-white/[0.05] text-white/80'
                           }`}
                         >
                           {stepIcon(step.state)}
@@ -239,22 +242,22 @@ export function HostingBuildsTab({
                       </div>
                       <div className="min-w-0 pb-4">
                         <div className="flex flex-wrap items-baseline gap-x-2">
-                          <p className="text-sm font-medium text-[#0A1017]">{step.label}</p>
-                          {step.at && <span className="text-xs text-[#7A8A86]">{formatDateTime(step.at)}</span>}
+                          <p className="text-sm font-medium text-white">{step.label}</p>
+                          {step.at && <span className="text-xs text-white/80">{formatDateTime(step.at)}</span>}
                         </div>
-                        <p className="text-xs text-[#7A8A86]">{step.detail}</p>
+                        <p className="text-xs text-white/80">{step.detail}</p>
                       </div>
                     </li>
                   ))}
                 </ol>
                 {selected.errorMessage && (
-                  <p className="rounded-md border border-[#FF3B30]/30 bg-[#FF3B30]/10 p-2 text-xs text-[#E5484D]">
+                  <p className="rounded-md border border-[#FF3B30]/30 bg-[#FF3B30]/10 p-2 text-xs text-[#FF8A82]">
                     {selected.errorMessage}
                   </p>
                 )}
 
                 {canDiagnose && (
-                  <div className="rounded-md border border-[#E3E8E6] bg-white p-3" data-testid="deploy-doctor">
+                  <div className="rounded-md border border-white/15 bg-white/[0.04] p-3" data-testid="deploy-doctor">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <Sparkles className="h-4 w-4 text-primary" />
@@ -272,15 +275,15 @@ export function HostingBuildsTab({
                         {diagnosing ? 'Diagnosing…' : diagnosis ? 'Diagnose again' : 'Diagnose this build'}
                       </Button>
                     </div>
-                    {diagnosisError && <p className="mt-2 text-xs text-[#E5484D]">{diagnosisError}</p>}
+                    {diagnosisError && <p className="mt-2 text-xs text-[#FF8A82]">{diagnosisError}</p>}
                     {diagnosis ? (
                       <div className="mt-3 space-y-2" data-testid="deploy-doctor-result">
                         {diagnosis.cause && (
-                          <p className="text-sm font-medium text-[#0A1017]">{diagnosis.cause}</p>
+                          <p className="text-sm font-medium text-white">{diagnosis.cause}</p>
                         )}
-                        <p className="text-sm text-[#7A8A86]">{diagnosis.explanation}</p>
+                        <p className="text-sm text-white/80">{diagnosis.explanation}</p>
                         {diagnosis.fixes.length > 0 && (
-                          <ol className="list-decimal space-y-1 pl-5 text-sm text-[#0A1017]">
+                          <ol className="list-decimal space-y-1 pl-5 text-sm text-white">
                             {diagnosis.fixes.map((fix, index) => (
                               <li key={`${index}-${fix}`}>{fix}</li>
                             ))}
@@ -289,7 +292,7 @@ export function HostingBuildsTab({
                       </div>
                     ) : (
                       !diagnosing && (
-                        <p className="mt-2 text-xs text-[#7A8A86]">
+                        <p className="mt-2 text-xs text-white/80">
                           Reads the build log and names the most likely cause with the exact fix.
                         </p>
                       )
@@ -300,20 +303,21 @@ export function HostingBuildsTab({
 
               <div className="space-y-2">
                 <div className="flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-[#7A8A86]" />
+                  <Terminal className="h-4 w-4 text-white/80" />
                   <h4 className="text-sm font-medium">Build output</h4>
-                  {active && <span className="text-xs text-[#7A8A86]">Live</span>}
+                  {active && <span className="text-xs text-white/80">Live</span>}
                 </div>
                 <div
-                  className="max-h-64 overflow-y-auto rounded-md border border-[#E3E8E6] bg-[#F3F5F6] p-3 font-mono text-xs leading-relaxed text-[#0A1017]"
+                  ref={logBoxRef}
+                  className="max-h-[45vh] overflow-y-auto rounded-lg border border-white/15 bg-black/25 p-3 font-mono text-xs leading-relaxed text-white sm:max-h-[30rem]"
                   data-testid="deployment-logs"
                 >
                   {logsQuery.isLoading ? (
-                    <p className="text-[#7A8A86]">Loading logs…</p>
+                    <p className="text-white/80">Loading logs…</p>
                   ) : logsQuery.error ? (
-                    <p className="text-[#E5484D]">{(logsQuery.error as Error).message}</p>
+                    <p className="text-[#FF8A82]">{(logsQuery.error as Error).message}</p>
                   ) : logs.length === 0 ? (
-                    <p className="text-[#7A8A86]">
+                    <p className="text-white/80">
                       {active ? 'Waiting for build output…' : 'No build output was recorded for this deployment.'}
                     </p>
                   ) : (
@@ -321,18 +325,17 @@ export function HostingBuildsTab({
                       {logs.map((log, index) => (
                         <p
                           key={`${log.sequence}-${index}`}
-                          className={`grid grid-cols-[1.75rem_4.75rem_minmax(0,1fr)] items-baseline gap-x-2 ${
-                            log.level === 'error' ? 'text-[#E5484D]' : undefined
+                          className={`grid grid-cols-[1.75rem_5.25rem_minmax(0,1fr)] items-baseline gap-x-3 ${
+                            log.level === 'error' ? 'text-[#FF8A82]' : undefined
                           }`}
                         >
-                          <span className="select-none text-right text-[#7A8A86]">
+                          <span className="select-none text-right text-white/80">
                             {String(index + 1).padStart(2, '0')}
                           </span>
-                          <span className="text-[#7A8A86]">{log.createdAt ? logTime(log.createdAt) : ''}</span>
+                          <span className="text-white/80">{log.createdAt ? logTime(log.createdAt) : ''}</span>
                           <span className="whitespace-pre-wrap break-words">{log.message}</span>
                         </p>
                       ))}
-                      <div ref={logEndRef} />
                     </>
                   )}
                 </div>
