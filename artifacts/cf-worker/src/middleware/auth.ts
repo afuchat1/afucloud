@@ -4,6 +4,7 @@ import type { Context } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { verifyAccessToken, extractBearerToken, hashToken } from "../lib/auth";
 import { createDbClient } from "../lib/db";
+import { resolveAccountOrganization } from "../lib/organization-context";
 
 export const DASHBOARD_ACCESS_COOKIE = "afucloud_dashboard_access";
 export const DASHBOARD_REFRESH_COOKIE = "afucloud_dashboard_refresh";
@@ -135,28 +136,6 @@ export const requireDashboardSession = createMiddleware<{
   await next();
 });
 
-const ORGANIZATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * Every account works inside a tenant. A brand-new account gets its own
- * organization on first use so no flow depends on a personal-only account.
- */
-async function provisionOrganization(db: ReturnType<typeof createDbClient>, userId: string) {
-  const profile = await db.getUserById(userId).catch(() => null);
-  const name = String(profile?.full_name || profile?.name || profile?.email || "Workspace").slice(0, 80);
-  const slug = `tenant-${userId.replace(/-/g, "")}`.slice(0, 60);
-  try {
-    const organization = await db.createOrganization({ name, slug, created_by: userId });
-    if (organization) {
-      await db.addOrganizationMember({ organization_id: organization.id, user_id: userId, role: "owner" });
-      return { organization_id: organization.id, role: "owner" };
-    }
-  } catch {
-    // A concurrent request may have created the tenant first; re-read below.
-  }
-  return db.getDefaultOrganizationMembership(userId);
-}
-
 export const requireAccountAuth = createMiddleware<{
   Bindings: Env;
   Variables: AuthVariables;
@@ -167,28 +146,16 @@ export const requireAccountAuth = createMiddleware<{
     return c.json({ error: "An account access token is required for this operation" }, 403);
   }
 
-  const db = createDbClient(c.env);
-  const userId = c.get("userId");
-  const requested = c.req.header("x-afu-organization")?.trim();
-  let membership;
-  if (requested) {
-    if (!ORGANIZATION_ID_PATTERN.test(requested)) {
-      return c.json({ error: "Invalid organization identifier" }, 400);
-    }
-    membership = await db.getOrganizationMembership(requested, userId);
-    if (!membership) {
-      return c.json({ error: "You do not have access to this organization" }, 403);
-    }
-  } else {
-    membership = await db.getDefaultOrganizationMembership(userId);
-    if (!membership) membership = await provisionOrganization(db, userId);
-  }
-  if (!membership) {
-    return c.json({ error: "No organization is available for this account" }, 403);
+  const resolution = await resolveAccountOrganization(createDbClient(c.env), {
+    userId: c.get("userId"),
+    requested: c.req.header("x-afu-organization"),
+  });
+  if ("error" in resolution) {
+    return c.json({ error: resolution.error.message }, resolution.error.status);
   }
 
-  c.set("organizationId", membership.organization_id);
-  c.set("organizationRole", membership.role);
+  c.set("organizationId", resolution.membership.organization_id);
+  c.set("organizationRole", resolution.membership.role);
   await next();
 });
 
