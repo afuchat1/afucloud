@@ -351,11 +351,11 @@
 }
 
 /*
- * Readable type floor: the product never renders copy smaller than 13px.
+ * Readable type floor: the product never renders copy smaller than 14px.
  * Screens, tables and the hosting console all use arbitrary pixel sizes, so the
- * floor is raised once here instead of editing every component. 12px and 13px
- * copy move up a step too, so small print stays rich and legible next to body
- * text. Everything at 14px and above keeps its designed size.
+ * floor is raised once here instead of editing every component. 12px, 13px and
+ * 14px copy move up to 15px so small print stays rich and legible next to body
+ * text. Everything at 16px and above keeps its designed size.
  */
 @layer utilities {
   .text-\[9px\],
@@ -363,17 +363,14 @@
   .text-\[10\.5px\],
   .text-\[11px\],
   .text-xs {
-    font-size: 0.8125rem;
-    line-height: 1.35;
-  }
-
-  .text-\[12px\] {
     font-size: 0.875rem;
     line-height: 1.45;
   }
 
-  .text-\[13px\] {
+  .text-\[12px\],
+  .text-\[13px\],
+  .text-sm {
     font-size: 0.9375rem;
-    line-height: 1.5;
+    line-height: 1.55;
   }
 }

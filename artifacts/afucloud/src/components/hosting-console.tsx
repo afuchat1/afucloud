@@ -16,7 +16,7 @@ export function consoleStatusClass(status: string | null | undefined): string {
 }
 
 function StatusPill({ status }: { status: string | null | undefined }) {
-  if (!status) return <span className="text-[11px] text-white/30">—</span>;
+  if (!status) return <span className="text-[11px] text-white/50">—</span>;
   return (
     <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-[2px] text-[10px] font-medium', consoleStatusClass(status))}>
       <span className="h-1 w-1 rounded-full bg-current" aria-hidden="true" />
@@ -32,7 +32,7 @@ export function liveUrlFor(project: HostingProject): string | null {
 }
 
 const rowActionClass =
-  'inline-flex h-7 w-7 items-center justify-center rounded-md text-white/45 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40';
+  'inline-flex h-7 w-7 items-center justify-center rounded-md text-white/65 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40';
 
 type RowHandlers = {
   canManage: boolean;
@@ -117,7 +117,7 @@ export function HostingStats({ sites, live, building, failed }: { sites: number;
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {stats.map((stat) => (
         <div key={stat.label} className="rounded-md bg-white/[0.04] px-3 py-2.5 ring-1 ring-white/5">
-          <p className="text-[10px] uppercase tracking-[0.12em] text-white/40">{stat.label}</p>
+          <p className="text-[10px] uppercase tracking-[0.12em] text-white/60">{stat.label}</p>
           <p className="mt-1 font-mono text-[18px] font-medium leading-none text-white">{stat.value}</p>
         </div>
       ))}
@@ -128,7 +128,7 @@ export function HostingStats({ sites, live, building, failed }: { sites: number;
 export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: HostingProject[] }) {
   return (
     <div className="mt-3 overflow-hidden rounded-lg ring-1 ring-white/5">
-      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-white/35 sm:grid sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_6.5rem_7.5rem_auto]">
+      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-white/55 lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_7rem_12rem_auto]">
         <span>Site</span>
         <span>Repository</span>
         <span>Status</span>
@@ -139,24 +139,24 @@ export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: Ho
         const deployment = project.latestDeployment;
         return (
           <div key={project.id} className="border-t border-white/5 px-3 py-3 first:border-t-0">
-            <div className="flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_6.5rem_7.5rem_auto] sm:items-center sm:gap-3">
+            <div className="flex flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_7rem_12rem_auto] lg:items-center lg:gap-3">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-white/[0.06] text-[#3FDB9C]">
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-[13px] font-medium text-white">{project.name}</p>
-                  <p className="truncate text-[11px] text-white/40">Branch {project.productionBranch}</p>
+                  <p className="truncate text-[11px] text-white/60">Branch {project.productionBranch}</p>
                 </div>
               </div>
-              <p className="truncate text-[11px] text-white/45">{project.repositoryFullName}</p>
+              <p className="truncate text-[11px] text-white/65">{project.repositoryFullName}</p>
               <div className="flex items-center gap-2">
                 <StatusPill status={deployment?.status} />
               </div>
-              <p className="font-mono text-[11px] text-white/40">
+              <p className="font-mono text-[11px] text-white/60">
                 {deployment ? formatDateTime(deployment.createdAt) : '—'}
               </p>
-              <div className="sm:justify-self-end">
+              <div className="lg:justify-self-end">
                 <RowActions project={project} {...handlers} />
               </div>
             </div>
@@ -173,12 +173,12 @@ export function DeploymentRows({ projects, ...handlers }: RowHandlers & { projec
     .sort((a, b) => new Date(b.latestDeployment!.createdAt).getTime() - new Date(a.latestDeployment!.createdAt).getTime());
 
   if (rows.length === 0) {
-    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[12px] text-white/45">No deployments yet. Deploy a site to start the first build.</p>;
+    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[12px] text-white/65">No deployments yet. Deploy a site to start the first build.</p>;
   }
 
   return (
     <div className="mt-3 overflow-hidden rounded-lg ring-1 ring-white/5">
-      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-white/35 sm:grid sm:grid-cols-[minmax(0,1.4fr)_6rem_7rem_6.5rem_8rem_auto]">
+      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-white/55 lg:grid lg:grid-cols-[minmax(0,1.4fr)_6.5rem_7.5rem_7rem_12rem_auto]">
         <span>Site</span>
         <span>Environment</span>
         <span>Branch</span>
@@ -190,16 +190,16 @@ export function DeploymentRows({ projects, ...handlers }: RowHandlers & { projec
         const deployment = project.latestDeployment!;
         return (
           <div key={project.id} className="border-t border-white/5 px-3 py-3 first:border-t-0">
-            <div className="flex flex-col gap-2 sm:grid sm:grid-cols-[minmax(0,1.4fr)_6rem_7rem_6.5rem_8rem_auto] sm:items-center sm:gap-3">
+            <div className="flex flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1.4fr)_6.5rem_7.5rem_7rem_12rem_auto] lg:items-center lg:gap-3">
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-medium text-white">{project.name}</p>
-                <p className="truncate text-[11px] text-white/40">{deployment.commitMessage || project.repositoryFullName}</p>
+                <p className="truncate text-[11px] text-white/60">{deployment.commitMessage || project.repositoryFullName}</p>
               </div>
-              <p className="text-[11px] text-white/45">{deployment.environment}</p>
-              <p className="truncate text-[11px] text-white/45">{deployment.branch}</p>
+              <p className="text-[11px] text-white/65">{deployment.environment}</p>
+              <p className="truncate text-[11px] text-white/65">{deployment.branch}</p>
               <StatusPill status={deployment.status} />
-              <p className="font-mono text-[11px] text-white/40">{formatDateTime(deployment.createdAt)}</p>
-              <div className="sm:justify-self-end">
+              <p className="font-mono text-[11px] text-white/60">{formatDateTime(deployment.createdAt)}</p>
+              <div className="lg:justify-self-end">
                 <button
                   type="button"
                   onClick={() => handlers.onOpen(project.id, 'builds')}
@@ -219,7 +219,7 @@ export function DeploymentRows({ projects, ...handlers }: RowHandlers & { projec
 
 export function DomainRows({ projects }: { projects: HostingProject[] }) {
   if (projects.length === 0) {
-    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[12px] text-white/45">Create a site to publish it on an AfuCloud address.</p>;
+    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[12px] text-white/65">Create a site to publish it on an AfuCloud address.</p>;
   }
 
   return (
@@ -230,7 +230,7 @@ export function DomainRows({ projects }: { projects: HostingProject[] }) {
           <div key={project.id} className="flex flex-col gap-2 rounded-lg bg-white/[0.03] px-3 py-2.5 ring-1 ring-white/5 sm:flex-row sm:items-center sm:gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-medium text-white">{project.name}</p>
-              <p className="truncate font-mono text-[11px] text-white/45">{url ?? 'No live URL yet'}</p>
+              <p className="truncate font-mono text-[11px] text-white/65">{url ?? 'No live URL yet'}</p>
             </div>
             {url ? (
               <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3FDB9C] hover:underline">
@@ -238,7 +238,7 @@ export function DomainRows({ projects }: { projects: HostingProject[] }) {
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             ) : (
-              <span className="text-[11px] text-white/35">Waiting for the first successful build</span>
+              <span className="text-[11px] text-white/55">Waiting for the first successful build</span>
             )}
           </div>
         );
@@ -271,7 +271,7 @@ export function ConsoleEmpty({
         <Icon className="h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
       </span>
       <h3 className="mt-4 text-[15px] font-semibold text-white">{title}</h3>
-      <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-white/45">{description}</p>
+      <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-white/65">{description}</p>
       <button
         type="button"
         onClick={action.onClick}

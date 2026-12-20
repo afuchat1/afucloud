@@ -330,7 +330,7 @@ export default function HostingPage() {
       )}
 
       <section className="overflow-hidden rounded-xl bg-[#333939] text-white ring-1 ring-black/10">
-        <div className="flex items-center gap-1.5 border-b border-white/5 px-4 py-2 text-[11px] text-white/40">
+        <div className="flex items-center gap-1.5 border-b border-white/5 px-4 py-2 text-[11px] text-white/60">
           <span>All projects</span>
           <span aria-hidden="true">/</span>
           <span>Projects</span>
@@ -345,7 +345,7 @@ export default function HostingPage() {
         <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <h1 className="text-[20px] font-semibold tracking-tight text-white">Hosting</h1>
-            <p className="mt-1 text-[12px] leading-relaxed text-white/45">
+            <p className="mt-1 text-[12px] leading-relaxed text-white/65">
               {installations.length > 0 ? (
                 <>
                   Connected to GitHub as{' '}
@@ -394,7 +394,7 @@ export default function HostingPage() {
                 '-mb-px border-b-2 py-2 text-[12px] font-medium transition-colors',
                 consoleTab === tab.key
                   ? 'border-[#0EA85F] text-white'
-                  : 'border-transparent text-white/45 hover:text-white/75',
+                  : 'border-transparent text-white/65 hover:text-white/75',
               )}
             >
               {tab.label}
