@@ -73,8 +73,8 @@ function formatDuration(start?: string | null, end?: string | null): string {
 function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-baseline gap-2">
-      <span className="w-[92px] shrink-0 text-[11px] font-medium text-[#4B5A56]">{label}</span>
-      <span className="min-w-0 flex-1 text-[12px] font-semibold text-[#0A1017]">{children}</span>
+      <span className="w-[92px] shrink-0 text-[11px] font-medium text-white/85">{label}</span>
+      <span className="min-w-0 flex-1 text-[12px] font-semibold text-white">{children}</span>
     </div>
   );
 }
@@ -145,8 +145,8 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-full flex-col gap-0 overflow-hidden border-[#E3E8E6] bg-white p-0 text-[#0A1017] sm:max-w-3xl">
-        <div className="flex items-start gap-3 border-b border-[#EEF2F0] px-4 py-3.5 pr-12">
+      <DialogContent className="flex max-h-[92vh] w-full flex-col gap-0 overflow-hidden border-white/15 bg-[#333939] p-0 text-white sm:max-w-3xl">
+        <div className="flex items-start gap-3 border-b border-white/10 px-4 py-3.5 pr-12">
           <span
             className={cn(
               'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md',
@@ -156,7 +156,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                   ? 'bg-[#FF3B30] text-white'
                   : active
                     ? 'bg-[#F59E0B] text-white'
-                    : 'bg-[#E9EEEC] text-[#5B6B66]',
+                    : 'bg-white/10 text-white/85',
             )}
           >
             {live ? (
@@ -170,10 +170,10 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <DialogTitle className="text-[20px] font-bold leading-tight tracking-tight text-[#0A1017]">
+            <DialogTitle className="text-[20px] font-bold leading-tight tracking-tight text-white">
               Deployment Details
             </DialogTitle>
-            <p className="mt-0.5 truncate text-[11px] font-medium text-[#4B5A56]">
+            <p className="mt-0.5 truncate text-[11px] font-medium text-white/85">
               {project?.name ?? 'Site'} · {project?.repositoryFullName ?? ''}
             </p>
           </div>
@@ -186,14 +186,14 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
 
         {project && (
           <>
-            <div className="border-b border-[#EEF2F0] px-4 py-3">
+            <div className="border-b border-white/10 px-4 py-3">
               <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
                 <MetaRow label="Project">{project.name}</MetaRow>
                 <MetaRow label="Status">
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 font-semibold',
-                      failed ? 'text-[#E5484D]' : live ? 'text-[#07965B]' : 'text-[#B45309]',
+                      failed ? 'text-[#FF8A82]' : live ? 'text-[#07965B]' : 'text-[#F0B34B]',
                     )}
                   >
                     {live && <Check className="h-3 w-3" aria-hidden="true" />}
@@ -218,7 +218,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 <MetaRow label="URL">
                   <span className="inline-flex min-w-0 items-center gap-1.5">
                     <span
-                      className={cn('truncate font-mono text-[11px]', openUrl ? 'text-[#2563EB]' : 'text-[#4B5A56]')}
+                      className={cn('truncate font-mono text-[11px]', openUrl ? 'text-[#3FDB9C]' : 'text-white/85')}
                       data-testid="site-url"
                     >
                       {openUrl ?? 'No live URL yet'}
@@ -231,7 +231,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                           title="Copy site URL"
                           aria-label="Copy site URL"
                           data-testid="button-copy-site-url"
-                          className="rounded p-0.5 text-[#4B5A56] transition-colors hover:text-[#0A1017]"
+                          className="rounded p-0.5 text-white/85 transition-colors hover:text-white"
                         >
                           <Copy className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -242,7 +242,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                           title="Open site"
                           aria-label="Open site"
                           data-testid="link-open-site"
-                          className="rounded p-0.5 text-[#4B5A56] transition-colors hover:text-[#0A1017]"
+                          className="rounded p-0.5 text-white/85 transition-colors hover:text-white"
                         >
                           <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </a>
@@ -252,10 +252,10 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 </MetaRow>
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-[#EEF2F0] px-2.5 py-1.5">
+              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-white/10 px-2.5 py-1.5">
                 <div className="min-w-0">
-                  <p className="text-[12px] font-semibold text-[#0A1017]">Auto-deploy</p>
-                  <p className="text-[11px] font-medium leading-snug text-[#4B5A56]">
+                  <p className="text-[12px] font-semibold text-white">Auto-deploy</p>
+                  <p className="text-[11px] font-medium leading-snug text-white/85">
                     Deploy every pull request and branch update automatically.
                   </p>
                 </div>
@@ -272,7 +272,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               </div>
             </div>
 
-            <div className="flex items-center gap-4 border-b border-[#EEF2F0] px-4" role="tablist" aria-label="Deployment views">
+            <div className="flex items-center gap-4 border-b border-white/10 px-4" role="tablist" aria-label="Deployment views">
               {panelTabs.map((item) => (
                 <button
                   key={item.key}
@@ -284,8 +284,8 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                   className={cn(
                     '-mb-px border-b-2 py-2.5 text-[14px] font-semibold transition-colors',
                     tab === item.key
-                      ? 'border-[#07965B] text-[#0A1017]'
-                      : 'border-transparent text-[#4B5A56] hover:text-[#0A1017]',
+                      ? 'border-[#07965B] text-white'
+                      : 'border-transparent text-white/85 hover:text-white',
                   )}
                 >
                   {item.label}
@@ -318,15 +318,15 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               {tab === 'domains' && <HostingDomainsTab projectId={project.id} />}
             </div>
 
-            <div className="flex items-center justify-between gap-3 border-t border-[#EEF2F0] px-4 py-2.5">
+            <div className="flex items-center justify-between gap-3 border-t border-white/10 px-4 py-2.5">
               {onDelete ? (
                 <button
                   type="button"
                   onClick={onDelete}
                   data-testid="button-delete-site"
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#E3E8E6] px-2.5 py-1.5 text-[11px] font-medium text-[#3B4A46] transition-colors hover:bg-[#F5F8F7]"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/15 px-2.5 py-1.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/[0.06]"
                 >
-                  <Trash2 className="h-3 w-3 text-[#E5484D]" aria-hidden="true" />
+                  <Trash2 className="h-3 w-3 text-[#FF8A82]" aria-hidden="true" />
                   Delete site
                 </button>
               ) : (
