@@ -6,6 +6,7 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { SidebarSearch, SidebarSearchResults } from '@/components/sidebar-search';
+import { ThemeToggle } from '@/components/theme-toggle';
 import {
   Activity,
   BarChart3,
@@ -208,6 +209,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
               {user?.email ?? ''}
             </p>
           </div>
+          <ThemeToggle />
           <button
             type="button"
             onClick={() => logoutMutation.mutate()}

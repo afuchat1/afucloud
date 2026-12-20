@@ -5,6 +5,7 @@ import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { AppBackdrop } from '@/components/app-backdrop';
 import { Sidebar } from '@/components/sidebar';
 import { AiCopilot } from '@/components/ai-copilot';
+import { ThemeToggle } from '@/components/theme-toggle';
 import { appPageTitle, appParentPath, isTopLevelPath } from '@/lib/app-navigation';
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -43,6 +44,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               {appPageTitle(pathname)}
             </span>
           </div>
+          <ThemeToggle className="text-muted-foreground hover:bg-muted hover:text-foreground" />
           <button
             onClick={() => setSidebarOpen(true)}
             data-testid="button-mobile-menu"

@@ -73,6 +73,7 @@
   --opaque-button-border-intensity: -8;
   --elevate-1: rgba(0, 0, 0, 0.03);
   --elevate-2: rgba(0, 0, 0, 0.08);
+  color-scheme: light;
 
   /* Cream base */
   --background: 35 40% 98%;
@@ -203,6 +204,7 @@
   --opaque-button-border-intensity: 9;
   --elevate-1: rgba(255, 255, 255, 0.06);
   --elevate-2: rgba(255, 255, 255, 0.12);
+  color-scheme: dark;
 
   --background: 180 6% 15%;
   --foreground: 0 0% 100%;
