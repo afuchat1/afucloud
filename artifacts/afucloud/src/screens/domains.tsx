@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowRight, Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, ShoppingCart, Trash2,
+  ArrowRight, Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart, Trash2,
 } from 'lucide-react';
 import { CloudflareResultToast } from '@/components/cloudflare-result';
 import { Button } from '@/components/ui/button';
@@ -245,6 +245,13 @@ export default function DomainsPage() {
           <Globe2 className="h-6 w-6 sm:h-8 sm:w-8" />
         </span>
         <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Domains</h2>
+        <Link
+          href="/domains/manage"
+          className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Settings2 className="h-4 w-4" />
+          Manage
+        </Link>
       </div>
 
       <form

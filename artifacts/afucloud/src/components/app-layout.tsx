@@ -23,7 +23,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-[100dvh] bg-background">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="min-w-0 flex-1 overflow-x-hidden lg:pl-64 min-h-[100dvh]">
+      <main className="min-w-0 flex-1 overflow-x-hidden lg:pl-60 min-h-[100dvh]">
         <header className="lg:hidden sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b border-border bg-background/95 backdrop-blur px-3">
           {nested && (
             <button
