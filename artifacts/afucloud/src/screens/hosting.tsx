@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PageHeader } from '@/components/page-header';
-import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   AlertDialog,
@@ -19,17 +16,25 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
-import { formatDate } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
 import { customFetchResponse } from '@workspace/api-client-react';
-import { ExternalLink, Github, Globe, ListChecks, Plus, RefreshCw, Rocket, Monitor, Trash2 } from 'lucide-react';
+import { Github, Plus, Rocket } from 'lucide-react';
 import {
   HostingProjectPanel,
   type HostingDeployment as Deployment,
   type HostingProject,
 } from '@/components/hosting-project-panel';
-import { deploymentStatusLabel, isDeploymentActive, siteUrlFor, statusStyles } from '@/lib/hosting-client';
+import { isDeploymentActive } from '@/lib/hosting-client';
 import { OrganizationBar } from '@/components/organization-bar';
+import {
+  ConsoleEmpty,
+  DeploymentRows,
+  DomainRows,
+  HostingStats,
+  SiteRows,
+  type ConsoleTab,
+} from '@/components/hosting-console';
 import { getActiveOrganizationId, organizationHeaders, setActiveOrganizationId } from '@/lib/active-organization';
 import {
   canManageOrganization,
@@ -74,6 +79,12 @@ type Repository = {
 
 type CloudflareAccount = { id: string; name: string };
 
+const consoleTabs: { key: ConsoleTab; label: string }[] = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'deployments', label: 'Deployments' },
+  { key: 'domains', label: 'Domains' },
+];
+
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
   connected: { title: 'GitHub connected', description: 'Your repositories are now available for hosting.', failed: false },
   denied: { title: 'GitHub authorization cancelled', description: 'No changes were made.', failed: true },
@@ -97,6 +108,7 @@ export default function HostingPage() {
   const [rootDirectory, setRootDirectory] = useState('.');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>('overview');
   const [deleteTarget, setDeleteTarget] = useState<HostingProject | null>(null);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
 
@@ -282,8 +294,25 @@ export default function HostingPage() {
   const configured = installationsQuery.data?.configured !== false;
   const busyProjectId = deployMutation.isPending ? deployMutation.variables : undefined;
 
+  const liveCount = projects.filter(
+    (project) =>
+      project.latestDeployment &&
+      (project.latestDeployment.status === 'ready' || project.latestDeployment.status === 'success'),
+  ).length;
+  const buildingCount = projects.filter((project) => isDeploymentActive(project.latestDeployment?.status)).length;
+  const failedCount = projects.filter(
+    (project) =>
+      project.latestDeployment &&
+      (project.latestDeployment.status === 'failed' || project.latestDeployment.status === 'failure'),
+  ).length;
+
+  const openPanel = (projectId: string, tab: string) => {
+    setPanelTab(tab);
+    setActiveProjectId(projectId);
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {organizations.length > 0 && (
         <OrganizationBar
           organizations={organizations}
@@ -300,178 +329,136 @@ export default function HostingPage() {
         />
       )}
 
-      <PageHeader
-        title="Hosting"
-        description="Deploy a GitHub repository and follow every build."
-        actions={
+      <section className="overflow-hidden rounded-xl bg-[#333939] text-white ring-1 ring-black/10">
+        <div className="flex items-center gap-1.5 border-b border-white/5 px-4 py-2 text-[11px] text-white/40">
+          <span>All projects</span>
+          <span aria-hidden="true">/</span>
+          <span>Projects</span>
+          <span aria-hidden="true">/</span>
+          <span className="text-white/80">Hosting</span>
+          <span className="ml-auto inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0EA85F]" aria-hidden="true" />
+            {projects.length === 0 ? 'No sites yet' : `${projects.length} ${projects.length === 1 ? 'site' : 'sites'}`}
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="text-[20px] font-semibold tracking-tight text-white">Hosting</h1>
+            <p className="mt-1 text-[12px] leading-relaxed text-white/45">
+              {installations.length > 0 ? (
+                <>
+                  Connected to GitHub as{' '}
+                  <span className="text-white/75">{installations.map((item) => `@${item.accountLogin}`).join(', ')}</span>
+                </>
+              ) : (
+                'Deploy a GitHub repository and follow every build.'
+              )}
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              className="gap-2"
+            <button
+              type="button"
               onClick={() => connectMutation.mutate()}
               disabled={connectMutation.isPending || !canManage}
               title={canManage ? undefined : 'Only organization owners and admins can connect GitHub'}
               data-testid="button-connect-github"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/15 px-2.5 py-1.5 text-[12px] font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
             >
-              <Github className="h-4 w-4" />
+              <Github className="h-3.5 w-3.5" aria-hidden="true" />
               {installations.length > 0 ? 'Reconnect GitHub' : 'Connect GitHub'}
-            </Button>
-            <Button
-              className="gap-2"
+            </button>
+            <button
+              type="button"
               onClick={() => setOpen(true)}
               disabled={installations.length === 0 || !canManage}
               title={canManage ? undefined : 'Only organization owners and admins can create sites'}
               data-testid="button-new-site"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#07965B] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#068A53] disabled:opacity-50"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               New site
-            </Button>
+            </button>
           </div>
-        }
-      />
-
-      {!configured && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
-          GitHub hosting is not configured on the API. Add the GitHub App settings before connecting an account.
         </div>
-      )}
 
-      {installations.length > 0 && (
-        <p className="text-sm text-muted-foreground">
-          Connected to GitHub as{' '}
-          <span className="font-medium text-foreground">
-            {installations.map((item) => `@${item.accountLogin}`).join(', ')}
-          </span>
-        </p>
-      )}
-
-      {installationsQuery.isLoading || projectsQuery.isLoading ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {[...Array(3)].map((_, index) => (
-            <div key={index} className="h-44 animate-pulse rounded-lg border border-card-border bg-card" />
+        <div className="flex items-center gap-4 border-b border-white/5 px-4" role="tablist" aria-label="Hosting views">
+          {consoleTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={consoleTab === tab.key}
+              onClick={() => setConsoleTab(tab.key)}
+              className={cn(
+                '-mb-px border-b-2 py-2 text-[12px] font-medium transition-colors',
+                consoleTab === tab.key
+                  ? 'border-[#0EA85F] text-white'
+                  : 'border-transparent text-white/45 hover:text-white/75',
+              )}
+            >
+              {tab.label}
+            </button>
           ))}
         </div>
-      ) : installations.length === 0 ? (
-        <EmptyState
-          icon={Github}
-          title="Connect GitHub to start deploying"
-          description="Authorize the AfuCloud GitHub App, then pick a repository and branch to deploy."
-          action={{ label: 'Connect GitHub', onClick: () => connectMutation.mutate() }}
-        />
-      ) : projects.length === 0 ? (
-        <EmptyState
-          icon={Rocket}
-          title="No sites yet"
-          description="Create your first site from a GitHub repository and AfuCloud builds it on every push."
-          action={{ label: 'New site', onClick: () => setOpen(true) }}
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {projects.map((project) => {
-            const deployment = project.latestDeployment;
-            const live = Boolean(
-              deployment && (deployment.status === 'ready' || deployment.status === 'success'),
-            );
-            const openUrl = siteUrlFor(project.providerProjectName, live) ?? (live ? deployment?.deploymentUrl : null);
-            return (
-              <div key={project.id} className="rounded-lg border border-card-border bg-card p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-                    <Rocket className="h-5 w-5 text-primary" strokeWidth={2} />
-                  </div>
-                  {deployment && (
-                    <Badge className={statusStyles[deployment.status] ?? 'border-transparent bg-muted text-muted-foreground'}>
-                      {deploymentStatusLabel(deployment.status)}
-                    </Badge>
-                  )}
-                </div>
 
-                <h3 className="mt-3 truncate font-semibold text-card-foreground">{project.name}</h3>
-                <p className="truncate text-sm text-muted-foreground">{project.repositoryFullName}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Branch {project.productionBranch}
-                  {deployment ? ` · ${formatDate(deployment.createdAt)}` : ''}
-                </p>
+        <div className="px-4 py-4">
+          {!configured && (
+            <div className="mb-3 rounded-md border border-[#FF3B30]/40 bg-[#FF3B30]/10 px-3 py-2 text-[12px] text-[#FF8A82]">
+              GitHub hosting is not configured on the API. Add the GitHub App settings before connecting an account.
+            </div>
+          )}
 
-                <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-3">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => deployMutation.mutate(project.id)}
-                    disabled={busyProjectId === project.id || !canManage}
-                    data-testid={`button-deploy-${project.id}`}
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    {busyProjectId === project.id ? 'Queueing…' : 'Deploy'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => {
-                      setPanelTab('builds');
-                      setActiveProjectId(project.id);
-                    }}
-                    data-testid={`button-builds-${project.id}`}
-                  >
-                    <ListChecks className="h-3.5 w-3.5" />
-                    Builds
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => {
-                      setPanelTab('preview');
-                      setActiveProjectId(project.id);
-                    }}
-                    data-testid={`button-preview-${project.id}`}
-                  >
-                    <Monitor className="h-3.5 w-3.5" />
-                    Preview
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="gap-1.5"
-                    onClick={() => {
-                      setPanelTab('domains');
-                      setActiveProjectId(project.id);
-                    }}
-                    data-testid={`button-domains-${project.id}`}
-                  >
-                    <Globe className="h-3.5 w-3.5" />
-                    Domains
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="ml-auto gap-1.5 text-destructive hover:text-destructive"
-                    onClick={() => setDeleteTarget(project)}
-                    disabled={deleteMutation.isPending || !canManage}
-                    data-testid={`button-delete-${project.id}`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </Button>
-                  {openUrl && (
-                    <a
-                      href={openUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                    >
-                      Open site
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+          {installationsQuery.isLoading || projectsQuery.isLoading ? (
+            <div className="space-y-2">
+              {[...Array(3)].map((_, index) => (
+                <div key={index} className="h-14 animate-pulse rounded-md bg-white/[0.04]" />
+              ))}
+            </div>
+          ) : installations.length === 0 ? (
+            <ConsoleEmpty
+              icon={Github}
+              title="Connect GitHub to start deploying"
+              description="Authorize the AfuCloud GitHub App, then pick a repository and branch to deploy."
+              action={{ label: 'Connect GitHub', onClick: () => connectMutation.mutate() }}
+            />
+          ) : projects.length === 0 ? (
+            <ConsoleEmpty
+              icon={Rocket}
+              title="No sites yet"
+              description="Create your first site from a GitHub repository and AfuCloud builds it on every push."
+              action={{ label: 'New site', onClick: () => setOpen(true) }}
+            />
+          ) : (
+            <>
+              <HostingStats sites={projects.length} live={liveCount} building={buildingCount} failed={failedCount} />
+              {consoleTab === 'overview' && (
+                <SiteRows
+                  projects={projects}
+                  canManage={canManage}
+                  busyProjectId={busyProjectId}
+                  deleting={deleteMutation.isPending}
+                  onDeploy={(projectId) => deployMutation.mutate(projectId)}
+                  onOpen={openPanel}
+                  onDelete={(project) => setDeleteTarget(project)}
+                />
+              )}
+              {consoleTab === 'deployments' && (
+                <DeploymentRows
+                  projects={projects}
+                  canManage={canManage}
+                  busyProjectId={busyProjectId}
+                  deleting={deleteMutation.isPending}
+                  onDeploy={(projectId) => deployMutation.mutate(projectId)}
+                  onOpen={openPanel}
+                  onDelete={(project) => setDeleteTarget(project)}
+                />
+              )}
+              {consoleTab === 'domains' && <DomainRows projects={projects} />}
+            </>
+          )}
         </div>
-      )}
+      </section>
 
       <HostingProjectPanel
         project={activeProject}
