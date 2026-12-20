@@ -21,12 +21,18 @@ const ROUTE_LABELS: Record<string, string> = {
   '/branding': 'Branding',
 };
 
+const ROUTE_PATHS = Object.keys(ROUTE_LABELS).map((route) => route.replace('/', '\\/'));
+
 const INLINE_TOKEN = new RegExp(
-  `(\\*\\*[^*]+\\*\\*|\`[^\`]+\`|(?<![\\w/.:])(?:${Object.keys(ROUTE_LABELS)
-    .map((route) => route.replace('/', '\\/'))
-    .join('|')})(?![\\w-]))`,
+  `(\\*\\*[^*]+\\*\\*|\`[^\`]+\`|(?<![\\w/.:])(?:${ROUTE_PATHS.join('|')})(?![\\w-]))`,
   'g',
 );
+
+/** "/activity/" and "/activity" name the same page. */
+function routeLabel(value: string): string | undefined {
+  const route = value.trim().replace(/\/+$/, '') || '/';
+  return ROUTE_LABELS[route];
+}
 
 function Inline({ text, onNavigate }: { text: string; onNavigate?: () => void }) {
   const parts = text.split(INLINE_TOKEN);
@@ -42,13 +48,27 @@ function Inline({ text, onNavigate }: { text: string; onNavigate?: () => void })
           );
         }
         if (part.startsWith('`') && part.endsWith('`')) {
+          const inner = part.slice(1, -1);
+          const codeLabel = routeLabel(inner);
+          if (codeLabel) {
+            return (
+              <Link
+                key={index}
+                href={inner.trim()}
+                onClick={onNavigate}
+                className="font-medium text-primary underline decoration-primary/40 underline-offset-2 transition-colors hover:decoration-primary"
+              >
+                {codeLabel}
+              </Link>
+            );
+          }
           return (
             <code key={index} className="rounded bg-background/70 px-1 py-0.5 font-mono text-[0.85em]">
-              {part.slice(1, -1)}
+              {inner}
             </code>
           );
         }
-        const label = ROUTE_LABELS[part];
+        const label = routeLabel(part);
         if (label) {
           return (
             <Link
