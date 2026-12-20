@@ -50,7 +50,6 @@ export default function TokensPage() {
       <PageHeader
         title="Personal Access Tokens"
         description="Create bearer tokens for API access."
-        docsSection="tokens"
         actions={
           <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setNewToken(null); }}>
             <DialogTrigger asChild>

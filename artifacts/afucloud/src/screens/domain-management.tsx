@@ -177,7 +177,6 @@ export default function DomainManagementPage() {
       <PageHeader
         title="Connected domains"
         description="Connect a Cloudflare DNS zone you control and manage its records."
-        docsSection="domains"
         actions={<Button className="gap-2" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" />Add domain</Button>}
       />
 

@@ -251,7 +251,7 @@ export default function DomainsPage() {
 
       <form
         onSubmit={search}
-        className="flex flex-col gap-2 rounded-2xl border border-primary/20 bg-card p-2 shadow-sm sm:flex-row sm:items-center sm:rounded-full sm:pl-5"
+        className="search-card-glow relative flex flex-col gap-2 rounded-2xl border border-primary/20 bg-card p-2 shadow-sm sm:flex-row sm:items-center sm:rounded-full sm:pl-5"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-0">
           <Search className="h-5 w-5 shrink-0 text-muted-foreground" />

@@ -28,7 +28,6 @@ export default function DomainRegistrationRoute() {
           description={cartId
             ? 'Payment confirmed each domain in your cart. AfuCloud is registering them with the details you confirmed.'
             : 'Confirm current availability, review pricing, and complete the legal registrant details.'}
-          docsSection="domains"
         />
         {cartId
           ? <DomainCartReturn groupId={cartId} />

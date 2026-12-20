@@ -4,7 +4,6 @@ import { ArrowLeft, ArrowUpRight, CheckCircle2, CircleAlert, Globe2, LoaderCircl
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { HowItWorksLink } from '@/components/how-it-works-link';
 import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
@@ -912,7 +911,6 @@ export function DomainRegistrationPanel({
         <aside className="space-y-3 rounded-lg bg-muted/30 p-4 text-sm">
           <h3 className="font-semibold">Domain registration</h3>
           <p className="text-sm text-muted-foreground">Choose a domain, complete the legal registrant form, then review and continue to checkout.</p>
-          <HowItWorksLink section="registration" />
         </aside>
       </div>
 

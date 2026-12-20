@@ -382,3 +382,47 @@
     line-height: 1.55;
   }
 }
+
+/*
+ * A live highlight that travels around the domain search card. The ring is a
+ * conic gradient masked down to the border, so the card's own surface and the
+ * input stay untouched while the glow keeps moving around the edge.
+ */
+@property --search-glow-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes search-glow-travel {
+  to {
+    --search-glow-angle: 360deg;
+  }
+}
+
+.search-card-glow::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--search-glow-angle),
+    hsl(var(--primary) / 0.22) 0deg,
+    hsl(var(--primary) / 0.95) 45deg,
+    hsl(var(--primary) / 0.22) 110deg,
+    hsl(var(--primary) / 0.22) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: search-glow-travel 4.5s linear infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-card-glow::after {
+    animation: none;
+  }
+}
