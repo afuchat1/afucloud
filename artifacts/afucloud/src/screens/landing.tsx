@@ -162,13 +162,6 @@ export default function LandingPage() {
               </div>
               <h3 className="font-semibold text-sm text-foreground">{product.title}</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">{product.description}</p>
-              <Link
-                href={docsPathForSection(product.docs)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-              >
-                How it works
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
             </div>
           ))}
         </div>
@@ -225,7 +218,7 @@ export default function LandingPage() {
           <Link href={docsPathForSection('quickstart')}>
             <Button variant="outline" className="gap-2">
               <Code2 className="h-4 w-4" />
-              How it works
+              View docs
               <ArrowRight className="h-4 w-4" />
             </Button>
           </Link>

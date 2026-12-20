@@ -32,7 +32,6 @@ export default function DashboardPage() {
       <PageHeader
         title="Dashboard"
         description="Overview of projects, usage, and activity."
-        docsSection="quickstart"
       />
 
       {/* Stats Grid */}

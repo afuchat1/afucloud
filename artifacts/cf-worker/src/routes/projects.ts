@@ -14,9 +14,23 @@ function slugify(name: string): string {
     + "-" + Math.random().toString(36).slice(2, 6);
 }
 
+// PostgREST returns snake_case rows; the published API contract is camelCase,
+// so every project response goes through this mapper (dates included).
+function toProject(project: any) {
+  return {
+    id: project.id,
+    name: project.name,
+    slug: project.slug,
+    description: project.description ?? null,
+    userId: project.user_id,
+    createdAt: project.created_at,
+    updatedAt: project.updated_at ?? null,
+  };
+}
+
 async function withStats(db: ReturnType<typeof createDbClient>, project: any) {
   const stats = await db.getImageStats(project.id);
-  return { ...project, imageCount: stats.totalImages, storageUsed: stats.storageUsed };
+  return { ...toProject(project), imageCount: stats.totalImages, storageUsed: stats.storageUsed };
 }
 
 // GET /v1/projects
@@ -53,7 +67,7 @@ projects.post("/", requireAuth, requireAccountAuth, async (c) => {
   const project = await db.createProject({ name, slug: slugify(name), description, user_id: c.get("userId") });
   await db.logActivity({ user_id: c.get("userId"), project_id: project.id, action: "create", resource: "project", resource_id: project.id });
   c.executionCtx.waitUntil(dispatchWebhook(project.id, "project.created", project, c.env));
-  return c.json({ ...project, imageCount: 0, storageUsed: 0 }, 201);
+  return c.json({ ...toProject(project), imageCount: 0, storageUsed: 0 }, 201);
 });
 
 // GET /v1/projects/:id

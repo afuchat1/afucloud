@@ -295,6 +295,16 @@ function toApiUser(
     avatar: profile.avatar ?? profile.avatarUrl,
     emailVerified: Boolean(authUser.emailConfirmedAt),
     createdAt: authUser.createdAt,
+    // Legal contact details used as the domain registrant.
+    phone: profile.phone ?? null,
+    company: profile.company ?? null,
+    address: {
+      street: profile.addressStreet ?? null,
+      city: profile.addressCity ?? null,
+      state: profile.addressState ?? null,
+      postalCode: profile.addressPostalCode ?? null,
+      countryCode: profile.addressCountry ?? null,
+    },
   };
 }
 
@@ -533,10 +543,35 @@ router.delete("/v1/dashboard/session/sign-ins/:id", requireDashboardSession, asy
 
 // PATCH /v1/auth/me/update
 router.patch("/v1/dashboard/session/me/update", requireDashboardSession, async (req: AuthRequest, res): Promise<void> => {
-  const { name, avatar } = req.body ?? {};
+  const body = (req.body ?? {}) as Record<string, any>;
   const updates: Record<string, unknown> = {};
-  if (name != null) updates.name = name;
-  if (avatar !== undefined) updates.avatar = avatar;
+  if (body.name != null) updates.name = body.name;
+  if (body.avatar !== undefined) updates.avatar = body.avatar;
+  // Legal contact details used as the domain registrant.
+  for (const field of ["phone", "company"] as const) {
+    const value = body[field];
+    if (value === undefined) continue;
+    updates[field] = typeof value === "string" && value.trim() ? value.trim() : null;
+  }
+  const address = body.address && typeof body.address === "object" && !Array.isArray(body.address)
+    ? body.address as Record<string, unknown>
+    : null;
+  if (address) {
+    const columns = {
+      street: "addressStreet",
+      city: "addressCity",
+      state: "addressState",
+      postalCode: "addressPostalCode",
+      countryCode: "addressCountry",
+    } as const;
+    for (const [field, column] of Object.entries(columns)) {
+      const value = address[field];
+      if (value === undefined) continue;
+      const text = typeof value === "string" ? value.trim() : "";
+      updates[column] = field === "countryCode" && text ? text.toUpperCase() : (text || null);
+    }
+  }
+  if (Object.keys(updates).length === 0) { res.status(400).json({ error: "Nothing to update" }); return; }
   const [profile] = await db.update(profilesTable).set(updates).where(eq(profilesTable.userId, req.userId!)).returning();
   const [authUser] = await db.select().from(authUsersTable).where(eq(authUsersTable.id, req.userId!)).limit(1);
   if (!profile || !authUser) { res.status(404).json({ error: "User not found" }); return; }

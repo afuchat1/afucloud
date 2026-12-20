@@ -2,9 +2,9 @@ import { Head, Html, Main, NextScript } from 'next/document';
 
 export default function Document() {
   return (
-    <Html lang="en" className="dark" style={{ colorScheme: 'dark' }}>
+    <Html lang="en">
       <Head>
-        <meta name="color-scheme" content="dark" />
+        <meta name="color-scheme" content="light dark" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <link rel="apple-touch-icon" href="/afucloud-favicon.svg" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />

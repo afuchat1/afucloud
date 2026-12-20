@@ -29,7 +29,6 @@ export default function AnalyticsPage() {
       <PageHeader
         title="Analytics"
         description="Usage across your projects."
-        docsSection="analytics"
       />
 
       {/* KPI Cards */}

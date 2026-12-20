@@ -194,7 +194,19 @@ cloudflare.get("/callback", async c => {
   const state = c.req.query("state") ?? "";
   const claims = await verifyOAuthStateClaims(state, c.env.CLOUDFLARE_OAUTH_STATE_SECRET ?? "");
   const returnOrigin = validReturnOrigin(claims?.returnOrigin ?? undefined, c.env);
-  if (!claims || !returnOrigin) return c.text("The connection state is invalid or expired. Start again.", 400);
+  if (!claims || !returnOrigin) {
+    // The state expired or was tampered with. Never trust it for a redirect
+    // target; send the person back to the dashboard so they can retry instead
+    // of leaving them on a bare error page.
+    console.error(JSON.stringify({
+      event: "cloudflare.oauth.callback_failed",
+      stage: "state_verification",
+      reason: claims ? "return_origin_rejected" : "state_invalid_or_expired",
+    }));
+    const fallback = new URL("/domains", CLOUDFLARE_DASHBOARD_ORIGIN);
+    fallback.searchParams.set("cloudflare", "expired");
+    return c.redirect(fallback.toString(), 302);
+  }
 
   const returnPath = claims?.returnPath && /^\/(?!\/)[A-Za-z0-9\-._~/]*$/.test(claims.returnPath)
     ? claims.returnPath

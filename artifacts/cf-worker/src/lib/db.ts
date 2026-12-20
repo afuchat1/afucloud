@@ -343,21 +343,42 @@ export function createDbClient(env: Env) {
       );
       return r.json() as Promise<any[]>;
     },
+    /** Exact number of authenticated developer-API requests for a project. */
+    async countProjectApiRequests(projectId: string) {
+      const r = await request(
+        `/api_requests?project_id=eq.${encodeURIComponent(projectId)}&select=id`,
+        "HEAD",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) return 0;
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
     async getImageStats(projectId: string) {
-      const [all, deleted] = await Promise.all([
+      const [all, deleted, apiRequests] = await Promise.all([
         fetchAllRows<{ size: number | null; favorite: boolean }>(
           `/images?project_id=eq.${encodeURIComponent(projectId)}&deleted_at=is.null&select=size,favorite`,
         ),
         fetchAllRows<{ id: string }>(
           `/images?project_id=eq.${encodeURIComponent(projectId)}&deleted_at=not.is.null&select=id`,
         ),
+        request(
+          `/api_requests?project_id=eq.${encodeURIComponent(projectId)}&select=id`,
+          "HEAD",
+          undefined,
+          { Prefer: "count=exact", Range: "0-0" },
+        ).then((r) => {
+          const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+          return r.ok && Number.isFinite(total) ? total : 0;
+        }).catch(() => 0),
       ]);
       return {
         totalImages: all.length,
         storageUsed: all.reduce((sum, image) => sum + (image.size ?? 0), 0),
         favoriteImages: all.filter(image => image.favorite).length,
         deletedImages: deleted.length,
-        apiRequests: 0,
+        apiRequests,
         bandwidth: 0,
       };
     },
@@ -410,6 +431,37 @@ export function createDbClient(env: Env) {
       await request(`/api_keys?id=eq.${encodeURIComponent(id)}`, "PATCH", {
         last_used_at: new Date().toISOString(),
       });
+    },
+    /** Records one authenticated request so the dashboard can count usage. */
+    async logApiRequest(data: {
+      user_id: string;
+      project_id: string;
+      api_key_id: string;
+      method: string;
+      path: string;
+      status?: number | null;
+    }) {
+      const r = await request("/api_requests", "POST", data, { Prefer: "return=minimal" });
+      if (!r.ok) throw new Error(`API request log write failed: HTTP ${r.status}`);
+    },
+    /** Total requests served by one API key (exact count, no rows transferred). */
+    async countApiRequests(apiKeyId: string) {
+      const r = await request(
+        `/api_requests?api_key_id=eq.${encodeURIComponent(apiKeyId)}&select=id`,
+        "HEAD",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) return 0;
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
+    async getApiRequests(apiKeyId: string, limit = 50) {
+      const r = await request(
+        `/api_requests?api_key_id=eq.${encodeURIComponent(apiKeyId)}&order=created_at.desc&limit=${limit}`,
+      );
+      if (!r.ok) throw new Error(`API request log lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
     },
 
     // ── Personal Tokens ─────────────────────────────────────────────────────
@@ -488,6 +540,13 @@ export function createDbClient(env: Env) {
     async getActiveDomainRegistrationOrdersByHostname(hostname: string) {
       const r = await request(
         `/domain_registration_orders?hostname=eq.${encodeURIComponent(hostname)}&status=in.(creating_checkout,pending_payment,paid,registering,processing,manual_review,registered)&order=created_at.desc&limit=1`,
+      );
+      if (!r.ok) throw new Error(`Domain registration order lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
+    },
+    async getDomainRegistrationOrdersByCheckoutGroup(groupId: string, userId: string) {
+      const r = await request(
+        `/domain_registration_orders?checkout_group_id=eq.${encodeURIComponent(groupId)}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.asc&limit=50`,
       );
       if (!r.ok) throw new Error(`Domain registration order lookup failed: HTTP ${r.status}`);
       return r.json() as Promise<any[]>;
@@ -738,26 +797,34 @@ export function createDbClient(env: Env) {
     },
 
     // ── Cloudflare OAuth connections ─────────────────────────────────────────
+    // Personal connections are the rows with no organization. The unique index
+    // covering them is partial (`WHERE organization_id IS NULL`), which
+    // PostgreSQL cannot target with ON CONFLICT (user_id), so replacing the row
+    // is a delete followed by an insert.
     async getCloudflareConnection(userId: string) {
-      const r = await request(`/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+      const r = await request(
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null&limit=1`,
+      );
       if (!r.ok) throw new Error(`Cloudflare connection lookup failed: HTTP ${r.status}`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
     async upsertCloudflareConnection(data: Record<string, unknown>) {
-      const r = await request(
-        "/cloudflare_connections?on_conflict=user_id",
-        "POST",
-        data,
-        { Prefer: "resolution=merge-duplicates,return=representation" },
+      const userId = String(data.user_id ?? "");
+      if (!userId) throw new Error("A user is required for a personal Cloudflare connection.");
+      const removed = await request(
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null`,
+        "DELETE",
       );
+      if (!removed.ok) throw new Error(`Cloudflare connection reset failed: HTTP ${removed.status}`);
+      const r = await request("/cloudflare_connections", "POST", data, { Prefer: "return=representation" });
       if (!r.ok) throw new Error(`Cloudflare connection save failed: HTTP ${r.status}`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
     async updateCloudflareConnection(userId: string, data: Record<string, unknown>) {
       const r = await request(
-        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}`,
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null`,
         "PATCH",
         data,
         { Prefer: "return=representation" },
@@ -767,7 +834,10 @@ export function createDbClient(env: Env) {
       return rows[0] ?? null;
     },
     async deleteCloudflareConnection(userId: string) {
-      const r = await request(`/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+      const r = await request(
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null`,
+        "DELETE",
+      );
       if (!r.ok) throw new Error(`Cloudflare connection removal failed: HTTP ${r.status}`);
     },
     async getOrganizationCloudflareConnection(organizationId: string) {

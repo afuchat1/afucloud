@@ -26,7 +26,7 @@ export default function AfuCloudApp({ Component, pageProps }: AppProps) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider attribute="class" defaultTheme="dark" forcedTheme="dark" disableTransitionOnChange>
+      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
         <TooltipProvider>
           <SeoHead siteUrl={(pageProps as { siteUrl?: string | null }).siteUrl} />
           <Component {...pageProps} />
