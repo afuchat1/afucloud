@@ -178,6 +178,36 @@ export function createDbClient(env: Env) {
       await request(`/refresh_tokens?user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
     },
 
+    // ── Password resets ─────────────────────────────────────────────────────
+    async createPasswordResetToken(data: {
+      user_id: string;
+      token_hash: string;
+      expires_at: string;
+      requested_ip?: string | null;
+    }) {
+      const r = await request("/password_reset_tokens", "POST", data, { Prefer: "return=representation" });
+      if (!r.ok) throw new Error(`Password reset link could not be created: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async getPasswordResetToken(tokenHash: string) {
+      const r = await request(`/password_reset_tokens?token_hash=eq.${encodeURIComponent(tokenHash)}&limit=1`);
+      if (!r.ok) throw new Error(`Password reset lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async markPasswordResetTokenUsed(id: string) {
+      await request(`/password_reset_tokens?id=eq.${encodeURIComponent(id)}`, "PATCH", {
+        used_at: new Date().toISOString(),
+      });
+    },
+    async deleteUnusedPasswordResetTokens(userId: string) {
+      await request(
+        `/password_reset_tokens?user_id=eq.${encodeURIComponent(userId)}&used_at=is.null`,
+        "DELETE",
+      );
+    },
+
     // ── Sign-in IP history ──────────────────────────────────────────────────
     async recordLoginIp(data: {
       user_id: string;

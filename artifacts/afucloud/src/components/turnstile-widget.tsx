@@ -25,7 +25,7 @@ declare global {
 }
 
 type TurnstileWidgetProps = {
-  action: "afu_login" | "afu_register" | "afu_resend";
+  action: "afu_login" | "afu_register" | "afu_resend" | "afu_reset";
   onToken: (token: string | null) => void;
   resetSignal: number;
 };

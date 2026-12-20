@@ -95,6 +95,46 @@ export async function signInWithSupabase(
   return authUserFromResponse(response);
 }
 
+/**
+ * Finds the shared Supabase Auth user for an email address.
+ *
+ * AfuCloud only needs the user id: the reset link is minted and stored by
+ * AfuCloud, and the password is written back through the admin API.
+ */
+export async function findSupabaseUserByEmail(
+  env: Env,
+  email: string,
+): Promise<SupabaseAuthUser | null> {
+  if (!env.SUPABASE_SERVICE_KEY) {
+    throw new SupabaseAuthError("AfuCloud authentication is temporarily unavailable", 503, "auth_not_configured");
+  }
+  const wanted = email.trim().toLowerCase();
+  if (!wanted) return null;
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${env.SUPABASE_URL}/auth/v1/admin/users?filter=${encodeURIComponent(wanted)}&per_page=50`,
+      {
+        headers: {
+          apikey: env.SUPABASE_SERVICE_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
+        },
+      },
+    );
+  } catch {
+    throw new SupabaseAuthError("AfuCloud authentication is temporarily unavailable", 503, "auth_upstream_unavailable");
+  }
+  if (!response.ok) {
+    throw new SupabaseAuthError("AfuCloud authentication is temporarily unavailable", 503, "auth_lookup_failed");
+  }
+  const data = await response.json().catch(() => null) as { users?: SupabaseAuthUser[] } | null;
+  const match = (data?.users ?? []).find(
+    (user) => typeof user.email === "string" && user.email.trim().toLowerCase() === wanted,
+  );
+  return match ?? null;
+}
+
 export async function signUpWithSupabase(
   env: Env,
   email: string,

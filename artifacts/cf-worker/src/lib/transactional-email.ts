@@ -8,7 +8,8 @@ export type EmailTemplateKey =
   | "domain_registration_refunded"
   | "domain_expiry_reminder"
   | "domain_expired"
-  | "new_login_ip";
+  | "new_login_ip"
+  | "password_reset";
 
 export interface EmailOutboxMessage {
   id: string;
@@ -151,6 +152,25 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
           "AfuCloud renewal checkout is not available yet. Open your domain details to review the registration and next steps.",
         ],
         action: { label: "Review domain details", url: `${SITE_URL}/domains` },
+      };
+    }
+    case "password_reset": {
+      // Only AfuCloud's own reset page is ever linked, so a tampered payload
+      // cannot turn this email into an open redirect.
+      const candidate = typeof payload.resetUrl === "string" ? payload.resetUrl : "";
+      const resetUrl = candidate.startsWith(`${SITE_URL}/reset-password?`)
+        ? candidate
+        : `${SITE_URL}/forgot-password`;
+      return {
+        subject: "Reset your AfuCloud password",
+        preheader: "Use this link to choose a new AfuCloud password.",
+        title: "Reset your password",
+        paragraphs: [
+          `Hi ${name}, we received a request to reset the password for your AfuCloud account.`,
+          "This link can be used once and expires in 60 minutes.",
+          "If you did not ask for this, you can ignore this email — your password stays the same.",
+        ],
+        action: { label: "Choose a new password", url: resetUrl },
       };
     }
     case "new_login_ip": {
