@@ -544,6 +544,13 @@ export function createDbClient(env: Env) {
       if (!r.ok) throw new Error(`Domain registration order lookup failed: HTTP ${r.status}`);
       return r.json() as Promise<any[]>;
     },
+    async getDomainRegistrationOrdersByCheckoutGroup(groupId: string, userId: string) {
+      const r = await request(
+        `/domain_registration_orders?checkout_group_id=eq.${encodeURIComponent(groupId)}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.asc&limit=50`,
+      );
+      if (!r.ok) throw new Error(`Domain registration order lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
+    },
     async getActiveDomainRegistrationOrdersByPrefix(prefix: string) {
       const filters = new URLSearchParams({
         select: "hostname,status",
