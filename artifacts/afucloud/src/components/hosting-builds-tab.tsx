@@ -321,17 +321,15 @@ export function HostingBuildsTab({
                       {logs.map((log, index) => (
                         <p
                           key={`${log.sequence}-${index}`}
-                          className={`whitespace-pre-wrap break-words ${
+                          className={`grid grid-cols-[1.5rem_3.5rem_minmax(0,1fr)] items-baseline gap-x-2 ${
                             log.level === 'error' ? 'text-[#E5484D]' : undefined
                           }`}
                         >
-                          <span className="mr-2 select-none text-[#7A8A86]">
+                          <span className="select-none text-right text-[#7A8A86]">
                             {String(index + 1).padStart(2, '0')}
                           </span>
-                          {log.createdAt && (
-                            <span className="mr-2 text-[#7A8A86]">{logTime(log.createdAt)}</span>
-                          )}
-                          {log.message}
+                          <span className="text-[#7A8A86]">{log.createdAt ? logTime(log.createdAt) : ''}</span>
+                          <span className="whitespace-pre-wrap break-words">{log.message}</span>
                         </p>
                       ))}
                       <div ref={logEndRef} />
