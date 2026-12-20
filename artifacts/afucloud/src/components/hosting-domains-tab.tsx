@@ -127,20 +127,20 @@ export function HostingDomainsTab({ projectId }: Props) {
             {addMutation.isPending ? 'Adding…' : 'Add domain'}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-[#7A8A86]">
           Add the domain here. If it lives in your connected DNS account, AfuCloud points it at this site for you.
         </p>
-        {addMutation.error && <p className="text-xs text-destructive">{(addMutation.error as Error).message}</p>}
+        {addMutation.error && <p className="text-xs text-[#E5484D]">{(addMutation.error as Error).message}</p>}
       </form>
 
       <div className="space-y-2">
         <h4 className="text-sm font-medium">Domains on this site</h4>
         {domainsQuery.isLoading ? (
-          <div className="h-16 animate-pulse rounded-md border border-border bg-muted/40" />
+          <div className="h-16 animate-pulse rounded-md border border-[#E3E8E6] bg-[#F3F5F6]" />
         ) : domainsQuery.error ? (
-          <p className="text-xs text-destructive">{(domainsQuery.error as Error).message}</p>
+          <p className="text-xs text-[#E5484D]">{(domainsQuery.error as Error).message}</p>
         ) : domains.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No custom domains yet.</p>
+          <p className="text-sm text-[#7A8A86]">No custom domains yet.</p>
         ) : (
           <ul className="space-y-2">
             {domains.map((domain) => {
@@ -153,25 +153,25 @@ export function HostingDomainsTab({ projectId }: Props) {
               return (
                 <li
                   key={domain.id}
-                  className="rounded-md border border-border p-3"
+                  className="rounded-md border border-[#E3E8E6] p-3"
                   data-testid={`domain-${domain.id}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <Globe className="h-4 w-4 shrink-0 text-[#7A8A86]" />
                       {verified ? (
                         <a
                           href={`https://${domain.hostname}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-foreground underline-offset-4 hover:underline"
+                          className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-[#0A1017] underline-offset-4 hover:underline"
                           data-testid={`link-domain-${domain.id}`}
                         >
                           <span className="truncate">{domain.hostname}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         </a>
                       ) : (
-                        <span className="truncate text-sm font-medium text-foreground">{domain.hostname}</span>
+                        <span className="truncate text-sm font-medium text-[#0A1017]">{domain.hostname}</span>
                       )}
                       <Badge
                         className={
@@ -199,9 +199,9 @@ export function HostingDomainsTab({ projectId }: Props) {
 
                   {showConfiguration && (
                     <>
-                      <div className="mt-2 rounded-md bg-muted/40 p-2 font-mono text-xs text-foreground">
+                      <div className="mt-2 rounded-md bg-[#F3F5F6] p-2 font-mono text-xs text-[#0A1017]">
                         <p>
-                          {domain.dnsRecord.type} <span className="text-muted-foreground">{domain.dnsRecord.name}</span>{' '}
+                          {domain.dnsRecord.type} <span className="text-[#7A8A86]">{domain.dnsRecord.name}</span>{' '}
                           → {domain.dnsRecord.value}
                         </p>
                       </div>
@@ -215,7 +215,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                           Copy target
                         </button>
                         {domain.sslStatus && (
-                          <span className="text-xs text-muted-foreground">SSL {domain.sslStatus}</span>
+                          <span className="text-xs text-[#7A8A86]">SSL {domain.sslStatus}</span>
                         )}
                         <Button
                           size="sm"
@@ -231,7 +231,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-8 gap-1.5 text-destructive hover:text-destructive"
+                          className="h-8 gap-1.5 text-[#E5484D] hover:text-[#E5484D]"
                           onClick={() => removeMutation.mutate(domain.id)}
                           disabled={removing}
                           data-testid={`button-remove-${domain.id}`}

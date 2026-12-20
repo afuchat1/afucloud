@@ -22,9 +22,9 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
 
   if (!url) {
     return (
-      <div className="space-y-3 rounded-lg border border-dashed border-border p-6 text-center">
-        <p className="text-sm font-medium text-foreground">No live site yet</p>
-        <p className="text-sm text-muted-foreground">
+      <div className="space-y-3 rounded-lg border border-dashed border-[#E3E8E6] p-6 text-center">
+        <p className="text-sm font-medium text-[#0A1017]">No live site yet</p>
+        <p className="text-sm text-[#7A8A86]">
           The preview appears here as soon as a deployment finishes.
         </p>
         <Button size="sm" onClick={onDeploy} disabled={deploying} data-testid="button-preview-deploy">
@@ -37,7 +37,7 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1 rounded-md border border-border p-0.5">
+        <div className="flex items-center gap-1 rounded-md border border-[#E3E8E6] p-0.5">
           <Button
             size="sm"
             variant={device === 'desktop' ? 'secondary' : 'ghost'}
@@ -78,18 +78,18 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
       </div>
 
       {status && status !== 'ready' && status !== 'success' && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-[#7A8A86]">
           Showing the last successful build while this deployment is {status}.
         </p>
       )}
 
-      <div className="relative flex justify-center overflow-hidden rounded-md border border-border bg-muted/30">
+      <div className="relative flex justify-center overflow-hidden rounded-md border border-[#E3E8E6] bg-[#F3F5F6]/30">
         <div
           className={`relative w-full ${device === 'mobile' ? 'max-w-[390px]' : ''}`}
           style={{ height: 'min(60vh, 480px)' }}
         >
           {!loaded && (
-            <div className="absolute inset-0 flex items-center justify-center bg-muted/40 text-sm text-muted-foreground">
+            <div className="absolute inset-0 flex items-center justify-center bg-[#F3F5F6] text-sm text-[#7A8A86]">
               Loading preview…
             </div>
           )}
@@ -103,7 +103,7 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
           />
         </div>
       </div>
-      <p className="truncate text-xs text-muted-foreground">{url}</p>
+      <p className="truncate text-xs text-[#7A8A86]">{url}</p>
     </div>
   );
 }

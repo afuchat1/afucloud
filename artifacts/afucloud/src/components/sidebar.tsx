@@ -121,11 +121,11 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
           nested ? 'rounded-md px-2.5' : 'rounded-lg px-3',
           active
             ? 'bg-sidebar-accent text-sidebar-accent-foreground shadow-sm'
-            : 'text-sidebar-foreground/65 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground'
+            : 'text-sidebar-foreground/85 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground'
         )}
       >
         <item.icon
-          className={cn('h-4 w-4 shrink-0', active ? 'opacity-100' : 'opacity-65 group-hover:opacity-100')}
+          className={cn('h-4 w-4 shrink-0', active ? 'opacity-100' : 'opacity-85 group-hover:opacity-100')}
           strokeWidth={active ? 2.2 : 1.9}
         />
         <span className="truncate">{item.name}</span>
@@ -150,7 +150,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
         {onClose && (
           <button
             onClick={onClose}
-            className="lg:hidden rounded-md p-1 text-sidebar-foreground/50 hover:text-sidebar-foreground transition-colors"
+            className="lg:hidden rounded-md p-1 text-sidebar-foreground/75 hover:text-sidebar-foreground transition-colors"
             aria-label="Close menu"
           >
             <X className="h-5 w-5" />
@@ -169,14 +169,14 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
         ) : (
           <>
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
             Overview
           </p>
           {renderNavItem({ name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard })}
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
             AfuCloud products
           </p>
           <div className="space-y-1">
@@ -197,14 +197,14 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
                   <ImageIcon className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">Image delivery</span>
-                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/45 transition-transform duration-200', expandedProducts.images && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/65 transition-transform duration-200', expandedProducts.images && 'rotate-180')} aria-hidden="true" />
               </button>
               {expandedProducts.images && (
                 <div id="image-product-navigation" className="ml-[22px] mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
                   {renderNavItem({ name: 'Projects', href: '/projects', icon: FolderOpen }, true, true)}
                   {projectId && (
                     <div className="ml-2 mt-1 border-l border-sidebar-border/70 pl-2">
-                      <p className="mb-1 px-2 pt-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/40">Current project</p>
+                      <p className="mb-1 px-2 pt-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-sidebar-foreground/70">Current project</p>
                       <div className="space-y-0.5">
                         {renderNavItem({ name: 'Image library', href: `/projects/${projectId}`, icon: ImageIcon }, true, true)}
                         {renderNavItem({ name: 'API keys', href: `/projects/${projectId}/api-keys`, icon: Key }, true)}
@@ -234,7 +234,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
                   <Database className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">Object storage</span>
-                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/45 transition-transform duration-200', expandedProducts.storage && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/65 transition-transform duration-200', expandedProducts.storage && 'rotate-180')} aria-hidden="true" />
               </button>
               {expandedProducts.storage && (
                 <div id="storage-product-navigation" className="ml-[22px] mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
@@ -260,7 +260,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
                   <Globe2 className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">Custom domains</span>
-                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/45 transition-transform duration-200', expandedProducts.domains && 'rotate-180')} aria-hidden="true" />
+                <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-foreground/65 transition-transform duration-200', expandedProducts.domains && 'rotate-180')} aria-hidden="true" />
               </button>
               {expandedProducts.domains && (
                 <div id="domains-product-navigation" className="ml-[22px] mt-1 space-y-0.5 border-l border-sidebar-border pl-3">
@@ -272,28 +272,28 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
             Platform
           </p>
           <div className="space-y-0.5">{platformNavigation.map((item) => renderNavItem(item))}</div>
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
             Developer
           </p>
           {developerNavigation.map((item) => renderNavItem(item))}
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
             Resources
           </p>
           <div className="space-y-0.5">{resourceNavigation.map((item) => renderNavItem(item))}</div>
         </section>
 
         <section>
-          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/40">
+          <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-sidebar-foreground/70">
             Account
           </p>
           {accountNavigation.map((item) => renderNavItem(item))}
@@ -312,7 +312,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
             <p className="text-xs font-medium text-sidebar-foreground truncate">
               {user?.name ?? 'Loading…'}
             </p>
-            <p className="text-[11px] text-sidebar-foreground/55 truncate">
+            <p className="text-[11px] text-sidebar-foreground/80 truncate">
               {user?.email ?? ''}
             </p>
           </div>
@@ -320,7 +320,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
             type="button"
             onClick={() => logoutMutation.mutate()}
             disabled={logoutMutation.isPending}
-            className="flex shrink-0 items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium text-sidebar-foreground/55 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors disabled:opacity-50"
             title="Sign out"
             aria-label="Sign out"
           >
