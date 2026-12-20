@@ -330,12 +330,12 @@ export default function HostingPage() {
       )}
 
       <section className="overflow-hidden rounded-xl bg-[#333939] text-white ring-1 ring-black/10">
-        <div className="flex items-center gap-1.5 border-b border-white/5 px-4 py-2 text-[11px] text-white/60">
+        <div className="flex items-center gap-1.5 border-b border-white/5 px-4 py-2 text-[11px] font-medium text-white/75">
           <span>All projects</span>
           <span aria-hidden="true">/</span>
           <span>Projects</span>
           <span aria-hidden="true">/</span>
-          <span className="text-white/80">Hosting</span>
+          <span className="font-semibold text-white">Hosting</span>
           <span className="ml-auto inline-flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0EA85F]" aria-hidden="true" />
             {projects.length === 0 ? 'No sites yet' : `${projects.length} ${projects.length === 1 ? 'site' : 'sites'}`}
@@ -344,12 +344,12 @@ export default function HostingPage() {
 
         <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h1 className="text-[20px] font-semibold tracking-tight text-white">Hosting</h1>
-            <p className="mt-1 text-[12px] leading-relaxed text-white/65">
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight text-white">Hosting</h1>
+            <p className="mt-1.5 text-[13px] font-medium leading-relaxed text-white/85">
               {installations.length > 0 ? (
                 <>
                   Connected to GitHub as{' '}
-                  <span className="text-white/75">{installations.map((item) => `@${item.accountLogin}`).join(', ')}</span>
+                  <span className="font-semibold text-[#3FDB9C]">{installations.map((item) => `@${item.accountLogin}`).join(', ')}</span>
                 </>
               ) : (
                 'Deploy a GitHub repository and follow every build.'
@@ -363,7 +363,7 @@ export default function HostingPage() {
               disabled={connectMutation.isPending || !canManage}
               title={canManage ? undefined : 'Only organization owners and admins can connect GitHub'}
               data-testid="button-connect-github"
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/15 px-2.5 py-1.5 text-[12px] font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/25 px-2.5 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-50"
             >
               <Github className="h-3.5 w-3.5" aria-hidden="true" />
               {installations.length > 0 ? 'Reconnect GitHub' : 'Connect GitHub'}
@@ -374,7 +374,7 @@ export default function HostingPage() {
               disabled={installations.length === 0 || !canManage}
               title={canManage ? undefined : 'Only organization owners and admins can create sites'}
               data-testid="button-new-site"
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#07965B] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#068A53] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#07965B] px-3 py-1.5 text-[13px] font-bold text-white transition-colors hover:bg-[#068A53] disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               New site
@@ -391,10 +391,10 @@ export default function HostingPage() {
               aria-selected={consoleTab === tab.key}
               onClick={() => setConsoleTab(tab.key)}
               className={cn(
-                '-mb-px border-b-2 py-2 text-[12px] font-medium transition-colors',
+                '-mb-px border-b-2 py-2.5 text-[14px] font-semibold transition-colors',
                 consoleTab === tab.key
                   ? 'border-[#0EA85F] text-white'
-                  : 'border-transparent text-white/65 hover:text-white/75',
+                  : 'border-transparent text-white/80 hover:text-white',
               )}
             >
               {tab.label}

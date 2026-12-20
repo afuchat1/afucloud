@@ -73,8 +73,8 @@ function formatDuration(start?: string | null, end?: string | null): string {
 function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-baseline gap-2">
-      <span className="w-[92px] shrink-0 text-[11px] text-[#7A8A86]">{label}</span>
-      <span className="min-w-0 flex-1 text-[11px] font-medium text-[#0A1017]">{children}</span>
+      <span className="w-[92px] shrink-0 text-[11px] font-medium text-[#4B5A56]">{label}</span>
+      <span className="min-w-0 flex-1 text-[12px] font-semibold text-[#0A1017]">{children}</span>
     </div>
   );
 }
@@ -170,10 +170,10 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <DialogTitle className="text-[15px] font-semibold tracking-tight text-[#0A1017]">
+            <DialogTitle className="text-[20px] font-bold leading-tight tracking-tight text-[#0A1017]">
               Deployment Details
             </DialogTitle>
-            <p className="mt-0.5 truncate text-[11px] text-[#7A8A86]">
+            <p className="mt-0.5 truncate text-[11px] font-medium text-[#4B5A56]">
               {project?.name ?? 'Site'} · {project?.repositoryFullName ?? ''}
             </p>
           </div>
@@ -218,7 +218,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 <MetaRow label="URL">
                   <span className="inline-flex min-w-0 items-center gap-1.5">
                     <span
-                      className={cn('truncate font-mono text-[11px]', openUrl ? 'text-[#2563EB]' : 'text-[#7A8A86]')}
+                      className={cn('truncate font-mono text-[11px]', openUrl ? 'text-[#2563EB]' : 'text-[#4B5A56]')}
                       data-testid="site-url"
                     >
                       {openUrl ?? 'No live URL yet'}
@@ -231,7 +231,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                           title="Copy site URL"
                           aria-label="Copy site URL"
                           data-testid="button-copy-site-url"
-                          className="rounded p-0.5 text-[#7A8A86] transition-colors hover:text-[#0A1017]"
+                          className="rounded p-0.5 text-[#4B5A56] transition-colors hover:text-[#0A1017]"
                         >
                           <Copy className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -242,7 +242,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                           title="Open site"
                           aria-label="Open site"
                           data-testid="link-open-site"
-                          className="rounded p-0.5 text-[#7A8A86] transition-colors hover:text-[#0A1017]"
+                          className="rounded p-0.5 text-[#4B5A56] transition-colors hover:text-[#0A1017]"
                         >
                           <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </a>
@@ -254,8 +254,8 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
 
               <div className="mt-2.5 flex items-center justify-between gap-3 rounded-md border border-[#EEF2F0] px-2.5 py-1.5">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[#0A1017]">Auto-deploy</p>
-                  <p className="text-[10.5px] leading-snug text-[#7A8A86]">
+                  <p className="text-[12px] font-semibold text-[#0A1017]">Auto-deploy</p>
+                  <p className="text-[11px] font-medium leading-snug text-[#4B5A56]">
                     Deploy every pull request and branch update automatically.
                   </p>
                 </div>
@@ -282,10 +282,10 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                   onClick={() => setTab(item.key)}
                   data-testid={item.testId}
                   className={cn(
-                    '-mb-px border-b-2 py-2 text-[12px] font-medium transition-colors',
+                    '-mb-px border-b-2 py-2.5 text-[14px] font-semibold transition-colors',
                     tab === item.key
                       ? 'border-[#07965B] text-[#0A1017]'
-                      : 'border-transparent text-[#8A9995] hover:text-[#3B4A46]',
+                      : 'border-transparent text-[#4B5A56] hover:text-[#0A1017]',
                   )}
                 >
                   {item.label}

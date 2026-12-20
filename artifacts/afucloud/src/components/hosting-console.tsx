@@ -12,13 +12,13 @@ export function consoleStatusClass(status: string | null | undefined): string {
   if (status === 'ready' || status === 'success') return 'bg-[#0EA85F]/15 text-[#3FDB9C]';
   if (status === 'failed' || status === 'failure') return 'bg-[#FF3B30]/15 text-[#FF8A82]';
   if (isDeploymentActive(status)) return 'bg-[#F59E0B]/15 text-[#F0B34B]';
-  return 'bg-white/10 text-white/60';
+  return 'bg-white/10 text-white/80';
 }
 
 function StatusPill({ status }: { status: string | null | undefined }) {
-  if (!status) return <span className="text-[11px] text-white/50">—</span>;
+  if (!status) return <span className="text-[11px] text-white/70">—</span>;
   return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-[2px] text-[10px] font-medium', consoleStatusClass(status))}>
+    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-[2px] text-[10px] font-semibold', consoleStatusClass(status))}>
       <span className="h-1 w-1 rounded-full bg-current" aria-hidden="true" />
       {deploymentStatusLabel(status)}
     </span>
@@ -32,7 +32,7 @@ export function liveUrlFor(project: HostingProject): string | null {
 }
 
 const rowActionClass =
-  'inline-flex h-7 w-7 items-center justify-center rounded-md text-white/65 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40';
+  'inline-flex h-7 w-7 items-center justify-center rounded-md text-white/85 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40';
 
 type RowHandlers = {
   canManage: boolean;
@@ -51,7 +51,7 @@ function RowActions({ project, canManage, busyProjectId, deleting, onDeploy, onO
         type="button"
         onClick={() => onOpen(project.id, 'builds')}
         data-testid={`button-builds-${project.id}`}
-        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-white ring-1 ring-white/15 transition-colors hover:bg-white/10"
+        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-white ring-1 ring-white/25 transition-colors hover:bg-white/10"
       >
         View
       </button>
@@ -108,17 +108,17 @@ function RowActions({ project, canManage, busyProjectId, deleting, onDeploy, onO
 
 export function HostingStats({ sites, live, building, failed }: { sites: number; live: number; building: number; failed: number }) {
   const stats = [
-    { label: 'Sites', value: sites },
-    { label: 'Live', value: live },
-    { label: 'Building', value: building },
-    { label: 'Failed', value: failed },
+    { label: 'Sites', value: sites, tone: 'text-white' },
+    { label: 'Live', value: live, tone: 'text-[#3FDB9C]' },
+    { label: 'Building', value: building, tone: 'text-[#F0B34B]' },
+    { label: 'Failed', value: failed, tone: 'text-[#FF8A82]' },
   ];
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {stats.map((stat) => (
-        <div key={stat.label} className="rounded-md bg-white/[0.04] px-3 py-2.5 ring-1 ring-white/5">
-          <p className="text-[10px] uppercase tracking-[0.12em] text-white/60">{stat.label}</p>
-          <p className="mt-1 font-mono text-[18px] font-medium leading-none text-white">{stat.value}</p>
+        <div key={stat.label} className="rounded-md bg-white/[0.07] px-3 py-3 ring-1 ring-white/10">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">{stat.label}</p>
+          <p className={cn('mt-1.5 font-mono text-[30px] font-bold leading-none', stat.tone)}>{stat.value}</p>
         </div>
       ))}
     </div>
@@ -128,7 +128,7 @@ export function HostingStats({ sites, live, building, failed }: { sites: number;
 export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: HostingProject[] }) {
   return (
     <div className="mt-3 overflow-hidden rounded-lg ring-1 ring-white/5">
-      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-white/55 lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_7rem_12rem_auto]">
+      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/80 lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_7rem_12rem_auto]">
         <span>Site</span>
         <span>Repository</span>
         <span>Status</span>
@@ -145,15 +145,15 @@ export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: Ho
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-[13px] font-medium text-white">{project.name}</p>
-                  <p className="truncate text-[11px] text-white/60">Branch {project.productionBranch}</p>
+                  <p className="truncate text-[15px] font-semibold text-white">{project.name}</p>
+                  <p className="truncate text-[11px] text-white/80">Branch {project.productionBranch}</p>
                 </div>
               </div>
-              <p className="truncate text-[11px] text-white/65">{project.repositoryFullName}</p>
+              <p className="truncate text-[11px] text-white/85">{project.repositoryFullName}</p>
               <div className="flex items-center gap-2">
                 <StatusPill status={deployment?.status} />
               </div>
-              <p className="font-mono text-[11px] text-white/60">
+              <p className="font-mono text-[11px] text-white/80">
                 {deployment ? formatDateTime(deployment.createdAt) : '—'}
               </p>
               <div className="lg:justify-self-end">
@@ -173,12 +173,12 @@ export function DeploymentRows({ projects, ...handlers }: RowHandlers & { projec
     .sort((a, b) => new Date(b.latestDeployment!.createdAt).getTime() - new Date(a.latestDeployment!.createdAt).getTime());
 
   if (rows.length === 0) {
-    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[12px] text-white/65">No deployments yet. Deploy a site to start the first build.</p>;
+    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[13px] font-medium text-white/85">No deployments yet. Deploy a site to start the first build.</p>;
   }
 
   return (
     <div className="mt-3 overflow-hidden rounded-lg ring-1 ring-white/5">
-      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-white/55 lg:grid lg:grid-cols-[minmax(0,1.4fr)_6.5rem_7.5rem_7rem_12rem_auto]">
+      <div className="hidden gap-3 bg-white/[0.03] px-3 py-2.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/80 lg:grid lg:grid-cols-[minmax(0,1.4fr)_6.5rem_7.5rem_7rem_12rem_auto]">
         <span>Site</span>
         <span>Environment</span>
         <span>Branch</span>
@@ -192,19 +192,19 @@ export function DeploymentRows({ projects, ...handlers }: RowHandlers & { projec
           <div key={project.id} className="border-t border-white/5 px-3 py-3 first:border-t-0">
             <div className="flex flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1.4fr)_6.5rem_7.5rem_7rem_12rem_auto] lg:items-center lg:gap-3">
               <div className="min-w-0">
-                <p className="truncate text-[13px] font-medium text-white">{project.name}</p>
-                <p className="truncate text-[11px] text-white/60">{deployment.commitMessage || project.repositoryFullName}</p>
+                <p className="truncate text-[15px] font-semibold text-white">{project.name}</p>
+                <p className="truncate text-[11px] text-white/80">{deployment.commitMessage || project.repositoryFullName}</p>
               </div>
-              <p className="text-[11px] text-white/65">{deployment.environment}</p>
-              <p className="truncate text-[11px] text-white/65">{deployment.branch}</p>
+              <p className="text-[11px] text-white/85">{deployment.environment}</p>
+              <p className="truncate text-[11px] text-white/85">{deployment.branch}</p>
               <StatusPill status={deployment.status} />
-              <p className="font-mono text-[11px] text-white/60">{formatDateTime(deployment.createdAt)}</p>
+              <p className="font-mono text-[11px] text-white/80">{formatDateTime(deployment.createdAt)}</p>
               <div className="lg:justify-self-end">
                 <button
                   type="button"
                   onClick={() => handlers.onOpen(project.id, 'builds')}
                   data-testid={`deployment-view-${project.id}`}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-white ring-1 ring-white/15 transition-colors hover:bg-white/10"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-white ring-1 ring-white/25 transition-colors hover:bg-white/10"
                 >
                   View
                 </button>
@@ -219,7 +219,7 @@ export function DeploymentRows({ projects, ...handlers }: RowHandlers & { projec
 
 export function DomainRows({ projects }: { projects: HostingProject[] }) {
   if (projects.length === 0) {
-    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[12px] text-white/65">Create a site to publish it on an AfuCloud address.</p>;
+    return <p className="mt-3 rounded-lg bg-white/[0.03] px-3 py-6 text-center text-[13px] font-medium text-white/85">Create a site to publish it on an AfuCloud address.</p>;
   }
 
   return (
@@ -229,8 +229,8 @@ export function DomainRows({ projects }: { projects: HostingProject[] }) {
         return (
           <div key={project.id} className="flex flex-col gap-2 rounded-lg bg-white/[0.03] px-3 py-2.5 ring-1 ring-white/5 sm:flex-row sm:items-center sm:gap-3">
             <div className="min-w-0 flex-1">
-              <p className="text-[12px] font-medium text-white">{project.name}</p>
-              <p className="truncate font-mono text-[11px] text-white/65">{url ?? 'No live URL yet'}</p>
+              <p className="text-[14px] font-semibold text-white">{project.name}</p>
+              <p className="truncate font-mono text-[11px] text-white/85">{url ?? 'No live URL yet'}</p>
             </div>
             {url ? (
               <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-medium text-[#3FDB9C] hover:underline">
@@ -238,14 +238,14 @@ export function DomainRows({ projects }: { projects: HostingProject[] }) {
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             ) : (
-              <span className="text-[11px] text-white/55">Waiting for the first successful build</span>
+              <span className="text-[11px] text-white/80">Waiting for the first successful build</span>
             )}
           </div>
         );
       })}
       <Link
         href="/domains"
-        className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-[11px] font-medium text-white/60 transition-colors hover:text-white"
+        className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-[11px] font-medium text-white/80 transition-colors hover:text-white"
       >
         Manage custom domains
         <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -267,16 +267,16 @@ export function ConsoleEmpty({
 }) {
   return (
     <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
-      <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.06] text-white/55">
+      <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/[0.06] text-white/80">
         <Icon className="h-7 w-7" strokeWidth={1.6} aria-hidden="true" />
       </span>
-      <h3 className="mt-4 text-[15px] font-semibold text-white">{title}</h3>
-      <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-white/65">{description}</p>
+      <h3 className="mt-4 text-[22px] font-bold leading-tight tracking-tight text-white">{title}</h3>
+      <p className="mt-2 max-w-sm text-[13px] font-medium leading-relaxed text-white/85">{description}</p>
       <button
         type="button"
         onClick={action.onClick}
         data-testid="button-empty-action"
-        className="mt-5 inline-flex items-center gap-1.5 rounded-md bg-[#07965B] px-3 py-1.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#068A53]"
+        className="mt-5 inline-flex items-center gap-1.5 rounded-md bg-[#07965B] px-3.5 py-2 text-[13px] font-bold text-white transition-colors hover:bg-[#068A53]"
       >
         {action.label}
       </button>
