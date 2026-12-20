@@ -26,10 +26,20 @@ function toApiImage(img: typeof imagesTable.$inferSelect) {
     favorite: img.favorite,
     tags: img.tags ?? [],
     album: img.album,
+    takenAt: img.takenAt?.toISOString() ?? null,
+    origin: img.origin,
     deletedAt: img.deletedAt?.toISOString() ?? null,
     createdAt: img.createdAt.toISOString(),
     updatedAt: img.updatedAt?.toISOString() ?? null,
   };
+}
+
+/** Capture metadata sent by the browser after it decoded and read the file. */
+function captureMetadata(takenAt: unknown, origin: unknown) {
+  const parsed = takenAt ? new Date(String(takenAt)) : null;
+  const validTakenAt = parsed && Number.isFinite(parsed.getTime()) ? parsed : null;
+  const cleanOrigin = typeof origin === "string" ? origin.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  return { takenAt: validTakenAt, origin: cleanOrigin || null };
 }
 
 async function assertProjectOwner(
@@ -190,17 +200,19 @@ router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req
 router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
   if (!await assertProjectOwner(projectId, req.userId!, res)) return;
-  const { imageId, key, width, height, size, tags, album, originalName, name, contentType } = req.body ?? {};
+  const { imageId, key, width, height, size, tags, album, originalName, name, contentType, takenAt, origin } = req.body ?? {};
   if (!imageId || !key) { res.status(400).json({ error: "imageId and key are required" }); return; }
+  if (size != null && Number(size) <= 0) { res.status(400).json({ error: "Empty file — the image could not be read" }); return; }
   const expectedPrefix = `${req.userId}/${projectId}/`;
   if (typeof key !== "string" || !key.startsWith(expectedPrefix)) {
     res.status(400).json({ error: "Invalid storage key" });
     return;
   }
+  const capture = captureMetadata(takenAt, origin);
   const [existing] = await db.select().from(imagesTable)
     .where(and(eq(imagesTable.id, imageId), eq(imagesTable.projectId, projectId))).limit(1);
   if (existing) {
-    const updates: Record<string, unknown> = {};
+    const updates: Record<string, unknown> = { ...capture };
     if (width != null) updates.width = width;
     if (height != null) updates.height = height;
     if (size != null) updates.size = size;
@@ -212,7 +224,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
   }
   const normalizedOriginalName = String(originalName ?? name ?? "image").split(/[\\/]/).pop()!.trim() || "image";
   const ext = key.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const updates: Record<string, unknown> = {};
+  const updates: Record<string, unknown> = { ...capture };
   if (width != null) updates.width = width;
   if (height != null) updates.height = height;
   if (size != null) updates.size = size;

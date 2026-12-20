@@ -1411,6 +1411,10 @@ components:
             type: string
         album:
           type: ["string", "null"]
+        takenAt:
+          type: ["string", "null"]
+        origin:
+          type: ["string", "null"]
         deletedAt:
           type: ["string", "null"]
         createdAt:

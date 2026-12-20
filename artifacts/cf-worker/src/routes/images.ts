@@ -25,6 +25,8 @@ function toApiImage(img: any, env: Env) {
     favorite: img.favorite,
     tags: img.tags ?? [],
     album: img.album,
+    takenAt: img.taken_at ?? null,
+    origin: img.origin ?? null,
     deletedAt: img.deleted_at ?? null,
     createdAt: img.created_at,
     updatedAt: img.updated_at ?? null,
@@ -112,7 +114,7 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
   if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
-  const { imageId, key, width, height, tags, album } = await c.req.json().catch(() => ({}));
+  const { imageId, key, width, height, tags, album, takenAt, origin } = await c.req.json().catch(() => ({}));
   if (!imageId || !key) return c.json({ error: "imageId and key are required" }, 400);
   const image = await db.getImage(imageId, projectId);
   if (!image || image.storage_key !== key) return c.json({ error: "Image upload was not found" }, 404);
@@ -141,6 +143,9 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   updates.size = uploadedObject.size;
   if (tags != null) updates.tags = tags;
   if (album != null) updates.album = album;
+  const parsedTakenAt = takenAt ? new Date(String(takenAt)) : null;
+  if (parsedTakenAt && Number.isFinite(parsedTakenAt.getTime())) updates.taken_at = parsedTakenAt.toISOString();
+  if (typeof origin === "string" && origin.trim()) updates.origin = origin.replace(/\s+/g, " ").trim().slice(0, 120);
   const img = await db.updateImage(imageId, updates);
   if (!img) return c.json({ error: "Image not found" }, 404);
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "upload", resource: "image", resource_id: imageId });

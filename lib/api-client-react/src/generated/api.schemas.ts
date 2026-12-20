@@ -236,6 +236,10 @@ export interface Image {
   /** @nullable */
   album?: string | null;
   /** @nullable */
+  takenAt?: string | null;
+  /** @nullable */
+  origin?: string | null;
+  /** @nullable */
   deletedAt?: string | null;
   createdAt: string;
   /** @nullable */

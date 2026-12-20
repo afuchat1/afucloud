@@ -20,6 +20,8 @@ import { useToast } from '@/hooks/use-toast';
 import { formatBytes, formatDate } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 import { API_BASE, resolveImageUrl } from '@/lib/api-base';
+import { groupImagesByMonth, inspectImageFile } from '@/lib/image-metadata';
+import { ImageGridCard } from '@/components/image-grid-card';
 import {
   Upload, Image as ImageIcon, HardDrive, Star, Search,
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
@@ -37,6 +39,12 @@ interface UploadItem {
   status: 'uploading' | 'done' | 'error';
   progress: number;
   error?: string;
+  /** Set when the file could not be decoded, so it is dropped instead of uploaded. */
+  broken?: boolean;
+  width?: number | null;
+  height?: number | null;
+  takenAt?: string | null;
+  origin?: string | null;
 }
 
 type Tab = 'images' | 'trash';
@@ -184,6 +192,7 @@ export default function ProjectDetailPage() {
 
   const trashImages = trashData?.images ?? [];
   const pendingUploads = uploadQueue.filter(it => it.status !== 'done').length;
+  const groupedImages = useMemo(() => groupImagesByMonth<Image>(filteredImages), [filteredImages]);
 
   // ── Sync detail dialog state when selectedImage changes ───────────────────
   useEffect(() => {
@@ -228,7 +237,17 @@ export default function ProjectDetailPage() {
         const response = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/confirm-upload`, {
           method: 'POST',
           headers: authHeaders(),
-          body: JSON.stringify({ imageId, key, size: item.file.size, originalName: item.file.name, name: item.file.name }),
+          body: JSON.stringify({
+            imageId,
+            key,
+            size: item.file.size,
+            originalName: item.file.name,
+            name: item.file.name,
+            width: item.width ?? null,
+            height: item.height ?? null,
+            takenAt: item.takenAt ?? null,
+            origin: item.origin ?? null,
+          }),
         });
         if (response.status >= 500) throw new Error(`Upload confirmation failed (HTTP ${response.status})`);
         return response;
@@ -243,20 +262,41 @@ export default function ProjectDetailPage() {
     });
   }, [projectId, queryClient, updateQueueItem]);
 
-  const addFiles = useCallback((files: File[] | FileList) => {
+  const addFiles = useCallback(async (files: File[] | FileList) => {
     const fileArr = Array.from(files).filter(f => ALLOWED_TYPES.includes(f.type) || f.type.startsWith('image/'));
     if (fileArr.length === 0) {
       toast({ title: 'Unsupported format', description: 'Please upload image files', variant: 'destructive' });
       return;
     }
-    const newItems: UploadItem[] = fileArr.map(file => ({
-      id: crypto.randomUUID(), file, name: file.name, status: 'uploading' as const, progress: 0,
+    // Screen every file locally first: broken images are dropped here, before they
+    // are uploaded or shown anywhere. This is a plain file decode, not an AI call.
+    const inspected = await Promise.all(fileArr.map(async file => ({ file, inspection: await inspectImageFile(file) })));
+    const newItems: UploadItem[] = inspected.map(({ file, inspection }) => ({
+      id: crypto.randomUUID(),
+      file,
+      name: file.name,
+      status: inspection.ok ? 'uploading' as const : 'error' as const,
+      progress: 0,
+      error: inspection.ok ? undefined : inspection.error,
+      broken: !inspection.ok,
+      width: inspection.width,
+      height: inspection.height,
+      takenAt: inspection.takenAt,
+      origin: inspection.origin,
     }));
     setUploadQueue(prev => [...prev, ...newItems]);
-    newItems.forEach(item => uploadFile(item));
+    const dropped = newItems.filter(item => item.broken).length;
+    if (dropped > 0) {
+      toast({
+        title: `${dropped} broken image${dropped === 1 ? '' : 's'} skipped`,
+        description: 'Unreadable files are removed before they reach your gallery.',
+        variant: 'destructive',
+      });
+    }
+    newItems.filter(item => !item.broken).forEach(item => uploadFile(item));
   }, [uploadFile, toast]);
 
-  const retryUpload = useCallback((item: UploadItem) => uploadFile(item), [uploadFile]);
+  const retryUpload = useCallback((item: UploadItem) => { if (!item.broken) uploadFile(item); }, [uploadFile]);
   const dismissDoneItems = () => setUploadQueue(prev => prev.filter(it => it.status !== 'done'));
 
   // ── Clipboard paste ───────────────────────────────────────────────────────
@@ -647,7 +687,7 @@ export default function ProjectDetailPage() {
                     <div className="shrink-0 text-[11px] text-muted-foreground w-12 text-right">
                       {item.status === 'uploading' && `${item.progress}%`}
                        {item.status === 'done' && <span className="text-green-600 dark:text-green-400">Done</span>}
-                      {item.status === 'error' && (
+                      {item.status === 'error' && !item.broken && (
                         <button onClick={() => retryUpload(item)} className="flex items-center gap-0.5 text-primary hover:underline text-[11px]">
                           <RefreshCw className="h-3 w-3" />Retry
                         </button>
@@ -702,61 +742,33 @@ export default function ProjectDetailPage() {
             )}
 
             {imagesLoading ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {[...Array(8)].map((_, i) => <div key={i} className="aspect-square rounded-lg border border-card-border bg-card animate-pulse" />)}
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+                {[...Array(8)].map((_, i) => <div key={i} className="aspect-[4/3] rounded-xl border border-card-border bg-card animate-pulse" />)}
               </div>
             ) : filteredImages.length > 0 ? (
-              <div className={cn('grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4', isDragOver && 'opacity-30')}>
-                {filteredImages.map((image, index) => (
-                  <button
-                    key={image.id}
-                    onClick={() => bulkMode ? toggleSelect(image.id) : setSelectedImage(image)}
-                    className={cn(
-                      'group relative aspect-square rounded-lg border bg-card overflow-hidden transition-all',
-                      bulkMode && selectedIds.has(image.id)
-                        ? 'border-primary ring-2 ring-primary/20'
-                        : 'border-card-border hover:border-border',
-                    )}
-                    style={{ animationDelay: `${index * 20}ms` }}
-                  >
-                    <img
-                      src={resolveImageUrl(image.publicUrl || image.url)}
-                      alt={image.name}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                    <div className="absolute bottom-0 left-0 right-0 p-3 text-left opacity-0 group-hover:opacity-100 transition-opacity">
-                      <p className="text-xs font-medium text-white truncate">{image.name}</p>
-                      <p className="text-xs text-white/80">{formatBytes(image.size)}</p>
-                      {image.album && <p className="text-[10px] text-white/60 truncate mt-0.5">{image.album}</p>}
+              <div className={cn('space-y-9', isDragOver && 'opacity-30')}>
+                {groupedImages.map(group => (
+                  <section key={group.key} className="space-y-4">
+                    <div className="flex items-baseline justify-between gap-3 px-0.5">
+                      <h3 className="text-sm font-semibold text-foreground">{group.label}</h3>
+                      <span className="text-sm text-muted-foreground">
+                        {group.images.length} {group.images.length === 1 ? 'image' : 'images'}
+                      </span>
                     </div>
-                    {/* Checkbox overlay in bulk mode */}
-                    {bulkMode && (
-                      <div className="absolute top-2 left-2">
-                        <div className={cn(
-                          'w-5 h-5 rounded border-2 flex items-center justify-center transition-colors shadow-sm',
-                          selectedIds.has(image.id) ? 'bg-primary border-primary' : 'bg-white/90 border-white/90',
-                        )}>
-                          {selectedIds.has(image.id) && <Check className="h-3 w-3 text-white" />}
-                        </div>
-                      </div>
-                    )}
-                    {/* Favorite star */}
-                    {image.favorite && !bulkMode && (
-                      <div className="absolute top-2 right-2">
-                        <Star className="h-4 w-4 fill-yellow-400 text-yellow-400 drop-shadow" />
-                      </div>
-                    )}
-                    {/* Tags badge */}
-                    {(image.tags ?? []).length > 0 && !bulkMode && (
-                      <div className="absolute top-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <span className="flex items-center gap-0.5 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white">
-                          <Tag className="h-2.5 w-2.5" />
-                          {(image.tags ?? []).length}
-                        </span>
-                      </div>
-                    )}
-                  </button>
+                    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-5 xl:grid-cols-4">
+                      {group.images.map((image, index) => (
+                        <ImageGridCard
+                          key={image.id}
+                          image={image}
+                          index={index}
+                          bulkMode={bulkMode}
+                          selected={selectedIds.has(image.id)}
+                          onSelect={toggleSelect}
+                          onOpen={setSelectedImage}
+                        />
+                      ))}
+                    </div>
+                  </section>
                 ))}
               </div>
             ) : (
@@ -996,6 +1008,8 @@ export default function ProjectDetailPage() {
                     <div><p className="text-muted-foreground text-xs">Dimensions</p><p className="font-medium mt-0.5">{selectedImage.width} × {selectedImage.height}px</p></div>
                   )}
                   <div><p className="text-muted-foreground text-xs">Uploaded</p><p className="font-medium mt-0.5">{formatDate(selectedImage.createdAt)}</p></div>
+                  <div><p className="text-muted-foreground text-xs">Taken</p><p className="font-medium mt-0.5">{formatDate(selectedImage.takenAt || selectedImage.createdAt)}</p></div>
+                  <div><p className="text-muted-foreground text-xs">Origin</p><p className="font-medium mt-0.5">{selectedImage.origin || 'Not recorded'}</p></div>
                 </div>
 
                 {/* URL */}

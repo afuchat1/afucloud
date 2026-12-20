@@ -161,6 +161,8 @@ export const ListImagesResponse = zod.object({
   "favorite": zod.boolean().optional(),
   "tags": zod.array(zod.string()).optional(),
   "album": zod.string().nullish(),
+  "takenAt": zod.string().nullish(),
+  "origin": zod.string().nullish(),
   "deletedAt": zod.string().nullish(),
   "createdAt": zod.string(),
   "updatedAt": zod.string().nullish()
@@ -194,6 +196,8 @@ export const GetImageResponse = zod.object({
   "favorite": zod.boolean().optional(),
   "tags": zod.array(zod.string()).optional(),
   "album": zod.string().nullish(),
+  "takenAt": zod.string().nullish(),
+  "origin": zod.string().nullish(),
   "deletedAt": zod.string().nullish(),
   "createdAt": zod.string(),
   "updatedAt": zod.string().nullish()
@@ -229,6 +233,8 @@ export const UpdateImageResponse = zod.object({
   "favorite": zod.boolean().optional(),
   "tags": zod.array(zod.string()).optional(),
   "album": zod.string().nullish(),
+  "takenAt": zod.string().nullish(),
+  "origin": zod.string().nullish(),
   "deletedAt": zod.string().nullish(),
   "createdAt": zod.string(),
   "updatedAt": zod.string().nullish()
@@ -271,6 +277,8 @@ export const ToggleImageFavoriteResponse = zod.object({
   "favorite": zod.boolean().optional(),
   "tags": zod.array(zod.string()).optional(),
   "album": zod.string().nullish(),
+  "takenAt": zod.string().nullish(),
+  "origin": zod.string().nullish(),
   "deletedAt": zod.string().nullish(),
   "createdAt": zod.string(),
   "updatedAt": zod.string().nullish()
@@ -300,6 +308,8 @@ export const RestoreImageResponse = zod.object({
   "favorite": zod.boolean().optional(),
   "tags": zod.array(zod.string()).optional(),
   "album": zod.string().nullish(),
+  "takenAt": zod.string().nullish(),
+  "origin": zod.string().nullish(),
   "deletedAt": zod.string().nullish(),
   "createdAt": zod.string(),
   "updatedAt": zod.string().nullish()
@@ -358,6 +368,8 @@ export const ConfirmUploadResponse = zod.object({
   "favorite": zod.boolean().optional(),
   "tags": zod.array(zod.string()).optional(),
   "album": zod.string().nullish(),
+  "takenAt": zod.string().nullish(),
+  "origin": zod.string().nullish(),
   "deletedAt": zod.string().nullish(),
   "createdAt": zod.string(),
   "updatedAt": zod.string().nullish()
