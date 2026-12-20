@@ -59,15 +59,51 @@ export class AiUnavailableError extends Error {
   }
 }
 
+const AI_ATTEMPTS = 3;
+const AI_RETRY_DELAY_MS = 600;
+
+/** A provider hiccup the same request can recover from. The AI gateway sits
+ * behind Cloudflare, which answers 5xx (522/524) when the AI origin is
+ * briefly unreachable, so those are retried instead of failing the user. */
+export function isTransientAiError(error: unknown): boolean {
+  const status = Number((error as { status?: unknown } | null)?.status);
+  if (Number.isFinite(status) && (status >= 500 || status === 429)) return true;
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "timeout" || code === "network_error"
+    || code === "rate_limit_exceeded" || code === "service_unavailable";
+}
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** Runs the provider call, retrying transient failures before giving up. */
+export async function withAiRetry<T>(run: () => Promise<T>, sleep: (ms: number) => Promise<unknown> = wait): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= AI_ATTEMPTS; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      lastError = error;
+      if (attempt === AI_ATTEMPTS || !isTransientAiError(error)) break;
+      await sleep(AI_RETRY_DELAY_MS * attempt);
+    }
+  }
+  if (isTransientAiError(lastError)) {
+    throw new AiUnavailableError("The AI service is temporarily unavailable. Please try again in a moment.");
+  }
+  throw lastError;
+}
+
 /** Runs one chat completion and returns the assistant's text. */
 export async function runAi(env: Env, messages: AiMessage[], model: AiModel = AI_MODELS.copilot): Promise<string> {
   const apiKey = env.ENGAGERA_API_KEY;
   if (!apiKey) throw new AiUnavailableError();
   const client = new Engagera({ apiKey });
-  const reply = await client.chat.create({ messages, model });
-  const text = reply.content ?? "";
-  if (!text.trim()) throw new Error("The AI model returned an empty answer.");
-  return text.trim();
+  return withAiRetry(async () => {
+    const reply = await client.chat.create({ messages, model });
+    const text = reply.content ?? "";
+    if (!text.trim()) throw new Error("The AI model returned an empty answer.");
+    return text.trim();
+  });
 }
 
 /** Reads the first JSON object in a model answer, so a chatty reply still parses. */

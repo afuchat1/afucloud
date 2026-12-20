@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AiUnavailableError,
   copilotMessages,
   deployDoctorMessages,
   extractJson,
+  isTransientAiError,
   normalizeHistory,
   parseCopilotAction,
   projectStarterMessages,
   resolveModel,
+  withAiRetry,
 } from "../src/lib/ai.ts";
 
 const snapshot = {
@@ -131,4 +134,48 @@ test("Auto sends quick questions to the fast model", () => {
     resolveModel("auto", "copilot", `Compare hosting architectures and plan a migration. ${"x".repeat(60)}`),
     "engagera-reason",
   );
+});
+
+test("A Cloudflare 522 from the AI gateway is retried instead of failing", async () => {
+  const gatewayError = Object.assign(new Error("Request failed with status 522"), { status: 522, code: "server_error" });
+  assert.equal(isTransientAiError(gatewayError), true);
+  const delays = [];
+  let calls = 0;
+  const answer = await withAiRetry(async () => {
+    calls += 1;
+    if (calls < 3) throw gatewayError;
+    return "Build failed: missing module @/components/foo.";
+  }, async (ms) => { delays.push(ms); });
+  assert.equal(answer, "Build failed: missing module @/components/foo.");
+  assert.equal(calls, 3);
+  assert.deepEqual(delays, [600, 1200]);
+});
+
+test("A persistent gateway failure becomes one clear message", async () => {
+  const gatewayError = Object.assign(new Error("Request failed with status 522"), { status: 522 });
+  let calls = 0;
+  await assert.rejects(
+    withAiRetry(async () => {
+      calls += 1;
+      throw gatewayError;
+    }, async () => {}),
+    (error) => error instanceof AiUnavailableError
+      && /temporarily unavailable/.test(error.message)
+      && !/522/.test(error.message),
+  );
+  assert.equal(calls, 3);
+});
+
+test("A permanent provider error is not retried", async () => {
+  const invalid = Object.assign(new Error("Request failed with status 400"), { status: 400, code: "invalid_request" });
+  assert.equal(isTransientAiError(invalid), false);
+  let calls = 0;
+  await assert.rejects(
+    withAiRetry(async () => {
+      calls += 1;
+      throw invalid;
+    }, async () => {}),
+    (error) => error === invalid,
+  );
+  assert.equal(calls, 1);
 });
