@@ -19,6 +19,7 @@ export type BillingPlanLimits = {
   storageContainers: number;
   apiKeys: number;
   maxFileSizeBytes: number;
+  storageBytes: number;
 };
 
 export interface BillingPlan {
@@ -62,6 +63,7 @@ export type BillingSummaryUsage = {
   projects: number;
   storageContainers: number;
   apiKeys: number;
+  storageBytes: number;
 };
 
 export type EcosystemProduct = {
@@ -128,6 +130,7 @@ export interface BillingSummary {
   subscription: BillingSubscription | null;
   checkoutConfigured: boolean;
   usage: BillingSummaryUsage;
+  limits: BillingPlanLimits;
   plans: BillingPlan[];
   ecosystem: EcosystemSummary | null;
 }

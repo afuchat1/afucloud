@@ -3,10 +3,12 @@ import {
   apiKeysTable,
   billingSubscriptionsTable,
   db,
+  imagesTable,
   projectsTable,
   storageContainersTable,
 } from "@workspace/db";
 import {
+  AFUCLOUD_PLAN_LIMITS,
   ECOSYSTEM_PRODUCTS,
   FALLBACK_AFUCHAT_PLANS,
   ecosystemPlan,
@@ -34,6 +36,7 @@ export const BILLING_TIERS = {
       storageContainers: 2,
       apiKeys: 3,
       maxFileSizeBytes: 10 * 1024 * 1024,
+      storageBytes: 2 * 1024 * 1024 * 1024,
     },
   },
   pro: {
@@ -46,6 +49,7 @@ export const BILLING_TIERS = {
       storageContainers: 25,
       apiKeys: 50,
       maxFileSizeBytes: 100 * 1024 * 1024,
+      storageBytes: 100 * 1024 * 1024 * 1024,
     },
   },
   business: {
@@ -58,6 +62,7 @@ export const BILLING_TIERS = {
       storageContainers: 100,
       apiKeys: 250,
       maxFileSizeBytes: 250 * 1024 * 1024,
+      storageBytes: 500 * 1024 * 1024 * 1024,
     },
   },
 } as const;
@@ -517,12 +522,17 @@ export async function getBillingSummary(userId: string) {
   // Whop plans stay honoured for existing subscribers; the highest of the two
   // wins so one AfuChat plan never lowers an AfuCloud subscription.
   const currentTier = planKeyForRank(Math.max(tierRank(whopTier), tierRank(ecosystem.subscription?.tier)));
-  const [projects, containers, keyCounts] = await Promise.all([
+  const [projects, containers, keyCounts, storageTotals] = await Promise.all([
     db.select({ id: projectsTable.id }).from(projectsTable).where(eq(projectsTable.userId, userId)),
     db.select({ id: storageContainersTable.id }).from(storageContainersTable)
       .where(eq(storageContainersTable.userId, userId)),
     db.select({ value: count() }).from(apiKeysTable)
       .innerJoin(projectsTable, eq(apiKeysTable.projectId, projectsTable.id))
+      .where(eq(projectsTable.userId, userId)),
+    // Trashed images still occupy storage until the Recycle Bin is emptied,
+    // so every row counts toward the account-wide quota.
+    db.select({ value: sql<number>`coalesce(sum(${imagesTable.size}), 0)` }).from(imagesTable)
+      .innerJoin(projectsTable, eq(imagesTable.projectId, projectsTable.id))
       .where(eq(projectsTable.userId, userId)),
   ]);
 
@@ -534,7 +544,9 @@ export async function getBillingSummary(userId: string) {
       projects: projects.length,
       storageContainers: containers.length,
       apiKeys: Number(keyCounts[0]?.value ?? 0),
+      storageBytes: Number(storageTotals[0]?.value ?? 0),
     },
+    limits: AFUCLOUD_PLAN_LIMITS[currentTier],
     plans: Object.values(BILLING_TIERS),
     ecosystem,
   };

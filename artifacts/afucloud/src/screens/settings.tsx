@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useToast } from '@/hooks/use-toast';
 import { CreditCard, Copy, ExternalLink, RefreshCw, User, Shield, LogOut, Monitor } from 'lucide-react';
+import { formatBytes } from '@/lib/utils';
 import { deviceLabel, signInTime } from '@/lib/device-label';
 import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, prepareDashboardCsrf, type DashboardUser } from '@/lib/auth-session';
 import { customFetch } from '@workspace/api-client-react';
@@ -25,6 +26,7 @@ type BillingPlan = {
     storageContainers: number;
     apiKeys: number;
     maxFileSizeBytes: number;
+    storageBytes: number;
   };
 };
 
@@ -68,7 +70,9 @@ type BillingSummary = {
     projects: number;
     storageContainers: number;
     apiKeys: number;
+    storageBytes: number;
   };
+  limits: BillingPlan['limits'];
   plans: BillingPlan[];
   ecosystem: null | {
     products: { key: string; name: string }[];
@@ -91,6 +95,7 @@ type SignIn = {
 function billingLimitLabel(plan: { limits: BillingPlan['limits'] }): string[] {
   return [
     `${plan.limits.projects} projects`,
+    `${formatBytes(plan.limits.storageBytes)} storage`,
     `${plan.limits.storageContainers} storage containers`,
     `${plan.limits.apiKeys} API keys`,
     `${Math.round(plan.limits.maxFileSizeBytes / 1024 / 1024)} MB max file size`,
@@ -404,7 +409,31 @@ export default function SettingsPage() {
                     <span>{billingQuery.data.usage.projects} projects</span>
                     <span>{billingQuery.data.usage.storageContainers} storage containers</span>
                     <span>{billingQuery.data.usage.apiKeys} API keys</span>
+                    <span className={billingQuery.data.usage.storageBytes >= billingQuery.data.limits.storageBytes ? 'font-medium text-destructive' : ''}>
+                      {formatBytes(billingQuery.data.usage.storageBytes)} of {formatBytes(billingQuery.data.limits.storageBytes)} storage
+                    </span>
                   </div>
+                  {(() => {
+                    const used = billingQuery.data.usage.storageBytes;
+                    const limit = billingQuery.data.limits.storageBytes;
+                    const full = used >= limit;
+                    const percent = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+                    return (
+                      <div className="mt-2">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={`h-full rounded-full ${full ? 'bg-destructive' : 'bg-primary'}`}
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                        <p className={`mt-1 text-xs ${full ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                          {full
+                            ? 'Storage full — uploads are paused on every project until you free space or upgrade.'
+                            : `${formatBytes(Math.max(0, limit - used))} left for uploads across all your projects`}
+                        </p>
+                      </div>
+                    );
+                  })()}
                   {!pendingSubscription && billingQuery.data.currentTier !== 'free' && currentPlan && (
                     <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                       {billingLimitLabel(currentPlan).map(limit => <li key={limit}>{limit}</li>)}

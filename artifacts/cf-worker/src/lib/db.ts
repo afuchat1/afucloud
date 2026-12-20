@@ -331,6 +331,18 @@ export function createDbClient(env: Env) {
         bandwidth: 0,
       };
     },
+    /** Image bytes across every project the account owns, trash included. */
+    async getAccountStorageUsed(userId: string) {
+      const projects = await fetchAllRows<{ id: string }>(
+        `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,
+      );
+      if (projects.length === 0) return 0;
+      const projectIds = projects.map(project => project.id).join(",");
+      const images = await fetchAllRows<{ size: number | null }>(
+        `/images?project_id=in.(${projectIds})&select=size`,
+      );
+      return images.reduce((sum, image) => sum + (image.size ?? 0), 0);
+    },
     async getImageUploadEvents(userId: string, projectIds: string[], since: Date) {
       if (projectIds.length === 0) return [] as Array<{ created_at: string }>;
 

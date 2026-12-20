@@ -1116,7 +1116,15 @@ export const GetBillingSummaryResponse = zod.object({
   "usage": zod.object({
   "projects": zod.number(),
   "storageContainers": zod.number(),
-  "apiKeys": zod.number()
+  "apiKeys": zod.number(),
+  "storageBytes": zod.number()
+}),
+  "limits": zod.object({
+  "projects": zod.number(),
+  "storageContainers": zod.number(),
+  "apiKeys": zod.number(),
+  "maxFileSizeBytes": zod.number(),
+  "storageBytes": zod.number()
 }),
   "plans": zod.array(zod.object({
   "key": zod.enum(['free', 'pro', 'business']),
@@ -1127,7 +1135,8 @@ export const GetBillingSummaryResponse = zod.object({
   "projects": zod.number(),
   "storageContainers": zod.number(),
   "apiKeys": zod.number(),
-  "maxFileSizeBytes": zod.number()
+  "maxFileSizeBytes": zod.number(),
+  "storageBytes": zod.number()
 })
 })),
   "ecosystem": zod.union([zod.object({
@@ -1149,7 +1158,8 @@ export const GetBillingSummaryResponse = zod.object({
   "projects": zod.number(),
   "storageContainers": zod.number(),
   "apiKeys": zod.number(),
-  "maxFileSizeBytes": zod.number()
+  "maxFileSizeBytes": zod.number(),
+  "storageBytes": zod.number()
 }),
   "products": zod.array(zod.string())
 })),
@@ -1185,7 +1195,15 @@ export const SyncBillingSubscriptionResponse = zod.object({
   "usage": zod.object({
   "projects": zod.number(),
   "storageContainers": zod.number(),
-  "apiKeys": zod.number()
+  "apiKeys": zod.number(),
+  "storageBytes": zod.number()
+}),
+  "limits": zod.object({
+  "projects": zod.number(),
+  "storageContainers": zod.number(),
+  "apiKeys": zod.number(),
+  "maxFileSizeBytes": zod.number(),
+  "storageBytes": zod.number()
 }),
   "plans": zod.array(zod.object({
   "key": zod.enum(['free', 'pro', 'business']),
@@ -1196,7 +1214,8 @@ export const SyncBillingSubscriptionResponse = zod.object({
   "projects": zod.number(),
   "storageContainers": zod.number(),
   "apiKeys": zod.number(),
-  "maxFileSizeBytes": zod.number()
+  "maxFileSizeBytes": zod.number(),
+  "storageBytes": zod.number()
 })
 })),
   "ecosystem": zod.union([zod.object({
@@ -1218,7 +1237,8 @@ export const SyncBillingSubscriptionResponse = zod.object({
   "projects": zod.number(),
   "storageContainers": zod.number(),
   "apiKeys": zod.number(),
-  "maxFileSizeBytes": zod.number()
+  "maxFileSizeBytes": zod.number(),
+  "storageBytes": zod.number()
 }),
   "products": zod.array(zod.string())
 })),

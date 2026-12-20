@@ -45,7 +45,7 @@ const plans = [
     period: 'forever',
     trial: null,
     description: 'For trying AfuCloud and small projects.',
-    features: ['2 projects', '2 storage containers', '3 API keys', '10 MB max file size'],
+    features: ['2 projects', '2 GB storage', '2 storage containers', '3 API keys', '10 MB max file size'],
     cta: 'Get started',
   },
   {
@@ -55,7 +55,7 @@ const plans = [
     period: '/30 days',
     trial: null,
     description: 'Essential premium features for casual users.',
-    features: ['All AfuChat Standard features', '5 hosting projects', '10 storage containers', '25 API keys', '50 MB max file size'],
+    features: ['All AfuChat Standard features', '5 hosting projects', '25 GB storage', '10 storage containers', '25 API keys', '50 MB max file size'],
     cta: 'Upgrade in AfuChat',
   },
   {
@@ -65,7 +65,7 @@ const plans = [
     period: '/30 days',
     trial: null,
     description: 'Enhanced features for active creators.',
-    features: ['All AfuChat Pro features', '15 hosting projects', '30 storage containers', '75 API keys', '100 MB max file size'],
+    features: ['All AfuChat Pro features', '15 hosting projects', '100 GB storage', '30 storage containers', '75 API keys', '100 MB max file size'],
     cta: 'Upgrade in AfuChat',
     highlight: true,
   },
@@ -76,7 +76,7 @@ const plans = [
     period: '/year',
     trial: null,
     description: 'Ultimate access with all premium features.',
-    features: ['All AfuChat Platinum features', '50 hosting projects', '100 storage containers', '250 API keys', '250 MB max file size'],
+    features: ['All AfuChat Platinum features', '50 hosting projects', '500 GB storage', '100 storage containers', '250 API keys', '250 MB max file size'],
     cta: 'Upgrade in AfuChat',
   },
 ];

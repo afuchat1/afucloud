@@ -25,6 +25,7 @@ export const BILLING_TIERS = {
       storageContainers: 2,
       apiKeys: 3,
       maxFileSizeBytes: 10 * 1024 * 1024,
+      storageBytes: 2 * 1024 * 1024 * 1024,
     },
   },
   pro: {
@@ -37,6 +38,7 @@ export const BILLING_TIERS = {
       storageContainers: 25,
       apiKeys: 50,
       maxFileSizeBytes: 100 * 1024 * 1024,
+      storageBytes: 100 * 1024 * 1024 * 1024,
     },
   },
   business: {
@@ -49,6 +51,7 @@ export const BILLING_TIERS = {
       storageContainers: 100,
       apiKeys: 250,
       maxFileSizeBytes: 250 * 1024 * 1024,
+      storageBytes: 500 * 1024 * 1024 * 1024,
     },
   },
 } as const;

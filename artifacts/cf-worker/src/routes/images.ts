@@ -5,6 +5,7 @@ import { requireAuth, requireProjectAuth } from "../middleware/auth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject } from "../lib/storage";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError, getEntitlements } from "../lib/billing";
+import { formatStorageSize } from "../lib/ecosystem-plans";
 
 const images = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -36,6 +37,29 @@ function toApiImage(img: any, env: Env) {
 async function assertProjectOwner(db: ReturnType<typeof createDbClient>, projectId: string, userId: string): Promise<boolean> {
   const project = await db.getProject(projectId, userId);
   return !!project;
+}
+
+/**
+ * The plan's storage allowance is shared by every project on the account, so a
+ * full account stops uploads everywhere. Returns null when the upload fits.
+ */
+async function storageQuotaError(
+  db: ReturnType<typeof createDbClient>,
+  userId: string,
+  entitlements: Awaited<ReturnType<typeof getEntitlements>>,
+  incomingBytes: number,
+) {
+  const limitBytes = entitlements.tier.limits.storageBytes;
+  const usedBytes = await db.getAccountStorageUsed(userId);
+  const size = Number.isFinite(incomingBytes) ? Math.max(0, incomingBytes) : 0;
+  if (usedBytes + size <= limitBytes) return null;
+  return {
+    error: `Your ${entitlements.tier.name} plan includes ${formatStorageSize(limitBytes)} of storage across all projects, and ${formatStorageSize(usedBytes)} is already used. Delete files or upgrade your plan to upload more.`,
+    upgradeRequired: true,
+    tier: entitlements.tierKey,
+    limitBytes,
+    usedBytes,
+  };
 }
 
 // GET /v1/projects/:projectId/images
@@ -101,6 +125,8 @@ images.post("/upload-url", requireAuth, async (c) => {
       tier: entitlements.tierKey,
     }, 413);
   }
+  const quotaError = await storageQuotaError(db, c.get("userId"), entitlements, Number(size) || 0);
+  if (quotaError) return c.json(quotaError, 403);
   const ext = filename.split(".").pop()?.toLowerCase() ?? "jpg";
   const imageId = crypto.randomUUID();
   const key = buildStorageKey(c.get("userId"), projectId, imageId, ext);
@@ -136,6 +162,12 @@ images.post("/confirm-upload", requireAuth, async (c) => {
       limitBytes: entitlements.tier.limits.maxFileSizeBytes,
       tier: entitlements.tierKey,
     }, 413);
+  }
+  const quotaError = await storageQuotaError(db, c.get("userId"), entitlements, uploadedObject.size - (image.size ?? 0));
+  if (quotaError) {
+    await deleteObject(image.storage_key, c.env);
+    await db.hardDeleteImage(image.id);
+    return c.json(quotaError, 403);
   }
   const updates: Record<string, unknown> = {};
   if (width != null) updates.width = width;

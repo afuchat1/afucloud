@@ -46,6 +46,13 @@ interface UploadItem {
 
 type Tab = 'images' | 'trash';
 
+/** Account-wide storage allowance, shared by every project on the plan. */
+interface StorageBilling {
+  currentTier: string;
+  usage: { storageBytes: number };
+  limits: { storageBytes: number; maxFileSizeBytes: number };
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const ALLOWED_TYPES = [
@@ -155,6 +162,15 @@ export default function ProjectDetailPage() {
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: project, isLoading: projectLoading } = useGetProject(projectId);
   const { data: stats } = useGetProjectStats(projectId);
+  const { data: billing } = useQuery<StorageBilling>({
+    queryKey: ['billing', 'subscription'],
+    queryFn: async () => {
+      const res = await customFetchResponse(`${API_BASE}/v1/billing`, { headers: authHeaders() });
+      if (!res.ok) throw new Error('Failed to load storage usage');
+      return res.json();
+    },
+    retry: false,
+  });
   const { data: imagesData, isLoading: imagesLoading } = useListImages(projectId, {
     search: search || undefined,
     limit: 200,
@@ -189,6 +205,10 @@ export default function ProjectDetailPage() {
 
   const trashImages = trashData?.images ?? [];
   const pendingUploads = uploadQueue.filter(it => it.status !== 'done').length;
+  const storageUsed = billing?.usage.storageBytes ?? stats?.storageUsed ?? 0;
+  const storageLimit = billing?.limits.storageBytes ?? 0;
+  const storageFull = storageLimit > 0 && storageUsed >= storageLimit;
+  const storagePercent = storageLimit > 0 ? Math.min(100, Math.round((storageUsed / storageLimit) * 100)) : 0;
   const groupedImages = useMemo(() => groupImagesByMonth<Image>(filteredImages), [filteredImages]);
 
   // ── Sync detail dialog state when selectedImage changes ───────────────────
@@ -253,6 +273,7 @@ export default function ProjectDetailPage() {
       await queryClient.invalidateQueries({ queryKey: getListImagesQueryKey(projectId) });
       updateQueueItem(item.id, { status: 'done', progress: 100 });
       queryClient.invalidateQueries({ queryKey: getGetProjectStatsQueryKey(projectId) });
+      queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
       } catch (err) {
         updateQueueItem(item.id, { status: 'error', error: err instanceof Error ? err.message : 'Upload failed' });
       }
@@ -260,6 +281,14 @@ export default function ProjectDetailPage() {
   }, [projectId, queryClient, updateQueueItem]);
 
   const addFiles = useCallback(async (files: File[] | FileList) => {
+    if (storageFull) {
+      toast({
+        title: 'Storage full',
+        description: 'Your plan\'s storage is used up across all projects. Delete files or upgrade to upload more.',
+        variant: 'destructive',
+      });
+      return;
+    }
     const fileArr = Array.from(files).filter(f => ALLOWED_TYPES.includes(f.type) || f.type.startsWith('image/'));
     if (fileArr.length === 0) {
       toast({ title: 'Unsupported format', description: 'Please upload image files', variant: 'destructive' });
@@ -291,7 +320,7 @@ export default function ProjectDetailPage() {
       });
     }
     newItems.filter(item => !item.broken).forEach(item => uploadFile(item));
-  }, [uploadFile, toast]);
+  }, [uploadFile, toast, storageFull]);
 
   const retryUpload = useCallback((item: UploadItem) => { if (!item.broken) uploadFile(item); }, [uploadFile]);
   const dismissDoneItems = () => setUploadQueue(prev => prev.filter(it => it.status !== 'done'));
@@ -418,6 +447,7 @@ export default function ProjectDetailPage() {
       const res = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/${imageId}/permanent`, { method: 'DELETE', headers: authHeaders() });
       if (res.ok) {
         queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
+        queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
         toast({ title: 'Permanently deleted' });
       } else {
         const data = await res.json().catch(() => ({}));
@@ -435,6 +465,7 @@ export default function ProjectDetailPage() {
       if (res.ok) {
         const data = await res.json();
         queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
+        queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
         toast({ title: 'Recycle Bin emptied', description: `${data.count} images permanently deleted` });
       } else toast({ title: 'Failed to empty Recycle Bin', variant: 'destructive' });
     } catch { toast({ title: 'Failed to empty Recycle Bin', description: 'Network error', variant: 'destructive' }); }
@@ -530,6 +561,26 @@ export default function ProjectDetailPage() {
             <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4" />{stats?.favoriteImages ?? 0} favorites</span>
             <span className="inline-flex items-center gap-1.5"><BarChart3 className="h-4 w-4" />{stats?.apiRequests ?? 0} requests</span>
           </div>
+          {storageLimit > 0 && (
+            <div className="max-w-xs space-y-1.5 pt-1">
+              <div className="flex items-center justify-between gap-3">
+                <span className={cn('inline-flex items-center gap-1.5 text-sm', storageFull ? 'font-medium text-destructive' : 'text-muted-foreground')}>
+                  <HardDrive className="h-4 w-4" />
+                  {formatBytes(storageUsed)} of {formatBytes(storageLimit)} storage
+                </span>
+                <span className={cn('text-sm font-semibold', storageFull ? 'text-destructive' : 'text-muted-foreground')}>
+                  {storageFull ? 'Full' : `${storagePercent}%`}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn('h-full rounded-full transition-all', storageFull ? 'bg-destructive' : 'bg-primary')}
+                  style={{ width: `${storagePercent}%` }}
+                />
+              </div>
+              <p className="text-sm text-muted-foreground">Shared by all your projects on this plan</p>
+            </div>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Link href={`/projects/${projectId}/analytics`}>
@@ -569,6 +620,11 @@ export default function ProjectDetailPage() {
       {/* ── IMAGES TAB ───────────────────────────────────────────────────────── */}
       {activeTab === 'images' && (
         <>
+          {storageFull && (
+            <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              Storage full — uploads are paused on all your projects. Delete images or upgrade your plan to free space.
+            </p>
+          )}
           {/* Toolbar */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
@@ -590,7 +646,12 @@ export default function ProjectDetailPage() {
               >
                 <Layers className="h-4 w-4" />
               </Button>
-              <Button onClick={() => fileInputRef.current?.click()} className="h-10 shrink-0 gap-2 px-4">
+              <Button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={storageFull}
+                title={storageFull ? 'Storage full — delete files or upgrade your plan' : undefined}
+                className="h-10 shrink-0 gap-2 px-4"
+              >
                 <Upload className="h-4 w-4" />
                 <span className="hidden sm:inline">Upload</span>
               </Button>
