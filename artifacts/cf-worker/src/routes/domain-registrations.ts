@@ -43,6 +43,34 @@ function normalizeDomain(input: unknown): string {
   return value;
 }
 
+const REGISTRANT_PROFILE_ERROR =
+  "Your AfuCloud account is missing the legal contact details the registrar requires. Add a full name, a phone number written as +256.700000000, and your postal address to your profile, then try again.";
+
+/** The legal registrant of every purchase is the signed-in account itself. */
+function registrantFromProfile(profile: Record<string, any> | null | undefined) {
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  return {
+    email: text(profile?.email),
+    phone: text(profile?.phone),
+    name: text(profile?.name) || text(profile?.full_name),
+    organization: text(profile?.company),
+    street: text(profile?.address_street),
+    city: text(profile?.address_city),
+    state: text(profile?.address_state),
+    postalCode: text(profile?.address_postal_code),
+    countryCode: text(profile?.address_country),
+  };
+}
+
+/**
+ * Reads the registrant from the account profile, so a purchase always files the
+ * person's own details and a client cannot supply someone else's.
+ */
+async function accountRegistrant(db: ReturnType<typeof createDbClient>, userId: string) {
+  const profile = await db.getUserById(userId).catch(() => null);
+  return normalizeRegistrant(registrantFromProfile(profile));
+}
+
 function markupPercent(env: Env): number {
   const configured = Number(env.DOMAIN_REGISTRATION_MARKUP_PERCENT ?? DEFAULT_MARKUP_PERCENT);
   return Number.isFinite(configured) && configured >= 0 && configured <= 100
@@ -645,12 +673,10 @@ registrations.post("/cart-checkout", async (c) => {
   if (hostnames.length > MAX_CART_DOMAINS) {
     return c.json({ error: `Buy up to ${MAX_CART_DOMAINS} domains at a time.` }, 400);
   }
-  const registrant = normalizeRegistrant(body.registrant);
-  if (!registrant) {
-    return c.json({ error: "Complete valid legal registrant details before checkout." }, 400);
-  }
-
   const db = createDbClient(c.env);
+  if (!(await accountRegistrant(db, c.get("userId")))) {
+    return c.json({ error: REGISTRANT_PROFILE_ERROR }, 422);
+  }
   const years = Number(body.registrationYears);
   const created: any[] = [];
   try {
@@ -833,12 +859,11 @@ registrations.get("/orders/:orderId", async (c) => {
 
 registrations.post("/orders/:orderId/register", async (c) => {
   const body = await c.req.json().catch(() => ({})) as { registrant?: unknown; contactExtensions?: unknown };
-  const registrant = normalizeRegistrant(body.registrant);
-  if (!registrant) {
-    return c.json({ error: "Enter valid legal contact details, including an email, phone, and postal address." }, 400);
-  }
-
   const db = createDbClient(c.env);
+  const registrant = await accountRegistrant(db, c.get("userId"));
+  if (!registrant) {
+    return c.json({ error: REGISTRANT_PROFILE_ERROR }, 422);
+  }
   let claimedOrderId: string | null = null;
   try {
     let order = await db.getDomainRegistrationOrder(c.req.param("orderId"), c.get("userId"));

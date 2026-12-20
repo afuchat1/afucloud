@@ -66,6 +66,39 @@ export const emptyCartRegistrant: CartRegistrant = {
   email: '', phone: '', name: '', organization: '', street: '', city: '', state: '', postalCode: '', countryCode: '',
 };
 
+export type RegistrantField = {
+  key: keyof CartRegistrant;
+  label: string;
+  placeholder: string;
+  type?: string;
+};
+
+const REGISTRANT_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Cloudflare writes a phone as a calling code, a dot, then the national number.
+const REGISTRANT_PHONE = /^\+[1-9]\d{0,2}\.\d{4,14}$/;
+
+/**
+ * The account details the registrar still needs. The purchase files the signed-in
+ * profile, so only these fields are ever asked for, and only when they are absent.
+ */
+export function missingRegistrantFields(person: CartRegistrant): RegistrantField[] {
+  const missing: RegistrantField[] = [];
+  if (!person.name.trim()) missing.push({ key: 'name', label: 'Full legal name', placeholder: 'Jane Doe' });
+  if (!REGISTRANT_EMAIL.test(person.email.trim())) {
+    missing.push({ key: 'email', label: 'Email', placeholder: 'name@example.com', type: 'email' });
+  }
+  if (!REGISTRANT_PHONE.test(person.phone.trim())) {
+    missing.push({ key: 'phone', label: 'Phone', placeholder: '+256.700000000', type: 'tel' });
+  }
+  if (!person.street.trim()) missing.push({ key: 'street', label: 'Street address', placeholder: '1 Main Street' });
+  if (!person.city.trim()) missing.push({ key: 'city', label: 'City', placeholder: 'Kampala' });
+  if (!person.postalCode.trim()) missing.push({ key: 'postalCode', label: 'Postal code', placeholder: '00000' });
+  if (!/^[A-Za-z]{2}$/.test(person.countryCode.trim())) {
+    missing.push({ key: 'countryCode', label: 'Country code', placeholder: 'UG' });
+  }
+  return missing;
+}
+
 const CART_REGISTRANT_PREFIX = 'afucloud:domain-cart:';
 const CART_REGISTRANT_TTL_MS = 30 * 60 * 1000;
 

@@ -15,7 +15,8 @@ import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import {
-  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, saveCartRegistrant, type CartRegistrant,
+  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, missingRegistrantFields, saveCartRegistrant,
+  type CartRegistrant,
 } from '@/lib/domain-cart';
 import { Link } from '@/lib/navigation';
 import { formatDate } from '@/lib/utils';
@@ -74,18 +75,6 @@ function availabilityLabel(result: SearchResult) {
   if (result.availabilityStatus === 'unknown') return 'Check again';
   return 'Unavailable';
 }
-
-const registrantFields: Array<{ key: keyof CartRegistrant; label: string; placeholder: string; type?: string }> = [
-  { key: 'name', label: 'Full legal name', placeholder: 'Jane Doe' },
-  { key: 'organization', label: 'Organization (optional)', placeholder: '' },
-  { key: 'email', label: 'Email', placeholder: 'name@example.com', type: 'email' },
-  { key: 'phone', label: 'Phone', placeholder: '+1.5555555555', type: 'tel' },
-  { key: 'street', label: 'Street address', placeholder: '1 Main Street' },
-  { key: 'city', label: 'City', placeholder: 'Springfield' },
-  { key: 'state', label: 'State / region', placeholder: 'IL' },
-  { key: 'postalCode', label: 'Postal code', placeholder: '62701' },
-  { key: 'countryCode', label: 'Country code', placeholder: 'US' },
-];
 
 export default function DomainsPage() {
   const { toast } = useToast();
@@ -170,6 +159,10 @@ export default function DomainsPage() {
 
   const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
   const orders = ordersQuery.data ?? [];
+  // The purchase files the signed-in account's details, so the dialog shows them
+  // and only asks for whatever the profile is still missing.
+  const registrantMissing = missingRegistrantFields(registrant);
+  const missingKeys = new Set(registrantMissing.map(field => field.key));
 
   const setContact = (key: keyof CartRegistrant, value: string) => {
     setRegistrant(current => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase() : value }));
@@ -205,6 +198,9 @@ export default function DomainsPage() {
     setCheckoutBusy(true);
     setCheckoutError('');
     try {
+      // Any detail filled in here has to reach the profile first: the order files
+      // the account's own registrant details, not the request body.
+      await persistRegistrantToProfile(registrant);
       const response = await jsonFetch<{ groupId: string; purchaseUrl: string }>(
         '/v1/domains/registrations/cart-checkout',
         {
@@ -218,7 +214,6 @@ export default function DomainsPage() {
         },
       );
       const saved = saveCartRegistrant(response.groupId, registrant);
-      await persistRegistrantToProfile(registrant);
       void queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
       if (!saved) {
         toast({
@@ -487,10 +482,10 @@ export default function DomainsPage() {
       <Dialog open={checkoutOpen} onOpenChange={setCheckoutOpen}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Confirm your registrant details</DialogTitle>
+            <DialogTitle>Confirm your account details</DialogTitle>
             <DialogDescription>
-              These legal details are filed with the registrar for every domain in your cart. They come from your
-              AfuCloud profile — correct anything that changed and we save it back.
+              These legal details are filed with the registrar for every domain in your cart. They are the details on
+              your AfuCloud account.
             </DialogDescription>
           </DialogHeader>
 
@@ -504,23 +499,63 @@ export default function DomainsPage() {
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              {registrantFields.map(field => (
-                <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
-                  <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
-                  <Input
-                    id={`cart-${field.key}`}
-                    type={field.type ?? 'text'}
-                    value={registrant[field.key]}
-                    onChange={event => setContact(field.key, event.target.value)}
-                    placeholder={field.placeholder}
-                    maxLength={120}
-                    className="mt-1"
-                    required={field.key !== 'organization'}
-                  />
+            {profileQuery.isLoading ? (
+              <p className="text-sm text-muted-foreground">Loading your account details…</p>
+            ) : (
+              <>
+                <div
+                  data-testid="cart-registrant-summary"
+                  className="space-y-1 rounded-lg border border-border px-3 py-2 text-sm"
+                >
+                  {!missingKeys.has('name') && <p className="font-medium">{registrant.name}</p>}
+                  {!missingKeys.has('email') && (
+                    <p className="break-all text-xs text-muted-foreground">{registrant.email}</p>
+                  )}
+                  {!missingKeys.has('phone') && <p className="text-xs text-muted-foreground">{registrant.phone}</p>}
+                  {registrant.organization && (
+                    <p className="text-xs text-muted-foreground">{registrant.organization}</p>
+                  )}
+                  {!missingKeys.has('street') && !missingKeys.has('city') &&
+                    !missingKeys.has('postalCode') && !missingKeys.has('countryCode') && (
+                    <p className="text-xs text-muted-foreground">
+                      {[
+                        registrant.street,
+                        registrant.city,
+                        registrant.state,
+                        registrant.postalCode,
+                        registrant.countryCode,
+                      ].filter(Boolean).join(', ')}
+                    </p>
+                  )}
                 </div>
-              ))}
-            </div>
+
+                {registrantMissing.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      Your account is missing some of the legal details the registrar needs. Add them once — they are
+                      saved to your profile and reused for every purchase.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {registrantMissing.map(field => (
+                        <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
+                          <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
+                          <Input
+                            id={`cart-${field.key}`}
+                            type={field.type ?? 'text'}
+                            value={registrant[field.key]}
+                            onChange={event => setContact(field.key, event.target.value)}
+                            placeholder={field.placeholder}
+                            maxLength={120}
+                            className="mt-1"
+                            required
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
 
             <label className="flex items-start gap-2 text-xs text-muted-foreground">
               <input
@@ -546,7 +581,11 @@ export default function DomainsPage() {
               <Button type="button" variant="outline" onClick={() => setCheckoutOpen(false)} disabled={checkoutBusy}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!acceptedTerms || checkoutBusy} data-testid="button-pay-domain-cart">
+              <Button
+                type="submit"
+                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading}
+                data-testid="button-pay-domain-cart"
+              >
                 {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Pay {formatMoney(cartTotal, 'USD')}
               </Button>
