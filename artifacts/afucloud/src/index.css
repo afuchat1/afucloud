@@ -134,7 +134,7 @@
   --app-font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
   --app-font-serif: Georgia, serif;
   --app-font-mono: 'JetBrains Mono', 'Consolas', monospace;
-  --app-font-display: 'Satoshi', var(--app-font-sans);
+  --app-font-display: 'Geist', var(--app-font-sans);
   
   --radius: 0.25rem;
   --shadow-2xs: 0px 0px 0px 0px transparent;
@@ -251,12 +251,15 @@
   body {
     @apply font-sans antialiased bg-background text-foreground;
     letter-spacing: var(--tracking-normal);
+    font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
   }
   
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--app-font-display);
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
   }
 }
 
@@ -344,5 +347,33 @@
       opacity: 1;
       transform: translateY(0);
     }
+  }
+}
+
+/*
+ * Readable type floor: the product never renders copy smaller than 13px.
+ * Screens, tables and the hosting console all use arbitrary pixel sizes, so the
+ * floor is raised once here instead of editing every component. 12px and 13px
+ * copy move up a step too, so small print stays rich and legible next to body
+ * text. Everything at 14px and above keeps its designed size.
+ */
+@layer utilities {
+  .text-\[9px\],
+  .text-\[10px\],
+  .text-\[10\.5px\],
+  .text-\[11px\],
+  .text-xs {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+  }
+
+  .text-\[12px\] {
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+
+  .text-\[13px\] {
+    font-size: 0.9375rem;
+    line-height: 1.5;
   }
 }

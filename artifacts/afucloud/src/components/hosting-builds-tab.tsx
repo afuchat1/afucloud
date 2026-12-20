@@ -321,7 +321,7 @@ export function HostingBuildsTab({
                       {logs.map((log, index) => (
                         <p
                           key={`${log.sequence}-${index}`}
-                          className={`grid grid-cols-[1.5rem_3.5rem_minmax(0,1fr)] items-baseline gap-x-2 ${
+                          className={`grid grid-cols-[1.75rem_4.75rem_minmax(0,1fr)] items-baseline gap-x-2 ${
                             log.level === 'error' ? 'text-[#E5484D]' : undefined
                           }`}
                         >
