@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/router';
 import { ArrowLeft, Menu } from 'lucide-react';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
+import { AppBackdrop } from '@/components/app-backdrop';
 import { Sidebar } from '@/components/sidebar';
 import { AiCopilot } from '@/components/ai-copilot';
 import { appPageTitle, appParentPath, isTopLevelPath } from '@/lib/app-navigation';
@@ -21,10 +22,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-[100dvh] bg-background">
+    <div className="relative isolate flex min-h-[100dvh] bg-background">
+      <AppBackdrop />
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="min-w-0 flex-1 overflow-x-hidden lg:pl-60 min-h-[100dvh]">
-        <header className="lg:hidden sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b border-border bg-background/95 backdrop-blur px-3">
+      <main className="relative z-10 min-w-0 flex-1 overflow-x-hidden lg:pl-60 min-h-[100dvh]">
+        <header className="lg:hidden sticky top-0 z-30 flex h-14 items-center gap-1.5 border-b border-border/70 bg-background/70 backdrop-blur-xl px-3">
           {nested && (
             <button
               onClick={goBack}

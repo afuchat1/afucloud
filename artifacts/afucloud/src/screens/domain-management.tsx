@@ -187,7 +187,7 @@ export default function DomainManagementPage() {
         <span className="text-muted-foreground">DNS and hostnames for domains you already own.</span>
       </div>
 
-      <section className="overflow-hidden rounded-xl border border-card-border bg-card" data-testid="cloudflare-connection">
+      <section className="overflow-hidden rounded-xl border border-card-border/80 bg-card/80 backdrop-blur-md" data-testid="cloudflare-connection">
         <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
           <div className="flex items-start gap-4">
             <div aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F38020]/10 text-[#F38020]">
@@ -230,10 +230,10 @@ export default function DomainManagementPage() {
 
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2">
-          {[1, 2].map(item => <div key={item} className="h-36 animate-pulse rounded-lg border border-card-border bg-card" />)}
+          {[1, 2].map(item => <div key={item} className="h-36 animate-pulse rounded-lg border border-card-border/80 bg-card/80 backdrop-blur-md" />)}
         </div>
       ) : domains.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card px-6 py-16 text-center">
+        <div className="rounded-lg border border-dashed border-border bg-card/80 px-6 py-16 text-center backdrop-blur-md">
           <Globe2 className="mx-auto h-10 w-10 text-muted-foreground/40" />
           <h2 className="mt-4 font-semibold">No domains connected</h2>
           <p className="mt-1 text-sm text-muted-foreground">Add a root domain to use it with CDN and future AfuCloud services.</p>
@@ -242,7 +242,7 @@ export default function DomainManagementPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {domains.map(domain => (
-            <div key={domain.id} className="rounded-lg border border-card-border bg-card p-5">
+            <div key={domain.id} className="rounded-lg border border-card-border/80 bg-card/80 p-5 backdrop-blur-md">
               <div className="flex min-w-0 items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><Globe2 className="h-5 w-5 text-primary" /></div>

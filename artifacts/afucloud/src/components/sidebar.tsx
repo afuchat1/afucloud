@@ -228,7 +228,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   return (
     <>
       {/* ── Desktop sidebar (always visible ≥ lg) ── */}
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-60 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-60 flex-col border-r border-sidebar-border/80 bg-sidebar/80 backdrop-blur-xl lg:flex">
         <SidebarContent />
       </aside>
 
@@ -243,7 +243,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
       />
       <aside
         className={cn(
-          'fixed left-0 top-0 z-50 h-screen w-64 border-r border-sidebar-border bg-sidebar transition-transform duration-250 ease-in-out lg:hidden',
+          'fixed left-0 top-0 z-50 h-screen w-64 border-r border-sidebar-border/80 bg-sidebar/90 backdrop-blur-xl transition-transform duration-250 ease-in-out lg:hidden',
           open ? 'translate-x-0' : '-translate-x-full',
         )}
       >
