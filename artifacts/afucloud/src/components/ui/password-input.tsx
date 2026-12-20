@@ -12,6 +12,9 @@ export function PasswordInput({ className, disabled, id, ...props }: PasswordInp
   return (
     <div className="relative">
       <Input
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         {...props}
         id={id}
         type={isVisible ? 'text' : 'password'}
