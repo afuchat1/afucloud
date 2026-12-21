@@ -53,8 +53,8 @@ async function shortHash(value: string): Promise<string> {
 }
 
 /**
- * Records the sign-in address in AfuCloud's own history and, the first time an
- * address is seen for an account, queues an AfuCloud security email.
+ * Records the sign-in address in AfuCloud's own history and, the first time a
+ * device is seen for an account, queues an AfuCloud security email.
  *
  * The history lives in AfuCloud's schema, so a sign-in on another Afu product
  * neither suppresses an AfuCloud alert nor triggers one on AfuCloud's behalf.
@@ -68,7 +68,11 @@ async function recordAfuCloudSignIn(
   notify: boolean,
 ): Promise<void> {
   if (!ip) return;
-  const firstSeen = await db.recordLoginIp({
+  // The alert follows the device, not the address: a phone on a mobile network
+  // gets a new address every few minutes, and alerting per address mailed the
+  // owner on every sign-in they made themselves.
+  const knownDevice = await db.hasLoginDevice(user.user_id, userAgent);
+  await db.recordLoginIp({
     user_id: user.user_id,
     ip,
     user_agent: userAgent,
@@ -76,13 +80,14 @@ async function recordAfuCloudSignIn(
     location_country: location?.country ?? null,
     location_country_code: location?.countryCode ?? null,
   });
-  if (!firstSeen || !notify) return;
+  // A device that signed in before only refreshes the history.
+  if (knownDevice || !notify) return;
 
   const recipientEmail = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
   if (!user.email_verified || !recipientEmail) return;
 
   await db.enqueueEmailOutbox({
-    event_key: `new-login-ip:${user.user_id}:${await shortHash(ip)}`,
+    event_key: `new-login-device:${user.user_id}:${await shortHash(userAgent ?? ip)}`,
     user_id: user.user_id,
     recipient_email: recipientEmail,
     recipient_name: user.name ?? user.full_name ?? null,
