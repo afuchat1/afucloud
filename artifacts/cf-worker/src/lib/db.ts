@@ -209,6 +209,22 @@ export function createDbClient(env: Env) {
     },
 
     // ── Sign-in IP history ──────────────────────────────────────────────────
+    /**
+     * Whether this device has already signed in to the account. A device is its
+     * user-agent: a phone's address changes on a mobile network every few
+     * minutes, so an address cannot tell two sign-ins apart.
+     */
+    async hasLoginDevice(userId: string, userAgent: string | null) {
+      const device = userAgent === null
+        ? "user_agent=is.null"
+        : `user_agent=eq.${encodeURIComponent(userAgent)}`;
+      const r = await request(
+        `/login_ips?user_id=eq.${encodeURIComponent(userId)}&${device}&select=id&limit=1`,
+      );
+      if (!r.ok) throw new Error(`Sign-in device lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows.length > 0;
+    },
     async recordLoginIp(data: {
       user_id: string;
       ip: string;
@@ -1017,9 +1033,17 @@ export function createDbClient(env: Env) {
       const r = await request(`/github_installations?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&active=eq.true&limit=1`);
       return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
     },
-    async getGithubInstallationByInstallationId(installationId: string) {
-      const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&limit=1`);
+    async getGithubInstallationByInstallationId(installationId: string, organizationId: string) {
+      const r = await request(
+        `/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`,
+      );
       return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
+    },
+    // The same installation can be linked by several organizations, so a
+    // webhook delivery has to act on every organization's row.
+    async getGithubInstallationRowsByInstallationId(installationId: string) {
+      const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&order=created_at.asc`);
+      return checkedRows<any>(r, "GitHub installation lookup");
     },
     async createGithubInstallation(data: Record<string, unknown>) {
       const r = await request("/github_installations", "POST", data, { Prefer: "return=representation" });

@@ -114,8 +114,8 @@ function isCurrentSessionRow(
 }
 
 /**
- * Records the sign-in address in AfuCloud's own history and, the first time an
- * address is seen for an account, queues an AfuCloud security email.
+ * Records the sign-in address in AfuCloud's own history and, the first time a
+ * device is seen for an account, queues an AfuCloud security email.
  *
  * The history lives in AfuCloud's schema, so a sign-in on another Afu product
  * neither suppresses an AfuCloud alert nor triggers one on AfuCloud's behalf.
@@ -130,6 +130,17 @@ async function recordAfuCloudSignIn(
   if (!ip) return;
   const userAgent = req.get("user-agent")?.slice(0, 255) ?? null;
   const location = await lookupIpLocation(ip);
+
+  // The alert follows the device, not the address: a phone on a mobile network
+  // gets a new address every few minutes, and alerting per address mailed the
+  // owner on every sign-in they made themselves.
+  const [knownDevice] = await db.select({ id: loginIpsTable.id })
+    .from(loginIpsTable)
+    .where(and(
+      eq(loginIpsTable.userId, authUser.id),
+      sql`${loginIpsTable.userAgent} IS NOT DISTINCT FROM ${userAgent}`,
+    ))
+    .limit(1);
 
   const [firstSeen] = await db.insert(loginIpsTable)
     .values({
@@ -151,15 +162,17 @@ async function recordAfuCloudSignIn(
         eq(loginIpsTable.ip, ip),
         sql`${loginIpsTable.userAgent} IS NOT DISTINCT FROM ${userAgent}`,
       ));
-    return;
   }
+
+  // A device that signed in before only refreshes the history.
+  if (knownDevice) return;
 
   const recipientEmail = (profile.email ?? authUser.email ?? "").trim().toLowerCase();
   if (!options.notify || !profile.emailVerified || !recipientEmail) return;
 
-  const ipKey = crypto.createHash("sha256").update(ip).digest("hex").slice(0, 24);
+  const deviceKey = crypto.createHash("sha256").update(userAgent ?? ip).digest("hex").slice(0, 24);
   await db.insert(emailOutboxTable).values({
-    eventKey: `new-login-ip:${authUser.id}:${ipKey}`,
+    eventKey: `new-login-device:${authUser.id}:${deviceKey}`,
     userId: authUser.id,
     recipientEmail,
     recipientName: profile.name ?? profile.fullName ?? null,

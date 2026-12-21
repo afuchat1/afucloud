@@ -181,16 +181,15 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
       const details = [
         location ? `Location: ${escapeHtml(location)}` : null,
         `Device: ${device}`,
+        `Address: ${ip}`,
         `Time: ${when}`,
       ].filter(Boolean).join(" · ");
       return {
-        subject: "New sign-in to your AfuCloud account",
-        preheader: location
-          ? `AfuCloud saw a sign-in from a new IP address near ${escapeHtml(location)}.`
-          : "AfuCloud saw a sign-in from a new IP address.",
-        title: "New sign-in to AfuCloud",
+        subject: "New device signed in to your AfuCloud account",
+        preheader: "AfuCloud saw a sign-in from a device it has not seen on your account before.",
+        title: "New device signed in",
         paragraphs: [
-          `Your AfuCloud account was signed in to from a new IP address: ${ip}.`,
+          `Your AfuCloud account was signed in to from a device we have not seen before${location ? `, near ${escapeHtml(location)}` : ""}.`,
           `${details}.`,
           "If this was you, no action is needed. If it was not, change your password in Account settings right away.",
         ],

@@ -18,6 +18,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
+import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { customFetchResponse } from '@workspace/api-client-react';
 import { Github, Plus, Rocket } from 'lucide-react';
 import {
@@ -77,8 +78,6 @@ type Repository = {
   defaultBranch: string;
 };
 
-type CloudflareAccount = { id: string; name: string };
-
 const consoleTabs: { key: ConsoleTab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'deployments', label: 'Deployments' },
@@ -100,11 +99,9 @@ export default function HostingPage() {
   const { toast } = useToast();
 
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
   const [installationId, setInstallationId] = useState('');
   const [repositoryId, setRepositoryId] = useState('');
   const [branch, setBranch] = useState('');
-  const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
@@ -140,7 +137,7 @@ export default function HostingPage() {
     queryKey: ['hosting', 'projects'],
     queryFn: () => jsonFetch<HostingProject[]>('/v1/hosting/projects'),
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((project) => isDeploymentActive(project.latestDeployment?.status)) ? 5000 : false,
+      (query.state.data ?? []).some((project) => isDeploymentActive(project.latestDeployment?.status)) ? 5000 : LIVE_REFETCH_MS,
   });
 
   const installations = installationsQuery.data?.installations ?? [];
@@ -152,13 +149,9 @@ export default function HostingPage() {
     enabled: open && Boolean(activeInstallationId),
   });
 
-  const accountsQuery = useQuery({
-    queryKey: ['hosting', 'cloudflare-accounts'],
-    queryFn: () => jsonFetch<CloudflareAccount[]>('/v1/hosting/cloudflare/accounts'),
-    enabled: open,
-  });
-
   const selectedRepository = (repositoriesQuery.data ?? []).find((repo) => repo.id === repositoryId) ?? null;
+  // Sites are named after their repository, so creating one never asks for a name.
+  const siteName = selectedRepository?.name ?? '';
 
   const branchesQuery = useQuery({
     queryKey: ['hosting', 'branches', activeInstallationId, selectedRepository?.fullName],
@@ -168,6 +161,13 @@ export default function HostingPage() {
       ),
     enabled: open && Boolean(activeInstallationId && selectedRepository),
   });
+
+  // GitHub can refuse the branch listing (missing Contents permission on the App).
+  // Keep the repository's default branch selectable so site creation is not blocked.
+  const branchOptions = (branchesQuery.data ?? []).map((item) => item.name);
+  if (branchOptions.length === 0 && selectedRepository) {
+    branchOptions.push(selectedRepository.defaultBranch);
+  }
 
   const connectMutation = useMutation({
     mutationFn: () => jsonFetch<{ authorizationUrl: string }>('/v1/hosting/github/install', { method: 'POST' }),
@@ -179,30 +179,15 @@ export default function HostingPage() {
     },
   });
 
-  const cloudflareReconnectMutation = useMutation({
-    mutationFn: () =>
-      jsonFetch<{ authorizationUrl: string }>('/v1/cloudflare/connect', {
-        method: 'POST',
-        body: JSON.stringify({ returnPath: '/hosting', scope: 'organization' }),
-      }),
-    onSuccess: (data) => {
-      window.location.assign(data.authorizationUrl);
-    },
-    onError: (error: Error) => {
-      toast({ title: 'Cloudflare could not be connected', description: error.message, variant: 'destructive' });
-    },
-  });
-
   const createMutation = useMutation({
     mutationFn: () =>
       jsonFetch<HostingProject>('/v1/hosting/projects', {
         method: 'POST',
         body: JSON.stringify({
-          name,
+          name: siteName,
           installationId: activeInstallationId,
           repositoryId,
           repositoryFullName: selectedRepository?.fullName,
-          providerAccountId: accountId,
           productionBranch: branch,
           rootDirectory,
           framework: 'auto',
@@ -213,10 +198,8 @@ export default function HostingPage() {
       void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
       toast({ title: 'Site created', description: 'The first deployment has been queued.' });
       setOpen(false);
-      setName('');
       setRepositoryId('');
       setBranch('');
-      setAccountId('');
       setRootDirectory('.');
     },
     onError: (error: Error) => {
@@ -261,25 +244,6 @@ export default function HostingPage() {
     });
     void router.replace('/hosting', undefined, { shallow: true });
     void queryClient.invalidateQueries({ queryKey: ['hosting'] });
-  }, [router, queryClient, toast]);
-
-  useEffect(() => {
-    const status = typeof router.query.cloudflare === 'string' ? router.query.cloudflare : null;
-    if (!status) return;
-    if (status === 'connected') {
-      toast({
-        title: 'Cloudflare reconnected',
-        description: 'Pages access is now available. Pick an account to create your site.',
-      });
-      void queryClient.invalidateQueries({ queryKey: ['hosting', 'cloudflare-accounts'] });
-    } else {
-      toast({
-        title: 'Cloudflare connection failed',
-        description: 'Start the connection again and approve the Pages permissions.',
-        variant: 'destructive',
-      });
-    }
-    void router.replace('/hosting', undefined, { shallow: true });
   }, [router, queryClient, toast]);
 
   const handleCreate = (event: React.FormEvent) => {
@@ -480,18 +444,6 @@ export default function HostingPage() {
             <DialogTitle>New site</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleCreate} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="site-name">Site name</Label>
-              <Input
-                id="site-name"
-                placeholder="Marketing site"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                data-testid="input-site-name"
-              />
-            </div>
-
             {installations.length > 1 && (
               <div className="space-y-2">
                 <Label htmlFor="site-installation">GitHub account</Label>
@@ -545,6 +497,11 @@ export default function HostingPage() {
               {repositoriesQuery.error && (
                 <p className="text-xs text-destructive">{(repositoriesQuery.error as Error).message}</p>
               )}
+              {siteName && (
+                <p className="text-xs text-muted-foreground" data-testid="text-site-name">
+                  The site will be named “{siteName}”.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -559,50 +516,14 @@ export default function HostingPage() {
                 data-testid="select-site-branch"
               >
                 <option value="">{branchesQuery.isLoading ? 'Loading branches…' : 'Select a branch'}</option>
-                {(branchesQuery.data ?? []).map((item) => (
-                  <option key={item.name} value={item.name}>
-                    {item.name}
+                {branchOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="site-account">Deploy account</Label>
-              <select
-                id="site-account"
-                value={accountId}
-                onChange={(event) => setAccountId(event.target.value)}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                required
-                disabled={accountsQuery.isLoading || (accountsQuery.data ?? []).length === 0}
-                data-testid="select-site-account"
-              >
-                <option value="">
-                  {accountsQuery.isLoading
-                    ? 'Loading accounts…'
-                    : (accountsQuery.data ?? []).length === 0
-                      ? 'No account available'
-                      : 'Select an account'}
-                </option>
-                {(accountsQuery.data ?? []).map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-              {accountsQuery.error && <p className="text-xs text-destructive">{(accountsQuery.error as Error).message}</p>}
-              {!accountsQuery.isLoading && (accountsQuery.error || (accountsQuery.data ?? []).length === 0) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => cloudflareReconnectMutation.mutate()}
-                  disabled={cloudflareReconnectMutation.isPending}
-                  data-testid="button-reconnect-cloudflare"
-                >
-                  {cloudflareReconnectMutation.isPending ? 'Opening Cloudflare…' : 'Reconnect Cloudflare'}
-                </Button>
+              {branchesQuery.error && (
+                <p className="text-xs text-destructive">{(branchesQuery.error as Error).message}</p>
               )}
             </div>
 

@@ -543,11 +543,11 @@ const isValid = crypto.timingSafeEqual(
             <div className="space-y-3 rounded-lg border border-card-border bg-card p-4 sm:p-6">
               <h2 className="text-base font-semibold">Custom Domains</h2>
               <p className="text-sm text-muted-foreground">
-                Connect a Cloudflare DNS zone for a domain you control, verify DNS ownership, and manage its records. This does not transfer the registration or change nameservers.
+                Add a domain you own and AfuCloud verifies it, manages its records and checks public DNS. Domains registered here are configured in one click, Cloudflare domains can be configured automatically after one authorization, and any other provider needs a single record added by hand.
               </p>
               <ol className="list-inside list-decimal space-y-1 text-sm text-muted-foreground">
-                <li>Connect your Cloudflare account.</li>
-                <li>Add a domain and complete ownership verification.</li>
+                <li>Add your domain — AfuCloud detects where its DNS is hosted.</li>
+                <li>Configure DNS in one click, or copy the record to your provider.</li>
                 <li>Manage records and check public DNS status.</li>
               </ol>
             </div>

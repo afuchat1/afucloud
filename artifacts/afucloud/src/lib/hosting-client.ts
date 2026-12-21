@@ -60,6 +60,11 @@ export function platformSiteUrl(providerProjectName: string): string {
   return `https://preview-${label}.${AFUCLOUD_SITE_DOMAIN}`;
 }
 
+/** Public hostname of a site, e.g. `preview-afunews.afuchat.com`. */
+export function siteHostFor(providerProjectName: string): string {
+  return platformSiteUrl(providerProjectName).replace(/^https?:\/\//, '');
+}
+
 export function siteUrlFor(providerProjectName: string | null | undefined, hasReadyDeployment: boolean): string | null {
   if (!providerProjectName || !hasReadyDeployment) return null;
   return platformSiteUrl(providerProjectName);

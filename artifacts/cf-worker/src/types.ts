@@ -11,6 +11,8 @@ export interface Env {
   CLOUDFLARE_R2_ACCESS_KEY_ID: string;
   API_BASE_URL?: string;
   PUBLIC_SITE_URL?: string;
+  // Base URL of the AfuCloud build runner that builds direct-upload Pages sites.
+  BUILD_RUNNER_URL?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_ENFORCEMENT_ENABLED?: string;
   DASHBOARD_ALLOWED_ORIGINS?: string;
@@ -37,6 +39,9 @@ export interface Env {
   JWT_SECRET: string;
   TURNSTILE_SECRET_KEY?: string;
   CLOUDFLARE_R2_SECRET_ACCESS_KEY: string;
+  // Account-scoped token AfuCloud builds and publishes customer sites with.
+  // Sites live in AfuCloud's own provider account, so no customer token is used.
+  CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
   CLOUDFLARE_OAUTH_STATE_SECRET?: string;
   CLOUDFLARE_TOKEN_ENCRYPTION_KEY?: string;
@@ -46,6 +51,8 @@ export interface Env {
   GITHUB_APP_CLIENT_SECRET?: string;
   GITHUB_WEBHOOK_SECRET?: string;
   HOSTING_ENCRYPTION_KEY?: string;
+  // Shared bearer secret between the API Worker and the AfuCloud build runner.
+  BUILD_RUNNER_TOKEN?: string;
   // Engagera API key (eng_...), used by the Copilot, Deploy Doctor and project starter.
   ENGAGERA_API_KEY?: string;
 

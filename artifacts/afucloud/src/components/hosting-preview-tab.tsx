@@ -4,14 +4,13 @@ import { ExternalLink, Monitor, RotateCw, Smartphone } from 'lucide-react';
 
 type Props = {
   siteUrl: string | null;
-  deploymentUrl: string | null;
   status: string | null;
   onDeploy: () => void;
   deploying: boolean;
 };
 
-export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, deploying }: Props) {
-  const url = siteUrl ?? deploymentUrl;
+export function HostingPreviewTab({ siteUrl, status, onDeploy, deploying }: Props) {
+  const url = siteUrl;
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [reloadKey, setReloadKey] = useState(0);
   const [loaded, setLoaded] = useState(false);

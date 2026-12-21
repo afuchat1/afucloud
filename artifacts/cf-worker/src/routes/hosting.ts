@@ -2,9 +2,9 @@ import { Hono } from "hono";
 import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
-import { getCloudflareOrganizationAccessToken } from "../lib/cloudflare-account-token";
+import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
 import { ensurePlatformHostingTarget, pointHostingDomainAtSite } from "../lib/hosting-dns";
-import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
+import { requestError } from "../lib/hosting-errors";
 import {
   addPagesDomain,
   createPagesDeployment,
@@ -12,12 +12,10 @@ import {
   deletePagesDomain,
   deletePagesProject,
   getPagesDeploymentLogs,
-  listCloudflareAccounts,
   listPagesDomains,
   rollbackPagesDeployment,
   SKIP_DEPENDENCY_INSTALL,
   updatePagesProject,
-  type CloudflareAccount,
   type PagesDeployment,
   type PagesDomain,
   type PagesLog,
@@ -170,35 +168,6 @@ function requireGitHubConfiguration(env: Env): {
   };
 }
 
-function requestError(error: unknown): { status: number; message: string } {
-  if (error instanceof CloudflareRequestError) {
-    if (error.status === 401 || error.status === 403) {
-      return {
-        status: 409,
-        message: "The connected account needs hosting permissions. Reconnect Cloudflare and approve hosting access.",
-      };
-    }
-    if (error.status === 404) {
-      return {
-        status: 409,
-        message: "The site or its GitHub connection was not found. Reconnect the repository and try again.",
-      };
-    }
-    if (error.status === 429 || error.status >= 500) {
-      return { status: 502, message: "AfuCloud hosting is temporarily unavailable. Try again shortly." };
-    }
-    return {
-      status: 422,
-      message: "AfuCloud hosting rejected the request. Check the selected account, repository authorization, and project settings.",
-    };
-  }
-  const message = error instanceof Error ? error.message : "";
-  if (message.includes("not configured")) return { status: 503, message };
-  if (message.includes("Connect a Cloudflare account")) return { status: 409, message };
-  if (message.startsWith("GitHub")) return { status: 502, message };
-  return { status: 502, message: "A hosting provider could not complete the request. Try again shortly." };
-}
-
 async function rateLimit(
   db: DbClient,
   bucket: string,
@@ -331,7 +300,7 @@ async function hostingTargetForProject(
 ): Promise<string> {
   const providerTarget = `${project.provider_project_name}.pages.dev`;
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, env);
+    const token = cloudflareTokenForProject(env);
     return await ensurePlatformHostingTarget(
       token,
       env,
@@ -343,14 +312,12 @@ async function hostingTargetForProject(
   }
 }
 
-async function cloudflareTokenForProject(db: DbClient, organizationId: string, env: Env): Promise<string> {
-  const accessToken = await getCloudflareOrganizationAccessToken(db, organizationId, env);
-  const connection = await db.getOrganizationCloudflareConnection(organizationId);
-  const scopes = Array.isArray(connection?.scopes) ? connection.scopes as string[] : [];
-  if (!scopes.includes("page.write")) {
-    throw new CloudflareRequestError("The connected account needs hosting permissions", 403);
-  }
-  return accessToken;
+/**
+ * Every site is published into AfuCloud's own provider account, so all project
+ * calls use the platform token and no customer account is involved.
+ */
+function cloudflareTokenForProject(env: Env): string {
+  return getCloudflarePlatformAccessToken(env);
 }
 
 async function createDeploymentRow(
@@ -560,13 +527,13 @@ hosting.get("/github/oauth/callback", async c => {
     // existing installation here so the user lands back on the dashboard.
     const userInstallations = await listGitHubUserInstallations(tokenResult.access_token);
     const linkedInstallationIds: string[] = [];
-    let installationOwnedElsewhere = false;
     for (const item of userInstallations) {
       const installationId = String(item.id);
-      const existing = await db.getGithubInstallationByInstallationId(installationId);
+      // Scoped to this organization: an installation another organization has
+      // already linked gets its own row here instead of being refused.
+      const existing = await db.getGithubInstallationByInstallationId(installationId, stateRow.organization_id);
       if (existing) {
-        if (existing.organization_id === stateRow.organization_id) linkedInstallationIds.push(installationId);
-        else installationOwnedElsewhere = true;
+        linkedInstallationIds.push(installationId);
         continue;
       }
       await db.createGithubInstallation({
@@ -591,11 +558,6 @@ hosting.get("/github/oauth/callback", async c => {
       destination.searchParams.set("github", "connected");
       return c.redirect(destination.toString(), 302);
     }
-    if (installationOwnedElsewhere) {
-      destination.searchParams.set("github", "already-linked");
-      return c.redirect(destination.toString(), 302);
-    }
-
     const installationUrl = new URL(`https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new`);
     installationUrl.searchParams.set("state", installState);
     return c.redirect(installationUrl.toString(), 302);
@@ -646,11 +608,7 @@ hosting.get("/github/callback", async c => {
       return c.redirect(destination.toString(), 302);
     }
 
-    const existing = await db.getGithubInstallationByInstallationId(installationId);
-    if (existing && existing.organization_id !== stateRow.organization_id) {
-      destination.searchParams.set("github", "already-linked");
-      return c.redirect(destination.toString(), 302);
-    }
+    const existing = await db.getGithubInstallationByInstallationId(installationId, stateRow.organization_id);
     if (existing) {
       await db.updateGithubInstallation(existing.id, {
         account_login: installation.account.login,
@@ -728,36 +686,25 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     return c.json(branches.map(name => ({ name })));
   } catch (error) {
     const result = requestError(error);
+    console.error("hosting.github.branches.failed", {
+      repository: `${c.req.param("owner")}/${c.req.param("repository")}`,
+      installationId: c.req.param("installationId"),
+      status: result.status,
+      message: result.message,
+    });
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
 });
 
+// Sites are hosted in AfuCloud's own account, so there is nothing for a
+// customer to choose or connect: this reports the one account sites deploy to.
 hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => {
   try {
-    const db = createDbClient(c.env);
-    const organizationId = c.get("organizationId")!;
-    const connection = await db.getOrganizationCloudflareConnection(organizationId);
-    const missingScopes = missingHostingScopes(connection?.scopes);
-    if (connection && missingScopes.length > 0) {
-      return c.json({
-        error: "This connection was authorized before hosting access was added. Reconnect Cloudflare to grant hosting and account access.",
-        reconnectRequired: true,
-        missingScopes,
-      }, 409);
-    }
-    const token = await getCloudflareOrganizationAccessToken(db, organizationId, c.env);
-    const accounts = await listCloudflareAccounts(token);
-    if (accounts.length === 0) {
-      return c.json({
-        error: "No Cloudflare account is available to the connected user. Reconnect Cloudflare and approve account access.",
-        reconnectRequired: true,
-      }, 409);
-    }
-    return c.json(accounts.map((account: CloudflareAccount) => ({
-      id: account.id,
-      name: account.name,
-      type: account.type ?? null,
-    })));
+    return c.json([{
+      id: cloudflarePlatformAccountId(c.env),
+      name: "AfuCloud",
+      type: null,
+    }]);
   } catch (error) {
     const result = requestError(error);
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
@@ -797,7 +744,6 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   const installationId = safeText(input?.installationId, 80);
   const repositoryId = safeText(input?.repositoryId, 30);
   const repositoryFullName = safeText(input?.repositoryFullName, 250);
-  const providerAccountId = safeText(input?.providerAccountId, 32);
   const productionBranch = safeText(input?.productionBranch, 255);
   const rootDirectory = typeof input?.rootDirectory === "string" && isSafeRelativePath(input.rootDirectory)
     ? input.rootDirectory
@@ -815,9 +761,9 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
 
   if (!name || !installationId || !repositoryId || !/^\d+$/.test(repositoryId) ||
       !repositoryFullName || !/^[^/]+\/[^/]+$/.test(repositoryFullName) ||
-      !providerAccountId || !productionBranch || !rootDirectory ||
+      !productionBranch || !rootDirectory ||
       (input?.runtime != null && !runtimeValues.has(input.runtime))) {
-    return c.json({ error: "Project name, authorized repository, Cloudflare account, branch, and a safe root directory are required." }, 400);
+    return c.json({ error: "Project name, authorized repository, branch, and a safe root directory are required." }, 400);
   }
   if ((input?.installCommand != null && !installCommand) || (input?.buildCommand != null && !buildCommand)) {
     return c.json({ error: "Build commands must be 300 characters or fewer." }, 400);
@@ -839,6 +785,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   let providerCreated = false;
   let savedProjectId: string | null = null;
   let accessToken: string | null = null;
+  let providerAccountId: string | null = null;
   try {
     const installation = await db.getGithubInstallation(installationId, organizationId);
     if (!installation) return c.json({ error: "GitHub installation not found. Connect the account that owns this repository." }, 404);
@@ -854,11 +801,9 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       return c.json({ error: "Select a branch that exists in the connected repository." }, 400);
     }
 
-    const accounts = await listCloudflareAccounts(await getCloudflareOrganizationAccessToken(db, organizationId, c.env));
-    if (!accounts.some(account => account.id === providerAccountId)) {
-      return c.json({ error: "Select a Cloudflare account available to this organization's connection." }, 403);
-    }
-    accessToken = await cloudflareTokenForProject(db, organizationId, c.env);
+    // Sites always deploy into AfuCloud's own hosting account.
+    providerAccountId = cloudflarePlatformAccountId(c.env);
+    accessToken = cloudflareTokenForProject(c.env);
 
     let detectedFramework = requestedFramework;
     const packageJson = await readGitHubRepositoryFile(token, repository.full_name, packageFilePath(rootDirectory));
@@ -881,9 +826,13 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     resolvedOutputDirectory ??= defaults?.output ?? null;
 
     providerProjectName = projectSlug(name, organizationId);
+    // When a build runner is configured, AfuCloud builds the site itself and
+    // uploads the output to a direct-upload Pages project; without one the
+    // provider builds from the linked repository as before.
     const providerProject = await createPagesProject(accessToken, {
       accountId: providerAccountId,
       projectName: providerProjectName,
+      buildMode: c.env.BUILD_RUNNER_URL ? "afucloud" : "provider",
       owner: repository.owner.login,
       ownerId: String(repository.owner.id),
       repositoryName: repository.name,
@@ -1031,7 +980,7 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   }
 
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     await updatePagesProject(token, project.provider_account_id, project.provider_project_name, {
       build_config: pagesBuildConfig(nextProject),
       source: { config: pagesSourceConfig(nextProject) },
@@ -1059,7 +1008,7 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     try {
       await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
     } catch (error) {
@@ -1181,7 +1130,7 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
     return c.json({ error: "Choose a successful production deployment to roll back to." }, 409);
   }
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     const providerDeployment = await rollbackPagesDeployment(
       token,
       project.provider_account_id,
@@ -1231,7 +1180,7 @@ hosting.get("/deployments/:deploymentId/logs", requireAuth, requireAccountAuth, 
     return c.json({ logs: await db.getHostingDeploymentLogs(deployment.id), source: "afucloud" });
   }
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     const providerLogs: PagesLog[] = await getPagesDeploymentLogs(
       token,
       project.provider_account_id,
@@ -1327,7 +1276,7 @@ hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAc
       updated_at: new Date().toISOString(),
     });
     try {
-      const token = await cloudflareTokenForProject(db, organizationId, c.env);
+      const token = cloudflareTokenForProject(c.env);
       await configurePagesEnvironment(db, c.env, project, token);
     } catch (error) {
       if (oldValue) {
@@ -1373,7 +1322,7 @@ hosting.delete("/projects/:projectId/environment-variables/:variableId", require
     if (!variable) return c.json({ error: "Environment variable not found." }, 404);
     await db.deleteHostingEnvironmentVariable(variable.id, project.id, organizationId);
     try {
-      const token = await cloudflareTokenForProject(db, organizationId, c.env);
+      const token = cloudflareTokenForProject(c.env);
       await configurePagesEnvironment(db, c.env, project, token);
     } catch (error) {
       await db.upsertHostingEnvironmentVariable(variable);
@@ -1418,7 +1367,7 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
   const hostname = validateHostname(input?.hostname);
   if (!hostname) return c.json({ error: "Enter a valid fully qualified domain name." }, 400);
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     const providerDomain = await addPagesDomain(
       token,
       project.provider_account_id,
@@ -1472,7 +1421,7 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
   const domain = await db.getHostingDomain(c.req.param("domainId"), organizationId);
   if (!domain || domain.project_id !== project.id) return c.json({ error: "Hosting domain not found." }, 404);
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     const domains = await listPagesDomains(token, project.provider_account_id, project.provider_project_name);
     const providerDomain = domains.find(item => item.name.toLowerCase() === domain.hostname.toLowerCase());
     if (!providerDomain) return c.json({ error: "AfuCloud no longer reports this domain. Remove it and add it again." }, 409);
@@ -1511,7 +1460,7 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
   const domain = await db.getHostingDomain(c.req.param("domainId"), organizationId);
   if (!domain || domain.project_id !== project.id) return c.json({ error: "Hosting domain not found." }, 404);
   try {
-    const token = await cloudflareTokenForProject(db, organizationId, c.env);
+    const token = cloudflareTokenForProject(c.env);
     await deletePagesDomain(token, project.provider_account_id, project.provider_project_name, domain.hostname);
     await db.deleteHostingDomain(domain.id, organizationId);
     return c.json({ message: "Custom domain removed from this Pages project." });
@@ -1519,6 +1468,74 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
     const result = requestError(error);
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
+});
+
+// Server-to-server build outcome callback from the AfuCloud build runner. It
+// authenticates with the shared runner secret instead of user authentication,
+// so no requireAuth middleware guards this route.
+hosting.post("/builds/callback", async c => {
+  const db = createDbClient(c.env);
+  const runnerToken = c.env.BUILD_RUNNER_TOKEN;
+  if (!runnerToken) return c.json({ error: "Build runner callbacks are not configured." }, 503);
+  if ((c.req.header("authorization") ?? "") !== `Bearer ${runnerToken}`) {
+    return c.json({ error: "Build runner authentication failed." }, 401);
+  }
+  const body = asRecord(await c.req.json().catch(() => ({})));
+  const deploymentId = typeof body?.deploymentId === "string" && body.deploymentId ? body.deploymentId : null;
+  const organizationId = typeof body?.organizationId === "string" && body.organizationId ? body.organizationId : null;
+  if (!body || !deploymentId || !organizationId) {
+    return c.json({ error: "Deployment and organization identifiers are required." }, 400);
+  }
+  const ok = body.ok === true;
+  const now = new Date().toISOString();
+  const update: Record<string, unknown> = ok
+    ? {
+        status: "ready",
+        deployment_url: typeof body.deploymentUrl === "string" && body.deploymentUrl ? body.deploymentUrl : null,
+        error_code: null,
+        error_message: null,
+      }
+    : {
+        status: "failed",
+        error_code: typeof body.errorCode === "string" && body.errorCode ? body.errorCode : "build_failed",
+        error_message: typeof body.errorMessage === "string" && body.errorMessage
+          ? body.errorMessage
+          : "AfuCloud could not build this site. Check the build settings and try again.",
+      };
+  update.completed_at = now;
+  update.locked_at = null;
+  update.lease_token_hash = null;
+  update.updated_at = now;
+  await db.updateHostingDeployment(deploymentId, organizationId, update);
+
+  if (typeof body.log === "string" && body.log) {
+    // Best-effort: a lost build log line must never fail the callback.
+    const logText = body.log;
+    c.executionCtx.waitUntil((async () => {
+      try {
+        const deployment = await db.getHostingDeployment(deploymentId, organizationId);
+        const secrets: string[] = [];
+        if (deployment && c.env.HOSTING_ENCRYPTION_KEY) {
+          const stored = await db.getHostingEnvironmentVariables(deployment.project_id, organizationId);
+          if (stored.length) {
+            for (const item of stored) {
+              secrets.push(await decryptHostingSecret(item.encrypted_value, c.env.HOSTING_ENCRYPTION_KEY!));
+            }
+          }
+        }
+        await db.insertHostingDeploymentLogs([{
+          deployment_id: deploymentId,
+          sequence: 0,
+          level: "info",
+          stage: "build",
+          message: redactSecretValues(logText, secrets),
+        }]);
+      } catch {
+        // Ignored: build logs are best-effort.
+      }
+    })().catch(() => {}));
+  }
+  return c.json({ ok: true });
 });
 
 hosting.post("/webhooks/github", async c => {
@@ -1548,9 +1565,9 @@ hosting.post("/webhooks/github", async c => {
 
     let accepted = 0;
     if (event === "installation" && payload.action === "deleted" && installationId) {
-      const existing = await db.getGithubInstallationByInstallationId(installationId);
-      if (existing) {
-        await db.updateGithubInstallation(existing.id, {
+      const installations = await db.getGithubInstallationRowsByInstallationId(installationId);
+      for (const installation of installations) {
+        await db.updateGithubInstallation(installation.id, {
           active: false,
           updated_at: new Date().toISOString(),
         });
@@ -1560,8 +1577,9 @@ hosting.post("/webhooks/github", async c => {
       const ref = typeof payload.ref === "string" ? payload.ref.replace(/^refs\/heads\//, "") : "";
       const sha = payload.after;
       if (repository && /^\d+$/.test(String(repository.id ?? "")) && ref && validCommitSha(sha)) {
-        const installation = await db.getGithubInstallationByInstallationId(installationId);
-        if (installation?.active) {
+        const installations = (await db.getGithubInstallationRowsByInstallationId(installationId))
+          .filter(installation => installation.active);
+        for (const installation of installations) {
           const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
             project.github_repository_id === String(repository.id) &&
             (project.production_branch === ref || project.preview_deployments_enabled),
@@ -1602,8 +1620,9 @@ hosting.post("/webhooks/github", async c => {
         branch &&
         /^\d+$/.test(String(repository.id ?? ""))
       ) {
-        const installation = await db.getGithubInstallationByInstallationId(installationId);
-        if (installation?.active) {
+        const installations = (await db.getGithubInstallationRowsByInstallationId(installationId))
+          .filter(installation => installation.active);
+        for (const installation of installations) {
           const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
             project.github_repository_id === String(repository.id) &&
             project.preview_deployments_enabled,

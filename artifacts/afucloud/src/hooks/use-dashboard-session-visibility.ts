@@ -27,6 +27,10 @@ export function useDashboardSessionVisibility(): DashboardSessionVisibility {
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
     refetchOnReconnect: 'always',
+    // Never polled: a background refetch reads as 'checking', which would flash
+    // the session spinner on public screens. Focus, mount and any 401 keep it
+    // honest instead.
+    refetchInterval: false,
   });
 
   if (sessionQuery.isFetching) return 'checking';

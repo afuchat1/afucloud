@@ -1,12 +1,15 @@
 import type { DbClient, Env } from "../types";
 import { hashText, randomUrlSafeToken } from "@workspace/hosting-core";
-import { getCloudflareOrganizationAccessToken } from "./cloudflare-account-token";
+import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
 import {
   createPagesDeployment,
   getPagesDeployment,
+  getPagesProject,
   normalizedPagesStatus,
   type PagesDeployment,
 } from "./cloudflare-pages";
+import { dispatchSiteBuild } from "./build-dispatch";
+import { CLOUDFLARE_GITHUB_LINK_MESSAGE, isGitHubLinkError } from "./hosting-errors";
 
 function deploymentLog(deploymentId: string, sequence: number, stage: string, message: string) {
   return {
@@ -22,11 +25,19 @@ function providerFailure(error: unknown): { status: number; code: string; messag
   const status = typeof error === "object" && error !== null && "status" in error
     ? Number((error as { status?: unknown }).status)
     : 0;
+  if (isGitHubLinkError(error)) {
+    return {
+      status: 403,
+      code: "cloudflare_pages_github_not_linked",
+      message: CLOUDFLARE_GITHUB_LINK_MESSAGE,
+      retryable: false,
+    };
+  }
   if (status === 401 || status === 403) {
     return {
       status,
       code: "cloudflare_pages_permission",
-      message: "Cloudflare authorization needs Pages access. Reconnect Cloudflare and approve the hosting permissions.",
+      message: "Hosting needs permission to deploy. Reconnect Cloudflare and approve the hosting permissions.",
       retryable: false,
     };
   }
@@ -34,7 +45,7 @@ function providerFailure(error: unknown): { status: number; code: string; messag
     return {
       status,
       code: "cloudflare_pages_project_missing",
-      message: "The Cloudflare Pages project is missing or no longer accessible.",
+      message: "This site's hosting target is missing or no longer accessible.",
       retryable: false,
     };
   }
@@ -42,14 +53,14 @@ function providerFailure(error: unknown): { status: number; code: string; messag
     return {
       status,
       code: "cloudflare_pages_temporary_error",
-      message: "Cloudflare Pages is temporarily unavailable. AfuCloud will retry this deployment.",
+      message: "Hosting is temporarily unavailable. AfuCloud will retry this deployment.",
       retryable: true,
     };
   }
   return {
     status,
     code: "cloudflare_pages_rejected",
-    message: "Cloudflare Pages rejected this deployment. Check the repository and build settings, then retry.",
+    message: "Hosting rejected this deployment. Check the repository and build settings, then retry.",
     retryable: false,
   };
 }
@@ -116,7 +127,39 @@ export async function processHostingDeploymentById(
   }
 
   try {
-    const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
+    const accessToken = getCloudflarePlatformAccessToken(env);
+    // A direct-upload Pages project has no Git source: AfuCloud builds the site
+    // itself and uploads the output, while older projects keep the provider
+    // build from the linked repository.
+    const pagesProject = await getPagesProject(
+      accessToken,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
+    if (!pagesProject.source) {
+      const dispatched = await dispatchSiteBuild(env, db, { deployment, project, installation });
+      if (!dispatched.dispatched) {
+        await finish({
+          status: "failed",
+          error_code: "hosting_build_unavailable",
+          error_message: "AfuCloud could not start the build for this deployment. Try again later.",
+          completed_at: new Date().toISOString(),
+        });
+        return;
+      }
+      // The build runner reports the outcome through the hosting build
+      // callback, so the deployment stays in flight without a completion time.
+      await finish({
+        status: "deploying",
+        error_code: null,
+        error_message: null,
+        completed_at: null,
+      });
+      await db.insertHostingDeploymentLogs([
+        deploymentLog(deployment.id, 0, "build", "AfuCloud is building this deployment."),
+      ]).catch(() => {});
+      return;
+    }
     const providerDeployment = await createPagesDeployment(
       accessToken,
       project.provider_account_id,
@@ -139,7 +182,7 @@ export async function processHostingDeploymentById(
       preview_url: deployment.environment === "preview" ? providerDeployment.url ?? null : null,
       error_code: status === "failed" ? "provider_build_failed" : null,
       error_message: status === "failed"
-        ? "Cloudflare Pages reported that the build failed. Open the provider build logs for details."
+        ? "AfuCloud could not build this site. Check the build settings and try again."
         : null,
       completed_at: finished ? new Date().toISOString() : null,
     });
@@ -148,7 +191,7 @@ export async function processHostingDeploymentById(
         deployment.id,
         0,
         "provider",
-        `Cloudflare Pages accepted the ${deployment.environment} deployment.`,
+        `AfuCloud accepted the ${deployment.environment} deployment.`,
       ),
     ]).catch(() => {});
   } catch (error) {
@@ -173,8 +216,30 @@ export async function processHostingDeploymentById(
   }
 }
 
+/** How long an AfuCloud build may run before it is treated as lost. */
+const AFUCLOUD_BUILD_TIMEOUT_MS = 20 * 60_000;
+
 export async function synchronizeProviderDeployment(env: Env, db: DbClient, deployment: any): Promise<void> {
-  if (deployment.status !== "deploying" || !deployment.provider_deployment_id) return;
+  if (deployment.status !== "deploying") return;
+  if (!deployment.provider_deployment_id) {
+    // A direct-upload build has no provider deployment to poll: the runner
+    // reports through the callback. If the runner stopped mid-build nothing
+    // would ever report, so the deployment is failed after the build window
+    // instead of staying in flight forever.
+    const startedAt = Date.parse(deployment.started_at ?? deployment.updated_at ?? "");
+    if (Number.isFinite(startedAt) && Date.now() - startedAt > AFUCLOUD_BUILD_TIMEOUT_MS) {
+      await db.updateHostingDeployment(deployment.id, deployment.organization_id, {
+        status: "failed",
+        error_code: "build_timed_out",
+        error_message: "AfuCloud could not finish building this site in time. Try again.",
+        completed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        locked_at: null,
+        lease_token_hash: null,
+      }).catch(() => {});
+    }
+    return;
+  }
   const project = await db.getHostingProject(deployment.project_id, deployment.organization_id);
   if (
     !project ||
@@ -184,7 +249,7 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
   ) return;
 
   try {
-    const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
+    const accessToken = getCloudflarePlatformAccessToken(env);
     const providerDeployment = await getPagesDeployment(
       accessToken,
       project.provider_account_id,
@@ -201,7 +266,7 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
         : deployment.preview_url,
       error_code: status === "failed" ? "provider_build_failed" : null,
       error_message: status === "failed"
-        ? "Cloudflare Pages reported that the build failed. Open the provider build logs for details."
+        ? "AfuCloud could not build this site. Check the build settings and try again."
         : null,
       completed_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),

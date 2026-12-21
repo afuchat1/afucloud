@@ -27,7 +27,12 @@ export const githubInstallationsTable = afucloudSchema.table("github_installatio
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
-  installationUnique: uniqueIndex("github_installations_installation_id_unique").on(table.installationId),
+  // One installation may be linked by several organizations, so the
+  // uniqueness is per organization. Webhook deliveries look rows up by
+  // installation_id alone, which keeps its own plain index.
+  organizationInstallationUnique: uniqueIndex("github_installations_org_installation_unique")
+    .on(table.organizationId, table.installationId),
+  installationIndex: index("github_installations_installation_id_idx").on(table.installationId),
   ownerIndex: index("github_installations_user_id_idx").on(table.userId),
   organizationIndex: index("github_installations_organization_idx").on(table.organizationId),
 }));
