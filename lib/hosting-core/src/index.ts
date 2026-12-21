@@ -236,7 +236,22 @@ async function githubJson<T>(url: string, token: string, init: RequestInit = {})
     },
   });
   if (!response.ok) {
-    throw new Error(`GitHub request failed with HTTP ${response.status}`);
+    // GitHub explains the rejection in the body ("Validation failed", the
+    // offending field, a docs link). Keep it: the bare status alone leaves an
+    // operator guessing which permission or input GitHub objected to.
+    let detail = "";
+    try {
+      const body = await response.json() as { message?: unknown; documentation_url?: unknown };
+      if (typeof body.message === "string" && body.message) {
+        detail = `: ${body.message}`;
+        if (typeof body.documentation_url === "string" && body.documentation_url) {
+          detail += ` (${body.documentation_url})`;
+        }
+      }
+    } catch {
+      // A non-JSON error body (rate-limit page, proxy error) leaves the status alone.
+    }
+    throw new Error(`GitHub request failed with HTTP ${response.status}${detail}`);
   }
   return response.json() as Promise<T>;
 }
@@ -286,14 +301,14 @@ export async function createGitHubInstallationToken(
   installationId: string,
 ): Promise<GitHubInstallationToken> {
   const appJwt = await createGitHubAppJwt(appId, privateKey);
+  // No explicit permission set: GitHub rejects the whole request with 422 when
+  // one requested permission was not granted to the app (or is awaiting
+  // approval), which blocked repository listing entirely. Without the body the
+  // token carries exactly the permissions the app itself holds.
   return githubJson<GitHubInstallationToken>(
     `https://api.github.com/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
     appJwt,
-    {
-      method: "POST",
-      body: JSON.stringify({ permissions: { contents: "read", metadata: "read", pull_requests: "read" } }),
-      headers: { "content-type": "application/json" },
-    },
+    { method: "POST" },
   );
 }
 
