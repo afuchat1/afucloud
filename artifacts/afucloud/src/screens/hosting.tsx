@@ -98,7 +98,6 @@ export default function HostingPage() {
   const { toast } = useToast();
 
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
   const [installationId, setInstallationId] = useState('');
   const [repositoryId, setRepositoryId] = useState('');
   const [branch, setBranch] = useState('');
@@ -150,6 +149,8 @@ export default function HostingPage() {
   });
 
   const selectedRepository = (repositoriesQuery.data ?? []).find((repo) => repo.id === repositoryId) ?? null;
+  // Sites are named after their repository, so creating one never asks for a name.
+  const siteName = selectedRepository?.name ?? '';
 
   const branchesQuery = useQuery({
     queryKey: ['hosting', 'branches', activeInstallationId, selectedRepository?.fullName],
@@ -182,7 +183,7 @@ export default function HostingPage() {
       jsonFetch<HostingProject>('/v1/hosting/projects', {
         method: 'POST',
         body: JSON.stringify({
-          name,
+          name: siteName,
           installationId: activeInstallationId,
           repositoryId,
           repositoryFullName: selectedRepository?.fullName,
@@ -196,7 +197,6 @@ export default function HostingPage() {
       void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
       toast({ title: 'Site created', description: 'The first deployment has been queued.' });
       setOpen(false);
-      setName('');
       setRepositoryId('');
       setBranch('');
       setRootDirectory('.');
@@ -443,18 +443,6 @@ export default function HostingPage() {
             <DialogTitle>New site</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleCreate} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="site-name">Site name</Label>
-              <Input
-                id="site-name"
-                placeholder="Marketing site"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                data-testid="input-site-name"
-              />
-            </div>
-
             {installations.length > 1 && (
               <div className="space-y-2">
                 <Label htmlFor="site-installation">GitHub account</Label>
@@ -507,6 +495,11 @@ export default function HostingPage() {
               </select>
               {repositoriesQuery.error && (
                 <p className="text-xs text-destructive">{(repositoriesQuery.error as Error).message}</p>
+              )}
+              {siteName && (
+                <p className="text-xs text-muted-foreground" data-testid="text-site-name">
+                  The site will be named “{siteName}”.
+                </p>
               )}
             </div>
 
