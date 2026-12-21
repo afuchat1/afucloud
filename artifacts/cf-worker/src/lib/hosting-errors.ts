@@ -64,8 +64,8 @@ export function requestError(error: unknown): { status: number; message: string 
     }
     if (error.status === 401 || error.status === 403) {
       return {
-        status: 409,
-        message: "The connected account needs hosting permissions. Reconnect Cloudflare and approve hosting access.",
+        status: 502,
+        message: "AfuCloud hosting could not publish this site. Try again shortly, or contact AfuCloud support.",
       };
     }
     if (error.status === 404) {
@@ -79,12 +79,11 @@ export function requestError(error: unknown): { status: number; message: string 
     }
     return {
       status: 422,
-      message: "AfuCloud hosting rejected the request. Check the selected account, repository authorization, and project settings.",
+      message: "AfuCloud hosting rejected the request. Check the repository authorization and project settings.",
     };
   }
   const message = error instanceof Error ? error.message : "";
   if (message.includes("not configured")) return { status: 503, message };
-  if (message.includes("Connect a Cloudflare account")) return { status: 409, message };
   if (message.startsWith("GitHub")) return { status: 502, message };
   return { status: 502, message: "A hosting provider could not complete the request. Try again shortly." };
 }

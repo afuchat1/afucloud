@@ -77,8 +77,6 @@ type Repository = {
   defaultBranch: string;
 };
 
-type CloudflareAccount = { id: string; name: string };
-
 const consoleTabs: { key: ConsoleTab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'deployments', label: 'Deployments' },
@@ -104,7 +102,6 @@ export default function HostingPage() {
   const [installationId, setInstallationId] = useState('');
   const [repositoryId, setRepositoryId] = useState('');
   const [branch, setBranch] = useState('');
-  const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
@@ -152,12 +149,6 @@ export default function HostingPage() {
     enabled: open && Boolean(activeInstallationId),
   });
 
-  const accountsQuery = useQuery({
-    queryKey: ['hosting', 'cloudflare-accounts'],
-    queryFn: () => jsonFetch<CloudflareAccount[]>('/v1/hosting/cloudflare/accounts'),
-    enabled: open,
-  });
-
   const selectedRepository = (repositoriesQuery.data ?? []).find((repo) => repo.id === repositoryId) ?? null;
 
   const branchesQuery = useQuery({
@@ -186,20 +177,6 @@ export default function HostingPage() {
     },
   });
 
-  const cloudflareReconnectMutation = useMutation({
-    mutationFn: () =>
-      jsonFetch<{ authorizationUrl: string }>('/v1/cloudflare/connect', {
-        method: 'POST',
-        body: JSON.stringify({ returnPath: '/hosting', scope: 'organization' }),
-      }),
-    onSuccess: (data) => {
-      window.location.assign(data.authorizationUrl);
-    },
-    onError: (error: Error) => {
-      toast({ title: 'Cloudflare could not be connected', description: error.message, variant: 'destructive' });
-    },
-  });
-
   const createMutation = useMutation({
     mutationFn: () =>
       jsonFetch<HostingProject>('/v1/hosting/projects', {
@@ -209,7 +186,6 @@ export default function HostingPage() {
           installationId: activeInstallationId,
           repositoryId,
           repositoryFullName: selectedRepository?.fullName,
-          providerAccountId: accountId,
           productionBranch: branch,
           rootDirectory,
           framework: 'auto',
@@ -223,7 +199,6 @@ export default function HostingPage() {
       setName('');
       setRepositoryId('');
       setBranch('');
-      setAccountId('');
       setRootDirectory('.');
     },
     onError: (error: Error) => {
@@ -268,25 +243,6 @@ export default function HostingPage() {
     });
     void router.replace('/hosting', undefined, { shallow: true });
     void queryClient.invalidateQueries({ queryKey: ['hosting'] });
-  }, [router, queryClient, toast]);
-
-  useEffect(() => {
-    const status = typeof router.query.cloudflare === 'string' ? router.query.cloudflare : null;
-    if (!status) return;
-    if (status === 'connected') {
-      toast({
-        title: 'Cloudflare reconnected',
-        description: 'Pages access is now available. Pick an account to create your site.',
-      });
-      void queryClient.invalidateQueries({ queryKey: ['hosting', 'cloudflare-accounts'] });
-    } else {
-      toast({
-        title: 'Cloudflare connection failed',
-        description: 'Start the connection again and approve the Pages permissions.',
-        variant: 'destructive',
-      });
-    }
-    void router.replace('/hosting', undefined, { shallow: true });
   }, [router, queryClient, toast]);
 
   const handleCreate = (event: React.FormEvent) => {
@@ -574,45 +530,6 @@ export default function HostingPage() {
               </select>
               {branchesQuery.error && (
                 <p className="text-xs text-destructive">{(branchesQuery.error as Error).message}</p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="site-account">Deploy account</Label>
-              <select
-                id="site-account"
-                value={accountId}
-                onChange={(event) => setAccountId(event.target.value)}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                required
-                disabled={accountsQuery.isLoading || (accountsQuery.data ?? []).length === 0}
-                data-testid="select-site-account"
-              >
-                <option value="">
-                  {accountsQuery.isLoading
-                    ? 'Loading accounts…'
-                    : (accountsQuery.data ?? []).length === 0
-                      ? 'No account available'
-                      : 'Select an account'}
-                </option>
-                {(accountsQuery.data ?? []).map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.name}
-                  </option>
-                ))}
-              </select>
-              {accountsQuery.error && <p className="text-xs text-destructive">{(accountsQuery.error as Error).message}</p>}
-              {!accountsQuery.isLoading && (accountsQuery.error || (accountsQuery.data ?? []).length === 0) && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => cloudflareReconnectMutation.mutate()}
-                  disabled={cloudflareReconnectMutation.isPending}
-                  data-testid="button-reconnect-cloudflare"
-                >
-                  {cloudflareReconnectMutation.isPending ? 'Opening Cloudflare…' : 'Reconnect Cloudflare'}
-                </Button>
               )}
             </div>
 

@@ -1,6 +1,6 @@
 import type { DbClient, Env } from "../types";
 import { hashText, randomUrlSafeToken } from "@workspace/hosting-core";
-import { getCloudflareOrganizationAccessToken } from "./cloudflare-account-token";
+import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
 import {
   createPagesDeployment,
   getPagesDeployment,
@@ -127,7 +127,7 @@ export async function processHostingDeploymentById(
   }
 
   try {
-    const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
+    const accessToken = getCloudflarePlatformAccessToken(env);
     // A direct-upload Pages project has no Git source: AfuCloud builds the site
     // itself and uploads the output, while older projects keep the provider
     // build from the linked repository.
@@ -249,7 +249,7 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
   ) return;
 
   try {
-    const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
+    const accessToken = getCloudflarePlatformAccessToken(env);
     const providerDeployment = await getPagesDeployment(
       accessToken,
       project.provider_account_id,

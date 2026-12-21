@@ -32,11 +32,14 @@ test("A repository that cannot be prepared for hosting never sends the customer 
   }
 });
 
-test("A real Pages permission failure still asks the user to reconnect Cloudflare", () => {
+test("A Pages permission failure never asks the customer to reconnect a provider account", () => {
+  // Sites deploy into AfuCloud's own account, so the customer has no account to
+  // reconnect and the failure is ours to fix.
   const mapped = requestError(new CloudflareRequestError("Authentication error", 403));
 
-  assert.equal(mapped.status, 409);
-  assert.match(mapped.message, /Reconnect Cloudflare and approve hosting access/);
+  assert.equal(mapped.status, 502);
+  assert.doesNotMatch(mapped.message, /Cloudflare|Reconnect|account/i);
+  assert.match(mapped.message, /contact AfuCloud support/);
 });
 
 test("Provider wording stays out of the message the customer reads", () => {
@@ -51,12 +54,12 @@ test("Provider wording stays out of the message the customer reads", () => {
 
   assert.equal(mapped.status, 422);
   assert.doesNotMatch(mapped.message, /Cloudflare|Pages/i);
-  assert.match(mapped.message, /Check the selected account, repository authorization/);
+  assert.match(mapped.message, /Check the repository authorization/);
 });
 
 test("A rejection without an explanation keeps the actionable generic message", () => {
   const mapped = requestError(new CloudflareRequestError(PAGES_REQUEST_FAILED, 400));
 
   assert.equal(mapped.status, 422);
-  assert.match(mapped.message, /Check the selected account, repository authorization, and project settings/);
+  assert.match(mapped.message, /Check the repository authorization and project settings/);
 });

@@ -39,6 +39,9 @@ export interface Env {
   JWT_SECRET: string;
   TURNSTILE_SECRET_KEY?: string;
   CLOUDFLARE_R2_SECRET_ACCESS_KEY: string;
+  // Account-scoped token AfuCloud builds and publishes customer sites with.
+  // Sites live in AfuCloud's own provider account, so no customer token is used.
+  CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
   CLOUDFLARE_OAUTH_STATE_SECRET?: string;
   CLOUDFLARE_TOKEN_ENCRYPTION_KEY?: string;

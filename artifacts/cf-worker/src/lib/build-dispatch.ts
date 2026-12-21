@@ -3,7 +3,7 @@ import { createGitHubInstallationToken } from "@workspace/hosting-core";
 // The explicit ".ts" extension lets Node's test runner load this module
 // directly; wrangler's bundler accepts it just the same.
 // @ts-ignore TypeScript needs allowImportingTsExtensions to accept it.
-import { getCloudflareOrganizationAccessToken } from "./cloudflare-account-token.ts";
+import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token.ts";
 
 /**
  * Dispatches a site build to the AfuCloud build runner for direct-upload Pages
@@ -35,8 +35,7 @@ function defaultDeps(env: Env, db: DbClient): BuildDispatchDeps {
     getGitToken: installationId =>
       createGitHubInstallationToken(env.GITHUB_APP_ID!, env.GITHUB_APP_PRIVATE_KEY!, installationId)
         .then(result => result.token),
-    getProviderToken: organizationId =>
-      getCloudflareOrganizationAccessToken(db, organizationId, env),
+    getProviderToken: async () => getCloudflarePlatformAccessToken(env),
   };
 }
 
