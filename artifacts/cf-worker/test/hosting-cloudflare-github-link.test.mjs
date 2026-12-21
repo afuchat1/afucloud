@@ -21,14 +21,14 @@ test("Cloudflare's error code and message survive a failed Pages request", () =>
   assert.equal(isGitHubLinkError(error), true);
 });
 
-test("A Cloudflare account with no GitHub link is told to connect GitHub, not to reconnect Cloudflare", () => {
+test("A repository that cannot be prepared for hosting never sends the customer to the provider", () => {
   for (const code of [8000010, 8000011, 8000124]) {
     const mapped = requestError(cloudflareResponseError(403, [{ code, message: "GitHub authorization required" }]));
 
     assert.equal(mapped.status, 409);
     assert.equal(mapped.message, CLOUDFLARE_GITHUB_LINK_MESSAGE);
-    assert.match(mapped.message, /Cloudflare dashboard/);
-    assert.doesNotMatch(mapped.message, /Reconnect Cloudflare/);
+    assert.match(mapped.message, /contact AfuCloud support/);
+    assert.doesNotMatch(mapped.message, /Cloudflare|dashboard|Pages/i);
   }
 });
 
@@ -39,7 +39,7 @@ test("A real Pages permission failure still asks the user to reconnect Cloudflar
   assert.match(mapped.message, /Reconnect Cloudflare and approve hosting access/);
 });
 
-test("Any other Cloudflare rejection is reported with Cloudflare's own reason", () => {
+test("Provider wording stays out of the message the customer reads", () => {
   const mapped = requestError(
     cloudflareResponseError(400, [
       {
@@ -50,7 +50,8 @@ test("Any other Cloudflare rejection is reported with Cloudflare's own reason", 
   );
 
   assert.equal(mapped.status, 422);
-  assert.match(mapped.message, /different Cloudflare account/);
+  assert.doesNotMatch(mapped.message, /Cloudflare|Pages/i);
+  assert.match(mapped.message, /Check the selected account, repository authorization/);
 });
 
 test("A rejection without an explanation keeps the actionable generic message", () => {

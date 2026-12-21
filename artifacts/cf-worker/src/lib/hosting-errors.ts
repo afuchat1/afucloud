@@ -18,8 +18,13 @@ export const PAGES_REQUEST_FAILED = "AfuCloud hosting could not complete the req
  */
 export const CLOUDFLARE_GITHUB_LINK_ERROR_CODES = new Set(["8000010", "8000011", "8000124"]);
 
+/**
+ * Shown to the customer when the hosting provider has not linked the repository
+ * for building. The provider only creates that link from its own dashboard, so
+ * the customer is never sent there: AfuCloud owns finishing this connection.
+ */
 export const CLOUDFLARE_GITHUB_LINK_MESSAGE =
-  "This Cloudflare account is not linked to GitHub yet. Open Workers & Pages in the Cloudflare dashboard, connect the GitHub account that owns this repository once, then create the site again. Cloudflare only allows that link from its dashboard.";
+  "AfuCloud could not prepare this repository for hosting yet. Try another repository, or contact AfuCloud support and we will finish connecting it for you.";
 
 export function isGitHubLinkError(error: unknown): boolean {
   return (
@@ -49,8 +54,11 @@ export function cloudflareResponseError(
 
 export function requestError(error: unknown): { status: number; message: string } {
   if (error instanceof CloudflareRequestError) {
-    // Checked before the status mapping: Cloudflare reports a missing GitHub
-    // link as a 403, which reconnecting Cloudflare can never fix.
+    // The provider's own wording names its products, so it stays in the logs and
+    // never reaches a customer: AfuCloud is the only hosting brand they see.
+    console.error("[hosting] provider rejected the request", error.code ?? "-", error.status, error.message);
+    // Checked before the status mapping: the provider reports a missing GitHub
+    // link as a 403, which reconnecting can never fix.
     if (isGitHubLinkError(error)) {
       return { status: 409, message: CLOUDFLARE_GITHUB_LINK_MESSAGE };
     }
@@ -71,11 +79,7 @@ export function requestError(error: unknown): { status: number; message: string 
     }
     return {
       status: 422,
-      // Show Cloudflare's own explanation when it gave one, so a rejected
-      // project creation is diagnosable instead of a generic failure.
-      message: error.message === PAGES_REQUEST_FAILED
-        ? "AfuCloud hosting rejected the request. Check the selected account, repository authorization, and project settings."
-        : error.message,
+      message: "AfuCloud hosting rejected the request. Check the selected account, repository authorization, and project settings.",
     };
   }
   const message = error instanceof Error ? error.message : "";

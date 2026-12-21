@@ -35,7 +35,7 @@ function providerFailure(error: unknown): { status: number; code: string; messag
     return {
       status,
       code: "cloudflare_pages_permission",
-      message: "Cloudflare authorization needs Pages access. Reconnect Cloudflare and approve the hosting permissions.",
+      message: "Hosting needs permission to deploy. Reconnect Cloudflare and approve the hosting permissions.",
       retryable: false,
     };
   }
@@ -43,7 +43,7 @@ function providerFailure(error: unknown): { status: number; code: string; messag
     return {
       status,
       code: "cloudflare_pages_project_missing",
-      message: "The Cloudflare Pages project is missing or no longer accessible.",
+      message: "This site's hosting target is missing or no longer accessible.",
       retryable: false,
     };
   }
@@ -51,14 +51,14 @@ function providerFailure(error: unknown): { status: number; code: string; messag
     return {
       status,
       code: "cloudflare_pages_temporary_error",
-      message: "Cloudflare Pages is temporarily unavailable. AfuCloud will retry this deployment.",
+      message: "Hosting is temporarily unavailable. AfuCloud will retry this deployment.",
       retryable: true,
     };
   }
   return {
     status,
     code: "cloudflare_pages_rejected",
-    message: "Cloudflare Pages rejected this deployment. Check the repository and build settings, then retry.",
+    message: "Hosting rejected this deployment. Check the repository and build settings, then retry.",
     retryable: false,
   };
 }
