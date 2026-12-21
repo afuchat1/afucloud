@@ -178,16 +178,45 @@ function hostnameDnsTarget(env: Env): string {
   return target;
 }
 
-async function ownedDomainContext(
+async function findZoneInAccount(
+  accessToken: string,
+  accountId: string,
+  domainName: string,
+): Promise<CloudflareZone | null> {
+  const result = await cloudflareApi<CloudflareZone[]>(
+    accessToken,
+    `zones?name=${encodeURIComponent(domainName)}&account.id=${accountId}&per_page=50&page=1`,
+  );
+  return (result.result ?? []).find(zone => zone.name.toLowerCase() === domainName.toLowerCase()) ?? null;
+}
+
+const DNS_NOT_MANAGED =
+  "AfuCloud does not manage this domain's DNS. Add the record at your DNS provider, or connect Cloudflare to configure it automatically.";
+
+/**
+ * The token and zone that hold this domain's DNS. Domains AfuCloud registered,
+ * or whose zone AfuCloud owns, need no customer connection at all; everything
+ * else falls back to the Cloudflare account the customer connected.
+ */
+async function dnsContext(
   db: DbClient,
   userId: string,
   domainId: string,
-  accessToken: string,
-) {
+  env: Env,
+): Promise<{ domain: any; token: string | null; zone: CloudflareZone | null }> {
   const domain = await db.getDomain(domainId, userId);
-  if (!domain) return { domain: null, zone: null };
-  const zone = await findZone(accessToken, domain.hostname);
-  return { domain, zone };
+  if (!domain) return { domain: null, token: null, zone: null };
+
+  const platformToken = env.CLOUDFLARE_API_TOKEN;
+  if (platformToken && env.CLOUDFLARE_ACCOUNT_ID) {
+    const platformZone = await findZoneInAccount(platformToken, env.CLOUDFLARE_ACCOUNT_ID, domain.hostname)
+      .catch(() => null);
+    if (platformZone) return { domain, token: platformToken, zone: platformZone };
+  }
+
+  const token = await getCloudflareUserAccessToken(db, userId, env).catch(() => null);
+  if (!token) return { domain, token: null, zone: null };
+  return { domain, token, zone: await findZone(token, domain.hostname) };
 }
 
 cloudflare.get("/callback", async c => {
@@ -374,10 +403,9 @@ cloudflare.get("/zones", requireAuth, requireAccountAuth, async c => {
 dns.get("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
-    const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
+    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
     const records = await listRecords(token, zone.id);
     const search = (c.req.query("search") ?? "").trim().toLowerCase();
     const type = (c.req.query("type") ?? "").trim().toUpperCase();
@@ -409,9 +437,8 @@ dns.post("/:domainId/hostnames/auto-configure", requireAuth, requireAccountAuth,
     const hostnames = (await db.getHostnames(domain.id, userId))
       .filter(hostname => hostname.service === "cdn");
     const target = hostnameDnsTarget(c.env);
-    const token = await getCloudflareUserAccessToken(db, userId, c.env);
-    const zone = await findZone(token, domain.hostname);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    const { token, zone } = await dnsContext(db, userId, domain.id, c.env);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
 
     const records = await listRecords(token, zone.id);
     const rootName = normalizeDnsName(domain.hostname);
@@ -586,10 +613,9 @@ dns.post("/:domainId/hostnames/auto-configure", requireAuth, requireAccountAuth,
 dns.post("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
-    const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
+    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
     let payload: Record<string, unknown>;
     try {
       payload = buildDnsRecordPayload(await c.req.json(), zone.name);
@@ -610,10 +636,9 @@ dns.post("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
 dns.patch("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
-    const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
+    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
     let recordId: string;
     let payload: Record<string, unknown>;
     try {
@@ -637,10 +662,9 @@ dns.patch("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, a
 dns.delete("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
-    const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
+    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
     let recordId: string;
     try {
       recordId = assertCloudflareId(c.req.param("recordId"));
@@ -659,10 +683,9 @@ dns.delete("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, 
 dns.post("/:domainId/dns-records/:recordId/verify", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
-    const { domain, zone } = await ownedDomainContext(db, c.get("userId"), c.req.param("domainId"), token);
+    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
     let recordId: string;
     try {
       recordId = assertCloudflareId(c.req.param("recordId"));
@@ -687,11 +710,9 @@ dns.post("/:domainId/dns-records/:recordId/verify", requireAuth, requireAccountA
 dns.post("/:domainId/auto-configure", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const token = await getCloudflareUserAccessToken(db, c.get("userId"), c.env);
-    const domain = await db.getDomain(c.req.param("domainId"), c.get("userId"));
+    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
-    const zone = await findZone(token, domain.hostname);
-    if (!zone) return c.json({ error: "This domain is not in the connected DNS account" }, 409);
+    if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
 
     const recordName = `_afu-verification.${domain.hostname}`;
     const records = await listRecords(token, zone.id);
