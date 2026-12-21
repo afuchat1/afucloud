@@ -72,6 +72,11 @@ GITHUB_APP_AUTH_CALLBACK_URL = "https://api.afuchat.com/v1/hosting/github/oauth/
 # RESEND_API_KEY — first-party AfuCloud transactional email sender
 # GITHUB_WEBHOOK_SECRET — GitHub App webhook secret; without it /v1/hosting/webhooks/github answers 503
 
+# ── Observability (Workers Logs) ──────────────────────────────────────────────
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [triggers]
 crons = ["*/5 * * * *", "0 6 * * *"]
 

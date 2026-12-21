@@ -728,6 +728,12 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     return c.json(branches.map(name => ({ name })));
   } catch (error) {
     const result = requestError(error);
+    console.error("hosting.github.branches.failed", {
+      repository: `${c.req.param("owner")}/${c.req.param("repository")}`,
+      installationId: c.req.param("installationId"),
+      status: result.status,
+      message: result.message,
+    });
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
 });

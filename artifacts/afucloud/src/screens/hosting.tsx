@@ -169,6 +169,13 @@ export default function HostingPage() {
     enabled: open && Boolean(activeInstallationId && selectedRepository),
   });
 
+  // GitHub can refuse the branch listing (missing Contents permission on the App).
+  // Keep the repository's default branch selectable so site creation is not blocked.
+  const branchOptions = (branchesQuery.data ?? []).map((item) => item.name);
+  if (branchOptions.length === 0 && selectedRepository) {
+    branchOptions.push(selectedRepository.defaultBranch);
+  }
+
   const connectMutation = useMutation({
     mutationFn: () => jsonFetch<{ authorizationUrl: string }>('/v1/hosting/github/install', { method: 'POST' }),
     onSuccess: (data) => {
@@ -559,12 +566,15 @@ export default function HostingPage() {
                 data-testid="select-site-branch"
               >
                 <option value="">{branchesQuery.isLoading ? 'Loading branches…' : 'Select a branch'}</option>
-                {(branchesQuery.data ?? []).map((item) => (
-                  <option key={item.name} value={item.name}>
-                    {item.name}
+                {branchOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
                   </option>
                 ))}
               </select>
+              {branchesQuery.error && (
+                <p className="text-xs text-destructive">{(branchesQuery.error as Error).message}</p>
+              )}
             </div>
 
             <div className="space-y-2">
