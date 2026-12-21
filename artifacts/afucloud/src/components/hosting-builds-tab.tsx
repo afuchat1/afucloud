@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/utils';
-import { hostingFetch, deploymentStatusLabel, isDeploymentActive, statusStyles } from '@/lib/hosting-client';
+import { hostingFetch, deploymentStatusLabel, isDeploymentActive, siteHostFor, statusStyles } from '@/lib/hosting-client';
 import type { HostingDeployment } from '@/components/hosting-project-panel';
 import { diagnoseDeployment, type DeployDiagnosis } from '@/lib/ai-client';
 import { AlertCircle, Check, Loader2, RefreshCw, Sparkles, Terminal } from 'lucide-react';
@@ -26,7 +26,7 @@ type BuildStep = {
   state: StepState;
 };
 
-function buildSteps(deployment: HostingDeployment): BuildStep[] {
+function buildSteps(deployment: HostingDeployment, providerProjectName: string | null): BuildStep[] {
   const status = deployment.status;
   const failed = status === 'failed' || status === 'failure';
   const active = isDeploymentActive(status);
@@ -58,8 +58,8 @@ function buildSteps(deployment: HostingDeployment): BuildStep[] {
     {
       key: 'live',
       label: 'Live',
-      detail: deployment.deploymentUrl
-        ? `Served at ${deployment.deploymentUrl.replace(/^https?:\/\//, '')}`
+      detail: providerProjectName
+        ? `Served at ${siteHostFor(providerProjectName)}`
         : 'The site is reachable once the deployment finishes',
       at: ready ? deployment.completedAt ?? null : null,
       state: failed ? 'pending' : ready ? 'done' : 'pending',
@@ -83,6 +83,7 @@ function logTime(value: string | null): string {
 
 type Props = {
   projectId: string;
+  providerProjectName: string | null;
   deployments: HostingDeployment[];
   loading: boolean;
   error: string | null;
@@ -94,6 +95,7 @@ type Props = {
 
 export function HostingBuildsTab({
   projectId,
+  providerProjectName,
   deployments,
   loading,
   error,
@@ -150,7 +152,7 @@ export function HostingBuildsTab({
     if (box) box.scrollTop = box.scrollHeight;
   }, [logs.length, selected?.id]);
 
-  const steps = selected ? buildSteps(selected) : [];
+  const steps = selected ? buildSteps(selected, providerProjectName) : [];
 
   return (
     <div className="space-y-4">

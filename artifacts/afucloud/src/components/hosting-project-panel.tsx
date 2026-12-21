@@ -119,7 +119,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
   const selected = deployments.find((item) => item.id === selectedId) ?? deployments[0] ?? null;
   const ready = deployments.find((item) => item.status === 'ready' || item.status === 'success') ?? null;
   const siteUrl = siteUrlFor(project?.providerProjectName, Boolean(ready));
-  const openUrl = siteUrl ?? ready?.deploymentUrl ?? null;
+  const openUrl = siteUrl;
 
   useEffect(() => {
     if (open) {
@@ -312,6 +312,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               {tab === 'builds' && (
                 <HostingBuildsTab
                   projectId={project.id}
+                  providerProjectName={project.providerProjectName ?? null}
                   deployments={deployments}
                   loading={deploymentsQuery.isLoading}
                   error={deploymentsQuery.error ? (deploymentsQuery.error as Error).message : null}
@@ -324,7 +325,6 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               {tab === 'preview' && (
                 <HostingPreviewTab
                   siteUrl={siteUrl}
-                  deploymentUrl={ready?.deploymentUrl ?? null}
                   status={selected?.status ?? null}
                   onDeploy={() => onDeploy(project.id)}
                   deploying={deploying}

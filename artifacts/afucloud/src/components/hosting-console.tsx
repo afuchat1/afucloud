@@ -28,7 +28,7 @@ function StatusPill({ status }: { status: string | null | undefined }) {
 export function liveUrlFor(project: HostingProject): string | null {
   const deployment = project.latestDeployment;
   const live = Boolean(deployment && (deployment.status === 'ready' || deployment.status === 'success'));
-  return siteUrlFor(project.providerProjectName, live) ?? (live ? deployment?.deploymentUrl ?? null : null);
+  return siteUrlFor(project.providerProjectName, live);
 }
 
 const rowActionClass =
