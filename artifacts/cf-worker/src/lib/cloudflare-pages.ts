@@ -4,6 +4,7 @@ import {
   type CloudflareApiEnvelope,
 } from "@workspace/cloudflare-integration";
 import { normalizePagesLogs, type PagesLog } from "./pages-logs";
+import { cloudflareResponseError } from "./hosting-errors";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
 
@@ -110,12 +111,7 @@ async function pagesApi<T>(
   });
   const envelope = await response.json().catch(() => ({})) as CloudflareApiEnvelope<T>;
   if (!response.ok || envelope.success !== true) {
-    throw new CloudflareRequestError(
-      "AfuCloud hosting could not complete the request",
-      response.status || 502,
-      undefined,
-      response.status,
-    );
+    throw cloudflareResponseError(response.status, envelope.errors);
   }
   return envelope.result;
 }

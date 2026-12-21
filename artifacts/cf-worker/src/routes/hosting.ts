@@ -5,6 +5,7 @@ import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { getCloudflareOrganizationAccessToken } from "../lib/cloudflare-account-token";
 import { ensurePlatformHostingTarget, pointHostingDomainAtSite } from "../lib/hosting-dns";
 import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
+import { requestError } from "../lib/hosting-errors";
 import {
   addPagesDomain,
   createPagesDeployment,
@@ -168,35 +169,6 @@ function requireGitHubConfiguration(env: Env): {
     clientSecret: env.GITHUB_APP_CLIENT_SECRET,
     callbackUrl: callback.toString(),
   };
-}
-
-function requestError(error: unknown): { status: number; message: string } {
-  if (error instanceof CloudflareRequestError) {
-    if (error.status === 401 || error.status === 403) {
-      return {
-        status: 409,
-        message: "The connected account needs hosting permissions. Reconnect Cloudflare and approve hosting access.",
-      };
-    }
-    if (error.status === 404) {
-      return {
-        status: 409,
-        message: "The site or its GitHub connection was not found. Reconnect the repository and try again.",
-      };
-    }
-    if (error.status === 429 || error.status >= 500) {
-      return { status: 502, message: "AfuCloud hosting is temporarily unavailable. Try again shortly." };
-    }
-    return {
-      status: 422,
-      message: "AfuCloud hosting rejected the request. Check the selected account, repository authorization, and project settings.",
-    };
-  }
-  const message = error instanceof Error ? error.message : "";
-  if (message.includes("not configured")) return { status: 503, message };
-  if (message.includes("Connect a Cloudflare account")) return { status: 409, message };
-  if (message.startsWith("GitHub")) return { status: 502, message };
-  return { status: 502, message: "A hosting provider could not complete the request. Try again shortly." };
 }
 
 async function rateLimit(

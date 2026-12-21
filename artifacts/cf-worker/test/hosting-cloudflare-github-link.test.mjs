@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CloudflareRequestError } from "@workspace/cloudflare-integration";
+import {
+  CLOUDFLARE_GITHUB_LINK_MESSAGE,
+  cloudflareResponseError,
+  isGitHubLinkError,
+  PAGES_REQUEST_FAILED,
+  requestError,
+} from "../src/lib/hosting-errors.ts";
+
+test("Cloudflare's error code and message survive a failed Pages request", () => {
+  const error = cloudflareResponseError(403, [
+    { code: 8000011, message: "There is an internal issue with your Cloudflare Pages Git installation." },
+  ]);
+
+  assert.ok(error instanceof CloudflareRequestError);
+  assert.equal(error.code, "8000011");
+  assert.equal(error.status, 403);
+  assert.equal(error.message, "There is an internal issue with your Cloudflare Pages Git installation.");
+  assert.equal(isGitHubLinkError(error), true);
+});
+
+test("A Cloudflare account with no GitHub link is told to connect GitHub, not to reconnect Cloudflare", () => {
+  for (const code of [8000010, 8000011, 8000124]) {
+    const mapped = requestError(cloudflareResponseError(403, [{ code, message: "GitHub authorization required" }]));
+
+    assert.equal(mapped.status, 409);
+    assert.equal(mapped.message, CLOUDFLARE_GITHUB_LINK_MESSAGE);
+    assert.match(mapped.message, /Cloudflare dashboard/);
+    assert.doesNotMatch(mapped.message, /Reconnect Cloudflare/);
+  }
+});
+
+test("A real Pages permission failure still asks the user to reconnect Cloudflare", () => {
+  const mapped = requestError(new CloudflareRequestError("Authentication error", 403));
+
+  assert.equal(mapped.status, 409);
+  assert.match(mapped.message, /Reconnect Cloudflare and approve hosting access/);
+});
+
+test("Any other Cloudflare rejection is reported with Cloudflare's own reason", () => {
+  const mapped = requestError(
+    cloudflareResponseError(400, [
+      {
+        code: 8000000,
+        message: "This repository is being used for a Cloudflare Pages project on a different Cloudflare account.",
+      },
+    ]),
+  );
+
+  assert.equal(mapped.status, 422);
+  assert.match(mapped.message, /different Cloudflare account/);
+});
+
+test("A rejection without an explanation keeps the actionable generic message", () => {
+  const mapped = requestError(new CloudflareRequestError(PAGES_REQUEST_FAILED, 400));
+
+  assert.equal(mapped.status, 422);
+  assert.match(mapped.message, /Check the selected account, repository authorization, and project settings/);
+});

@@ -7,6 +7,7 @@ import {
   normalizedPagesStatus,
   type PagesDeployment,
 } from "./cloudflare-pages";
+import { CLOUDFLARE_GITHUB_LINK_MESSAGE, isGitHubLinkError } from "./hosting-errors";
 
 function deploymentLog(deploymentId: string, sequence: number, stage: string, message: string) {
   return {
@@ -22,6 +23,14 @@ function providerFailure(error: unknown): { status: number; code: string; messag
   const status = typeof error === "object" && error !== null && "status" in error
     ? Number((error as { status?: unknown }).status)
     : 0;
+  if (isGitHubLinkError(error)) {
+    return {
+      status: 403,
+      code: "cloudflare_pages_github_not_linked",
+      message: CLOUDFLARE_GITHUB_LINK_MESSAGE,
+      retryable: false,
+    };
+  }
   if (status === 401 || status === 403) {
     return {
       status,
