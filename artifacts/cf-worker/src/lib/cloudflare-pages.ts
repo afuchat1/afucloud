@@ -116,11 +116,22 @@ async function pagesApi<T>(
   return envelope.result;
 }
 
+export async function getPagesProject(
+  accessToken: string,
+  accountId: string,
+  projectName: string,
+): Promise<PagesProject> {
+  return pagesApi<PagesProject>(accessToken, endpoint(accountId, projectName));
+}
+
 export async function createPagesProject(
   accessToken: string,
   input: {
     accountId: string;
     projectName: string;
+    // "afucloud" creates a direct-upload project AfuCloud builds and uploads
+    // itself; "provider" keeps the provider building from the Git source.
+    buildMode: "afucloud" | "provider";
     owner: string;
     ownerId: string;
     repositoryName: string;
@@ -133,6 +144,22 @@ export async function createPagesProject(
     previewsEnabled: boolean;
   },
 ): Promise<PagesProject> {
+  if (input.buildMode === "afucloud") {
+    // A direct-upload project has no Git source and no provider build config:
+    // AfuCloud builds the site itself and uploads the finished output, so the
+    // provider never needs the GitHub link only its dashboard can create.
+    return pagesApi<PagesProject>(
+      accessToken,
+      `accounts/${assertAccountId(input.accountId)}/pages/projects`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name: input.projectName,
+          production_branch: input.productionBranch,
+        }),
+      },
+    );
+  }
   const buildConfig: Record<string, unknown> = { root_dir: input.rootDirectory };
   const buildSteps = [input.installCommand, input.buildCommand].filter(
     (command): command is string => Boolean(command?.trim()),

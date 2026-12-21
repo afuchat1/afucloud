@@ -850,9 +850,13 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     resolvedOutputDirectory ??= defaults?.output ?? null;
 
     providerProjectName = projectSlug(name, organizationId);
+    // When a build runner is configured, AfuCloud builds the site itself and
+    // uploads the output to a direct-upload Pages project; without one the
+    // provider builds from the linked repository as before.
     const providerProject = await createPagesProject(accessToken, {
       accountId: providerAccountId,
       projectName: providerProjectName,
+      buildMode: c.env.BUILD_RUNNER_URL ? "afucloud" : "provider",
       owner: repository.owner.login,
       ownerId: String(repository.owner.id),
       repositoryName: repository.name,
@@ -1488,6 +1492,74 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
     const result = requestError(error);
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
+});
+
+// Server-to-server build outcome callback from the AfuCloud build runner. It
+// authenticates with the shared runner secret instead of user authentication,
+// so no requireAuth middleware guards this route.
+hosting.post("/builds/callback", async c => {
+  const db = createDbClient(c.env);
+  const runnerToken = c.env.BUILD_RUNNER_TOKEN;
+  if (!runnerToken) return c.json({ error: "Build runner callbacks are not configured." }, 503);
+  if ((c.req.header("authorization") ?? "") !== `Bearer ${runnerToken}`) {
+    return c.json({ error: "Build runner authentication failed." }, 401);
+  }
+  const body = asRecord(await c.req.json().catch(() => ({})));
+  const deploymentId = typeof body?.deploymentId === "string" && body.deploymentId ? body.deploymentId : null;
+  const organizationId = typeof body?.organizationId === "string" && body.organizationId ? body.organizationId : null;
+  if (!body || !deploymentId || !organizationId) {
+    return c.json({ error: "Deployment and organization identifiers are required." }, 400);
+  }
+  const ok = body.ok === true;
+  const now = new Date().toISOString();
+  const update: Record<string, unknown> = ok
+    ? {
+        status: "ready",
+        deployment_url: typeof body.deploymentUrl === "string" && body.deploymentUrl ? body.deploymentUrl : null,
+        error_code: null,
+        error_message: null,
+      }
+    : {
+        status: "failed",
+        error_code: typeof body.errorCode === "string" && body.errorCode ? body.errorCode : "build_failed",
+        error_message: typeof body.errorMessage === "string" && body.errorMessage
+          ? body.errorMessage
+          : "AfuCloud could not build this site. Check the build settings and try again.",
+      };
+  update.completed_at = now;
+  update.locked_at = null;
+  update.lease_token_hash = null;
+  update.updated_at = now;
+  await db.updateHostingDeployment(deploymentId, organizationId, update);
+
+  if (typeof body.log === "string" && body.log) {
+    // Best-effort: a lost build log line must never fail the callback.
+    const logText = body.log;
+    c.executionCtx.waitUntil((async () => {
+      try {
+        const deployment = await db.getHostingDeployment(deploymentId, organizationId);
+        const secrets: string[] = [];
+        if (deployment && c.env.HOSTING_ENCRYPTION_KEY) {
+          const stored = await db.getHostingEnvironmentVariables(deployment.project_id, organizationId);
+          if (stored.length) {
+            for (const item of stored) {
+              secrets.push(await decryptHostingSecret(item.encrypted_value, c.env.HOSTING_ENCRYPTION_KEY!));
+            }
+          }
+        }
+        await db.insertHostingDeploymentLogs([{
+          deployment_id: deploymentId,
+          sequence: 0,
+          level: "info",
+          stage: "build",
+          message: redactSecretValues(logText, secrets),
+        }]);
+      } catch {
+        // Ignored: build logs are best-effort.
+      }
+    })().catch(() => {}));
+  }
+  return c.json({ ok: true });
 });
 
 hosting.post("/webhooks/github", async c => {
