@@ -6,6 +6,7 @@ import { formatDateTime } from '@/lib/utils';
 import { hostingFetch, deploymentStatusLabel, isDeploymentActive, siteHostFor, statusStyles } from '@/lib/hosting-client';
 import type { HostingDeployment } from '@/components/hosting-project-panel';
 import { diagnoseDeployment, type DeployDiagnosis } from '@/lib/ai-client';
+import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { AlertCircle, Check, Loader2, RefreshCw, Sparkles, Terminal } from 'lucide-react';
 
 type DeploymentLog = {
@@ -137,7 +138,7 @@ export function HostingBuildsTab({
     queryKey: ['hosting', 'logs', selected?.id],
     queryFn: () => hostingFetch<{ logs: DeploymentLog[]; source: string }>(`/v1/hosting/deployments/${selected!.id}/logs`),
     enabled: Boolean(selected?.id),
-    refetchInterval: active ? 4000 : false,
+    refetchInterval: active ? 4000 : LIVE_REFETCH_MS,
   });
 
   const logs = useMemo(

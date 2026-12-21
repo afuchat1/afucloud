@@ -18,6 +18,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { API_BASE } from '@/lib/api-base';
+import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { customFetchResponse } from '@workspace/api-client-react';
 import { Github, Plus, Rocket } from 'lucide-react';
 import {
@@ -136,7 +137,7 @@ export default function HostingPage() {
     queryKey: ['hosting', 'projects'],
     queryFn: () => jsonFetch<HostingProject[]>('/v1/hosting/projects'),
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((project) => isDeploymentActive(project.latestDeployment?.status)) ? 5000 : false,
+      (query.state.data ?? []).some((project) => isDeploymentActive(project.latestDeployment?.status)) ? 5000 : LIVE_REFETCH_MS,
   });
 
   const installations = installationsQuery.data?.installations ?? [];
