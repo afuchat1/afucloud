@@ -4,6 +4,7 @@ import { CloudflareRequestError } from "@workspace/cloudflare-integration";
 import {
   CLOUDFLARE_GITHUB_LINK_MESSAGE,
   cloudflareResponseError,
+  HOSTING_NOT_CONFIGURED_MESSAGE,
   isGitHubLinkError,
   PAGES_REQUEST_FAILED,
   requestError,
@@ -55,6 +56,16 @@ test("Provider wording stays out of the message the customer reads", () => {
   assert.equal(mapped.status, 422);
   assert.doesNotMatch(mapped.message, /Cloudflare|Pages/i);
   assert.match(mapped.message, /Check the repository authorization/);
+});
+
+test("A missing platform credential is reported as setup, never as a temporary outage", () => {
+  // cloudflarePlatformAccessToken throws this before any provider call is made.
+  const mapped = requestError(new CloudflareRequestError("AfuCloud hosting is not configured", 503));
+
+  assert.equal(mapped.status, 503);
+  assert.equal(mapped.message, HOSTING_NOT_CONFIGURED_MESSAGE);
+  assert.doesNotMatch(mapped.message, /temporarily unavailable|Cloudflare/i);
+  assert.match(mapped.message, /contact AfuCloud support/i);
 });
 
 test("A rejection without an explanation keeps the actionable generic message", () => {

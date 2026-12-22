@@ -1,6 +1,13 @@
 import type { DbClient, Env } from "../types";
-import { hashText, randomUrlSafeToken } from "@workspace/hosting-core";
+import { hashText, platformSiteUrl, randomUrlSafeToken } from "@workspace/hosting-core";
+import {
+  deploymentReadyAt,
+  isProductionDeployment,
+  previewUnavailableMessage,
+  verifyPreview,
+} from "./hosting-preview-check";
 import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
+import { hostingCnameDomain } from "./hosting-dns";
 import {
   createPagesDeployment,
   getPagesDeployment,
@@ -256,23 +263,56 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
       project.provider_project_name,
       deployment.provider_deployment_id,
     );
-    const status = normalizedPagesStatus(providerDeployment);
-    if (status === "deploying") return;
+    const providerStatus = normalizedPagesStatus(providerDeployment);
+    if (providerStatus === "deploying") return;
+
+    // The provider reports a successful build even when it published nothing,
+    // and the dashboard previews the platform hostname, which only serves the
+    // production deployment. The deployment only counts as ready once the URLs
+    // the customer loads actually answer.
+    const platformUrl = platformSiteUrl(
+      project.provider_project_name,
+      hostingCnameDomain(env),
+    );
+    let status = providerStatus;
+    let errorCode = providerStatus === "failed" ? "provider_build_failed" : null;
+    let errorMessage = providerStatus === "failed"
+      ? "AfuCloud could not build this site. Check the build settings and try again."
+      : null;
+    if (providerStatus === "ready") {
+      const verdict = await verifyPreview({
+        deploymentUrl: providerDeployment.url ?? deployment.deployment_url ?? null,
+        platformUrl,
+        isProduction: isProductionDeployment(providerDeployment, project.production_branch),
+        readyAt: deploymentReadyAt(providerDeployment, deployment),
+      });
+      // A hostname needs a moment to start answering after it is attached, so a
+      // deployment that does not answer yet stays in flight and is re-checked.
+      if (verdict === "waiting") return;
+      if (verdict === "unavailable") {
+        status = "failed";
+        errorCode = "preview_unavailable";
+        errorMessage = previewUnavailableMessage(platformUrl);
+      }
+    }
     await db.updateHostingDeployment(deployment.id, deployment.organization_id, {
       status,
       deployment_url: providerDeployment.url ?? deployment.deployment_url,
       preview_url: deployment.environment === "preview"
         ? providerDeployment.url ?? deployment.preview_url
         : deployment.preview_url,
-      error_code: status === "failed" ? "provider_build_failed" : null,
-      error_message: status === "failed"
-        ? "AfuCloud could not build this site. Check the build settings and try again."
-        : null,
+      error_code: errorCode,
+      error_message: errorMessage,
       completed_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       locked_at: null,
       lease_token_hash: null,
     });
+    if (errorCode === "preview_unavailable" && errorMessage) {
+      await db.insertHostingDeploymentLogs([
+        { ...deploymentLog(deployment.id, 0, "provider", errorMessage), level: "error" },
+      ]).catch(() => {});
+    }
   } catch {
     // Provider polling is best-effort; the next scheduled pass will retry.
   }

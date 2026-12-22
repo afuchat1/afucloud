@@ -194,6 +194,22 @@ const DNS_NOT_MANAGED =
   "AfuCloud does not manage this domain's DNS. Add the record at your DNS provider, or connect Cloudflare to configure it automatically.";
 
 /**
+ * AfuCloud's account token can be scoped to a subset of the zones in its own
+ * account, so holding a zone does not prove the token may read its records.
+ */
+async function canReadZoneRecords(accessToken: string, zoneId: string): Promise<boolean> {
+  try {
+    await cloudflareApi<DnsRecord[]>(accessToken, `zones/${zoneId}/dns_records?per_page=1&page=1`);
+    return true;
+  } catch (error) {
+    if (error instanceof CloudflareRequestError && (error.status === 401 || error.status === 403)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
  * The token and zone that hold this domain's DNS. Domains AfuCloud registered,
  * or whose zone AfuCloud owns, need no customer connection at all; everything
  * else falls back to the Cloudflare account the customer connected.
@@ -208,15 +224,36 @@ async function dnsContext(
   if (!domain) return { domain: null, token: null, zone: null };
 
   const platformToken = env.CLOUDFLARE_API_TOKEN;
+  let platformZone: CloudflareZone | null = null;
   if (platformToken && env.CLOUDFLARE_ACCOUNT_ID) {
-    const platformZone = await findZoneInAccount(platformToken, env.CLOUDFLARE_ACCOUNT_ID, domain.hostname)
+    platformZone = await findZoneInAccount(platformToken, env.CLOUDFLARE_ACCOUNT_ID, domain.hostname)
       .catch(() => null);
-    if (platformZone) return { domain, token: platformToken, zone: platformZone };
+    if (platformZone && await canReadZoneRecords(platformToken, platformZone.id)) {
+      return { domain, token: platformToken, zone: platformZone };
+    }
   }
 
   const token = await getCloudflareUserAccessToken(db, userId, env).catch(() => null);
-  if (!token) return { domain, token: null, zone: null };
-  return { domain, token, zone: await findZone(token, domain.hostname) };
+  if (token) {
+    try {
+      const zone = await findZone(token, domain.hostname);
+      if (zone) return { domain, token, zone };
+    } catch (error) {
+      // A zone in the customer's own account keeps its own error; one AfuCloud
+      // holds is ours to explain below.
+      if (!platformZone) throw error;
+    }
+  }
+
+  // AfuCloud holds the zone but its own credential cannot read it, and the
+  // person has no connection that can either: reconnecting changes nothing.
+  if (platformZone) {
+    throw new CloudflareRequestError(
+      `AfuCloud cannot read the DNS records for ${domain.hostname} yet. Contact AfuCloud support and we will finish the DNS setup for you.`,
+      503,
+    );
+  }
+  return { domain, token: null, zone: null };
 }
 
 cloudflare.get("/callback", async c => {

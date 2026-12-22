@@ -26,6 +26,17 @@ export const CLOUDFLARE_GITHUB_LINK_ERROR_CODES = new Set(["8000010", "8000011",
 export const CLOUDFLARE_GITHUB_LINK_MESSAGE =
   "AfuCloud could not prepare this repository for hosting yet. Try another repository, or contact AfuCloud support and we will finish connecting it for you.";
 
+/**
+ * Shown when AfuCloud's own hosting credentials are missing from the running
+ * API. The provider reports that as a 5xx, which used to read as a temporary
+ * outage and left the customer retrying something that can never succeed.
+ */
+export const HOSTING_NOT_CONFIGURED_MESSAGE =
+  "AfuCloud hosting is not set up on this platform yet. Contact AfuCloud support and we will finish the setup for you.";
+
+/** Matches the "… is not configured" errors AfuCloud's own helpers throw. */
+const CONFIGURATION_ERROR_PATTERN = /not configured/i;
+
 export function isGitHubLinkError(error: unknown): boolean {
   return (
     error instanceof CloudflareRequestError &&
@@ -61,6 +72,11 @@ export function requestError(error: unknown): { status: number; message: string 
     // link as a 403, which reconnecting can never fix.
     if (isGitHubLinkError(error)) {
       return { status: 409, message: CLOUDFLARE_GITHUB_LINK_MESSAGE };
+    }
+    // Checked before the status mapping too: a missing platform credential is
+    // reported as a 5xx by the provider, but retrying can never fix it.
+    if (CONFIGURATION_ERROR_PATTERN.test(error.message)) {
+      return { status: 503, message: HOSTING_NOT_CONFIGURED_MESSAGE };
     }
     if (error.status === 401 || error.status === 403) {
       return {
