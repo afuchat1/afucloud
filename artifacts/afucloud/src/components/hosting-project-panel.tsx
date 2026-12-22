@@ -16,6 +16,7 @@ import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { HostingBuildsTab } from '@/components/hosting-builds-tab';
 import { HostingPreviewTab } from '@/components/hosting-preview-tab';
 import { HostingDomainsTab } from '@/components/hosting-domains-tab';
+import { HostingSettingsTab } from '@/components/hosting-settings-tab';
 import { AlertCircle, Check, Clock, Copy, ExternalLink, Loader2, Trash2 } from 'lucide-react';
 
 export { statusStyles };
@@ -43,6 +44,11 @@ export type HostingProject = {
   productionBranch: string;
   providerProjectName?: string | null;
   previewDeploymentsEnabled?: boolean;
+  framework?: string | null;
+  rootDirectory?: string | null;
+  installCommand?: string | null;
+  buildCommand?: string | null;
+  outputDirectory?: string | null;
   latestDeployment: HostingDeployment | null;
 };
 
@@ -60,6 +66,7 @@ const panelTabs = [
   { key: 'builds', label: 'Build Logs', testId: 'tab-builds' },
   { key: 'preview', label: 'Preview', testId: 'tab-preview' },
   { key: 'domains', label: 'Domains', testId: 'tab-domains' },
+  { key: 'settings', label: 'Settings', testId: 'tab-settings' },
 ] as const;
 
 function formatDuration(start?: string | null, end?: string | null): string {
@@ -345,6 +352,12 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 />
               )}
               {tab === 'domains' && <HostingDomainsTab projectId={project.id} />}
+              {tab === 'settings' && (
+                <HostingSettingsTab
+                  project={project}
+                  onSaved={() => queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] })}
+                />
+              )}
             </div>
 
             <div className="sticky bottom-0 z-10 mt-auto flex items-center justify-between gap-3 border-t border-white/10 bg-[#333939] px-4 py-3 sm:px-6">

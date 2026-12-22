@@ -380,6 +380,43 @@ export async function getGitHubRepositoryBranch(
   return { name: branch.name, commitSha: branch.commit.sha };
 }
 
+/**
+ * Lists one directory of a repository. Returns an empty list for a path the
+ * repository does not have, so callers can probe optional workspace folders.
+ */
+export async function listGitHubRepositoryDirectory(
+  token: string,
+  repositoryFullName: string,
+  directoryPath: string,
+): Promise<Array<{ name: string; path: string; type: "file" | "dir" }>> {
+  const [owner, name] = repositoryFullName.split("/");
+  if (!owner || !name || repositoryFullName.split("/").length !== 2) {
+    throw new Error("Invalid GitHub repository name");
+  }
+  const safePath = directoryPath === "" || directoryPath === "." ? "" : directoryPath;
+  if (safePath && !isSafeRelativePath(safePath)) throw new Error("Invalid GitHub repository directory path");
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${safePath.split("/").filter(Boolean).map(encodeURIComponent).join("/")}`;
+  const response = await fetch(url, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "AfuCloud-Hosting",
+    },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`GitHub directory lookup failed with HTTP ${response.status}`);
+  const result = await response.json() as unknown;
+  if (!Array.isArray(result)) return [];
+  return result.flatMap(entry => {
+    const item = entry as { name?: unknown; path?: unknown; type?: unknown };
+    if (typeof item.name !== "string" || typeof item.path !== "string") return [];
+    if (item.type !== "file" && item.type !== "dir") return [];
+    return [{ name: item.name, path: item.path, type: item.type as "file" | "dir" }];
+  });
+}
+
 export async function readGitHubRepositoryFile(
   token: string,
   repositoryFullName: string,

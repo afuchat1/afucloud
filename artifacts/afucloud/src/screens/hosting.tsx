@@ -103,6 +103,9 @@ export default function HostingPage() {
   const [repositoryId, setRepositoryId] = useState('');
   const [branch, setBranch] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
+  const [installCommand, setInstallCommand] = useState('');
+  const [buildCommand, setBuildCommand] = useState('');
+  const [outputDirectory, setOutputDirectory] = useState('');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
   const [consoleTab, setConsoleTab] = useState<ConsoleTab>('overview');
@@ -192,6 +195,9 @@ export default function HostingPage() {
           rootDirectory,
           framework: 'auto',
           runtime: 'static',
+          ...(installCommand.trim() ? { installCommand: installCommand.trim() } : {}),
+          ...(buildCommand.trim() ? { buildCommand: buildCommand.trim() } : {}),
+          ...(outputDirectory.trim() ? { outputDirectory: outputDirectory.trim() } : {}),
         }),
       }),
     onSuccess: () => {
@@ -201,6 +207,9 @@ export default function HostingPage() {
       setRepositoryId('');
       setBranch('');
       setRootDirectory('.');
+      setInstallCommand('');
+      setBuildCommand('');
+      setOutputDirectory('');
     },
     onError: (error: Error) => {
       toast({ title: 'Could not create the site', description: error.message, variant: 'destructive' });
@@ -537,6 +546,49 @@ export default function HostingPage() {
                 data-testid="input-site-root"
               />
               <p className="text-xs text-muted-foreground">Use . for the repository root.</p>
+            </div>
+
+            <div className="space-y-3 rounded-md border border-input px-3 py-3" data-testid="site-build-settings">
+              <div>
+                <p className="text-sm font-medium">Build settings</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Leave these empty to detect them from the repository. Set them when detection picks the
+                  wrong app in a monorepo — for example a workspace at artifacts/my-app.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="site-install-command">Install command</Label>
+                <Input
+                  id="site-install-command"
+                  value={installCommand}
+                  onChange={(event) => setInstallCommand(event.target.value)}
+                  placeholder="Auto — e.g. pnpm install"
+                  data-testid="input-site-install-command"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="site-build-command">Build command</Label>
+                <Input
+                  id="site-build-command"
+                  value={buildCommand}
+                  onChange={(event) => setBuildCommand(event.target.value)}
+                  placeholder="Auto — e.g. pnpm --filter @workspace/app run build"
+                  data-testid="input-site-build-command"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="site-output-directory">Output directory</Label>
+                <Input
+                  id="site-output-directory"
+                  value={outputDirectory}
+                  onChange={(event) => setOutputDirectory(event.target.value)}
+                  placeholder="Auto — e.g. artifacts/ajs-remote-job/dist"
+                  data-testid="input-site-output-directory"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Folder published after the build, relative to the root directory.
+                </p>
+              </div>
             </div>
 
             {createMutation.error && (
