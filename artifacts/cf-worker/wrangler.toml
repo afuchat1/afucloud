@@ -60,6 +60,8 @@ GITHUB_APP_AUTH_CALLBACK_URL = "https://api.afuchat.com/v1/hosting/github/oauth/
 # SUPABASE_SERVICE_KEY      — Supabase service role key
 # SUPABASE_ANON_KEY         — Supabase public anon key for sign-up/sign-in
 # JWT_SECRET                — JWT signing secret
+# CLOUDFLARE_API_TOKEN      — account API token with Pages Write used to host every
+#                             site; without it every hosting action answers 503
 # CLOUDFLARE_R2_SECRET_ACCESS_KEY  — R2 S3-compatible secret key
 # CLOUDFLARE_OAUTH_CLIENT_ID — OAuth client ID
 # CLOUDFLARE_OAUTH_CLIENT_SECRET — OAuth client secret
