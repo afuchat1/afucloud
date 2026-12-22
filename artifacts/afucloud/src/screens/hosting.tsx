@@ -548,45 +548,48 @@ export default function HostingPage() {
               <p className="text-xs text-muted-foreground">Use . for the repository root.</p>
             </div>
 
-            <details className="rounded-md border border-input px-3 py-2" data-testid="site-build-settings">
-              <summary className="cursor-pointer text-sm font-medium">Build settings</summary>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Leave these empty to detect them from the repository. Set them when detection picks the
-                wrong app in a monorepo or the build needs a different command.
-              </p>
-              <div className="mt-3 space-y-3">
-                <div className="space-y-2">
-                  <Label htmlFor="site-install-command">Install command</Label>
-                  <Input
-                    id="site-install-command"
-                    value={installCommand}
-                    onChange={(event) => setInstallCommand(event.target.value)}
-                    placeholder="Auto — e.g. pnpm install"
-                    data-testid="input-site-install-command"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="site-build-command">Build command</Label>
-                  <Input
-                    id="site-build-command"
-                    value={buildCommand}
-                    onChange={(event) => setBuildCommand(event.target.value)}
-                    placeholder="Auto — e.g. pnpm --filter @workspace/app run build"
-                    data-testid="input-site-build-command"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="site-output-directory">Output directory</Label>
-                  <Input
-                    id="site-output-directory"
-                    value={outputDirectory}
-                    onChange={(event) => setOutputDirectory(event.target.value)}
-                    placeholder="Auto — e.g. artifacts/app/dist"
-                    data-testid="input-site-output-directory"
-                  />
-                </div>
+            <div className="space-y-3 rounded-md border border-input px-3 py-3" data-testid="site-build-settings">
+              <div>
+                <p className="text-sm font-medium">Build settings</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Leave these empty to detect them from the repository. Set them when detection picks the
+                  wrong app in a monorepo — for example a workspace at artifacts/my-app.
+                </p>
               </div>
-            </details>
+              <div className="space-y-2">
+                <Label htmlFor="site-install-command">Install command</Label>
+                <Input
+                  id="site-install-command"
+                  value={installCommand}
+                  onChange={(event) => setInstallCommand(event.target.value)}
+                  placeholder="Auto — e.g. pnpm install"
+                  data-testid="input-site-install-command"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="site-build-command">Build command</Label>
+                <Input
+                  id="site-build-command"
+                  value={buildCommand}
+                  onChange={(event) => setBuildCommand(event.target.value)}
+                  placeholder="Auto — e.g. pnpm --filter @workspace/app run build"
+                  data-testid="input-site-build-command"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="site-output-directory">Output directory</Label>
+                <Input
+                  id="site-output-directory"
+                  value={outputDirectory}
+                  onChange={(event) => setOutputDirectory(event.target.value)}
+                  placeholder="Auto — e.g. artifacts/ajs-remote-job/dist"
+                  data-testid="input-site-output-directory"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Folder published after the build, relative to the root directory.
+                </p>
+              </div>
+            </div>
 
             {createMutation.error && (
               <p className="text-sm text-destructive">{(createMutation.error as Error).message}</p>
