@@ -40,6 +40,7 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
+import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
@@ -208,38 +209,6 @@ function normalizeFramework(value: unknown): Framework {
     ? value as Framework
     : "auto";
 }
-
-function detectFramework(packageJsonText: string | null): Framework {
-  if (!packageJsonText) return "static";
-  try {
-    const packageJson = JSON.parse(packageJsonText) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
-    if (dependencies["@angular/core"]) return "angular";
-    if (dependencies.next) return "nextjs";
-    if (dependencies.vue) return "vue";
-    if (dependencies.vite && dependencies.react) return "vite";
-    if (dependencies.vite) return "vite";
-    if (dependencies.react) return "react";
-  } catch {
-    return "static";
-  }
-  return "static";
-}
-
-/**
- * Cloudflare Pages publishes the repository as-is when a project has no build
- * command, which serves raw framework source instead of a built site. Fill in
- * the standard commands for a detected framework when none were supplied.
- */
-const frameworkBuildDefaults: Record<string, { install: string; build: string; output?: string }> = {
-  vite: { install: "npm install", build: "npm run build", output: "dist" },
-  react: { install: "npm install", build: "npm run build", output: "build" },
-  vue: { install: "npm install", build: "npm run build", output: "dist" },
-  nextjs: { install: "npm install", build: "npm run build", output: "out" },
-};
 
 function validCommitSha(value: unknown): value is string {
   return typeof value === "string" && /^[a-f0-9]{40,64}$/i.test(value);
@@ -420,10 +389,6 @@ async function configurePagesEnvironment(
       preview: { env_vars: values.preview },
     },
   });
-}
-
-function packageFilePath(rootDirectory: string): string {
-  return rootDirectory === "." ? "package.json" : `${rootDirectory}/package.json`;
 }
 
 function nextConfigPath(rootDirectory: string): string {
@@ -805,10 +770,19 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     providerAccountId = cloudflarePlatformAccountId(c.env);
     accessToken = cloudflareTokenForProject(c.env);
 
-    let detectedFramework = requestedFramework;
-    const packageJson = await readGitHubRepositoryFile(token, repository.full_name, packageFilePath(rootDirectory));
-    if (detectedFramework === "auto") detectedFramework = detectFramework(packageJson);
-    let resolvedOutputDirectory = outputDirectory || null;
+    // A monorepo root has no framework dependencies of its own, so an "auto"
+    // site resolves the workspace app that really builds instead of publishing
+    // the raw repository.
+    const plan = requestedFramework === "auto"
+      ? await resolveBuildPlan(token, repository.full_name, rootDirectory)
+      : {
+        framework: requestedFramework,
+        installCommand: frameworkBuildDefaults[requestedFramework]?.install ?? null,
+        buildCommand: frameworkBuildDefaults[requestedFramework]?.build ?? null,
+        outputDirectory: frameworkBuildDefaults[requestedFramework]?.output ?? null,
+      };
+    const detectedFramework = plan.framework;
+    let resolvedOutputDirectory = outputDirectory || plan.outputDirectory || null;
     if (detectedFramework === "nextjs") {
       const nextConfig = await readGitHubRepositoryFile(token, repository.full_name, nextConfigPath(rootDirectory));
       if (!nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig)) {
@@ -820,10 +794,8 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       resolvedOutputDirectory ??= "out";
     }
 
-    const defaults = frameworkBuildDefaults[detectedFramework];
-    const resolvedInstallCommand = installCommand ?? defaults?.install ?? null;
-    const resolvedBuildCommand = buildCommand ?? defaults?.build ?? null;
-    resolvedOutputDirectory ??= defaults?.output ?? null;
+    const resolvedInstallCommand = installCommand ?? plan.installCommand;
+    const resolvedBuildCommand = buildCommand ?? plan.buildCommand;
 
     providerProjectName = projectSlug(name, organizationId);
     // When a build runner is configured, AfuCloud builds the site itself and
