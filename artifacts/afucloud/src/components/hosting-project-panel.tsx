@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -129,6 +129,19 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
       setAutoDeploy(project?.previewDeploymentsEnabled !== false);
     }
   }, [open, project?.id, project?.previewDeploymentsEnabled, initialTab]);
+
+  // Once the deployment being watched finishes, show the live site instead of
+  // leaving the customer on the log tail.
+  const latestStatus = deployments[0]?.status ?? null;
+  const previousStatus = useRef<string | null>(null);
+  useEffect(() => {
+    const before = previousStatus.current;
+    previousStatus.current = latestStatus;
+    if (!open || !before) return;
+    if (isDeploymentActive(before) && (latestStatus === 'ready' || latestStatus === 'success')) {
+      setTab('preview');
+    }
+  }, [open, latestStatus]);
 
   const copy = async (value: string) => {
     try {
