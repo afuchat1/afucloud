@@ -874,6 +874,21 @@ export function createDbClient(env: Env) {
       const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&limit=1`);
       return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
     },
+    // The same GitHub installation can be linked by more than one organization,
+    // so lookups are scoped to the organization whenever one is known.
+    async getGithubInstallationForOrganization(installationId: string, organizationId: string) {
+      const params = new URLSearchParams({
+        installation_id: `eq.${installationId}`,
+        organization_id: `eq.${organizationId}`,
+        limit: "1",
+      });
+      const r = await request(`/github_installations?${params}`);
+      return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
+    },
+    async getGithubInstallationsByInstallationId(installationId: string) {
+      const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}`);
+      return checkedRows<any>(r, "GitHub installation lookup");
+    },
     async createGithubInstallation(data: Record<string, unknown>) {
       const r = await request("/github_installations", "POST", data, { Prefer: "return=representation" });
       return (await checkedRows<any>(r, "GitHub installation save"))[0] ?? null;

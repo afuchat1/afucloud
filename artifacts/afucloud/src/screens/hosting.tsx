@@ -74,6 +74,25 @@ type Repository = {
 
 type CloudflareAccount = { id: string; name: string };
 
+const frameworkLabels: Record<string, string> = {
+  static: 'Static site (no build)',
+  vite: 'Vite',
+  react: 'React',
+  vue: 'Vue',
+  angular: 'Angular',
+  nextjs: 'Next.js (static export)',
+};
+
+const frameworkLabel = (value: string) => frameworkLabels[value] ?? value;
+
+type BuildSettings = {
+  framework: string;
+  installCommand: string | null;
+  buildCommand: string | null;
+  outputDirectory: string | null;
+  staticExportRequired: boolean;
+};
+
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
   connected: { title: 'GitHub connected', description: 'Your repositories are now available for hosting.', failed: false },
   denied: { title: 'GitHub authorization cancelled', description: 'No changes were made.', failed: true },
@@ -95,6 +114,11 @@ export default function HostingPage() {
   const [branch, setBranch] = useState('');
   const [accountId, setAccountId] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
+  const [settingsRoot, setSettingsRoot] = useState('.');
+  const [framework, setFramework] = useState('auto');
+  const [installCommand, setInstallCommand] = useState('');
+  const [buildCommand, setBuildCommand] = useState('');
+  const [outputDirectory, setOutputDirectory] = useState('');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [panelTab, setPanelTab] = useState('builds');
   const [deleteTarget, setDeleteTarget] = useState<HostingProject | null>(null);
@@ -157,6 +181,26 @@ export default function HostingPage() {
     enabled: open && Boolean(activeInstallationId && selectedRepository),
   });
 
+  // Detected build settings, requested as soon as a repository is picked so the
+  // commands appear next to the branch instead of only after the site exists.
+  const buildSettingsQuery = useQuery({
+    queryKey: ['hosting', 'build-settings', activeInstallationId, selectedRepository?.fullName, settingsRoot],
+    queryFn: () =>
+      jsonFetch<BuildSettings>(
+        `/v1/hosting/github/installations/${activeInstallationId}/repositories/${selectedRepository!.fullName}/build-settings?rootDirectory=${encodeURIComponent(settingsRoot || '.')}`,
+      ),
+    enabled: open && Boolean(activeInstallationId && selectedRepository),
+  });
+
+  useEffect(() => {
+    const settings = buildSettingsQuery.data;
+    if (!settings) return;
+    setFramework(settings.framework);
+    setInstallCommand(settings.installCommand ?? '');
+    setBuildCommand(settings.buildCommand ?? '');
+    setOutputDirectory(settings.outputDirectory ?? '');
+  }, [buildSettingsQuery.data]);
+
   const connectMutation = useMutation({
     mutationFn: () => jsonFetch<{ authorizationUrl: string }>('/v1/hosting/github/install', { method: 'POST' }),
     onSuccess: (data) => {
@@ -193,8 +237,11 @@ export default function HostingPage() {
           providerAccountId: accountId,
           productionBranch: branch,
           rootDirectory,
-          framework: 'auto',
+          framework: framework || 'auto',
           runtime: 'static',
+          installCommand: installCommand.trim() || null,
+          buildCommand: buildCommand.trim() || null,
+          outputDirectory: outputDirectory.trim() || null,
         }),
       }),
     onSuccess: () => {
@@ -206,6 +253,11 @@ export default function HostingPage() {
       setBranch('');
       setAccountId('');
       setRootDirectory('.');
+      setSettingsRoot('.');
+      setFramework('auto');
+      setInstallCommand('');
+      setBuildCommand('');
+      setOutputDirectory('');
     },
     onError: (error: Error) => {
       toast({ title: 'Could not create the site', description: error.message, variant: 'destructive' });
@@ -536,6 +588,7 @@ export default function HostingPage() {
                   const repo = (repositoriesQuery.data ?? []).find((item) => item.id === event.target.value);
                   setRepositoryId(event.target.value);
                   setBranch(repo?.defaultBranch ?? '');
+                  setSettingsRoot(rootDirectory.trim() || '.');
                 }}
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 required
@@ -578,6 +631,73 @@ export default function HostingPage() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="space-y-2" data-testid="build-settings">
+              <div className="flex items-center justify-between gap-2">
+                <Label>Build settings</Label>
+                {selectedRepository && (
+                  <span className="text-xs text-muted-foreground" data-testid="text-detected-framework">
+                    {buildSettingsQuery.isLoading
+                      ? 'Detecting…'
+                      : buildSettingsQuery.data
+                        ? `Detected: ${frameworkLabel(framework)}`
+                        : 'Not detected'}
+                  </span>
+                )}
+              </div>
+              {!selectedRepository ? (
+                <p className="text-xs text-muted-foreground">
+                  Pick a repository and its build commands appear here.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {buildSettingsQuery.data?.staticExportRequired && (
+                    <p className="text-xs text-destructive">
+                      This Next.js app has no static export configured, so AfuCloud cannot build it yet.
+                    </p>
+                  )}
+                  <div className="space-y-1">
+                    <Label htmlFor="site-install-command" className="text-xs text-muted-foreground">
+                      Install command
+                    </Label>
+                    <Input
+                      id="site-install-command"
+                      value={installCommand}
+                      onChange={(event) => setInstallCommand(event.target.value)}
+                      placeholder="npm install"
+                      data-testid="input-install-command"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="site-build-command" className="text-xs text-muted-foreground">
+                      Build command
+                    </Label>
+                    <Input
+                      id="site-build-command"
+                      value={buildCommand}
+                      onChange={(event) => setBuildCommand(event.target.value)}
+                      placeholder="npm run build"
+                      data-testid="input-build-command"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="site-output-directory" className="text-xs text-muted-foreground">
+                      Output directory
+                    </Label>
+                    <Input
+                      id="site-output-directory"
+                      value={outputDirectory}
+                      onChange={(event) => setOutputDirectory(event.target.value)}
+                      placeholder="dist"
+                      data-testid="input-output-directory"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Detected from the repository. Leave the commands empty to publish it as-is.
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -625,6 +745,7 @@ export default function HostingPage() {
                 id="site-root"
                 value={rootDirectory}
                 onChange={(event) => setRootDirectory(event.target.value)}
+                onBlur={() => setSettingsRoot(rootDirectory.trim() || '.')}
                 placeholder="."
                 data-testid="input-site-root"
               />

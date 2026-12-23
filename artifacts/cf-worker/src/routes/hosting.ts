@@ -570,13 +570,17 @@ hosting.get("/github/oauth/callback", async c => {
     // existing installation here so the user lands back on the dashboard.
     const userInstallations = await listGitHubUserInstallations(tokenResult.access_token);
     const linkedInstallationIds: string[] = [];
-    let installationOwnedElsewhere = false;
     for (const item of userInstallations) {
       const installationId = String(item.id);
-      const existing = await db.getGithubInstallationByInstallationId(installationId);
+      // One GitHub installation can serve several AfuCloud organizations, so an
+      // account that is already linked elsewhere is attached to this
+      // organization instead of being refused.
+      const existing = await db.getGithubInstallationForOrganization(installationId, stateRow.organization_id);
       if (existing) {
-        if (existing.organization_id === stateRow.organization_id) linkedInstallationIds.push(installationId);
-        else installationOwnedElsewhere = true;
+        if (!existing.active) {
+          await db.updateGithubInstallation(existing.id, { active: true, updated_at: new Date().toISOString() });
+        }
+        linkedInstallationIds.push(installationId);
         continue;
       }
       await db.createGithubInstallation({
@@ -601,11 +605,6 @@ hosting.get("/github/oauth/callback", async c => {
       destination.searchParams.set("github", "connected");
       return c.redirect(destination.toString(), 302);
     }
-    if (installationOwnedElsewhere) {
-      destination.searchParams.set("github", "already-linked");
-      return c.redirect(destination.toString(), 302);
-    }
-
     const installationUrl = new URL(`https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new`);
     installationUrl.searchParams.set("state", installState);
     return c.redirect(installationUrl.toString(), 302);
@@ -656,11 +655,7 @@ hosting.get("/github/callback", async c => {
       return c.redirect(destination.toString(), 302);
     }
 
-    const existing = await db.getGithubInstallationByInstallationId(installationId);
-    if (existing && existing.organization_id !== stateRow.organization_id) {
-      destination.searchParams.set("github", "already-linked");
-      return c.redirect(destination.toString(), 302);
-    }
+    const existing = await db.getGithubInstallationForOrganization(installationId, stateRow.organization_id);
     if (existing) {
       await db.updateGithubInstallation(existing.id, {
         account_login: installation.account.login,
@@ -736,6 +731,42 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     const repositoryFullName = `${c.req.param("owner")}/${c.req.param("repository")}`;
     const branches = await listGitHubRepositoryBranches(token, repositoryFullName);
     return c.json(branches.map(name => ({ name })));
+  } catch (error) {
+    const result = requestError(error);
+    return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
+  }
+});
+
+/**
+ * Build settings for a repository the user just picked, so the dashboard can
+ * show the framework, install/build commands and output directory right away
+ * instead of only after the site is created.
+ */
+hosting.get("/github/installations/:installationId/repositories/:owner/:repository/build-settings", requireAuth, requireAccountAuth, async c => {
+  const db = createDbClient(c.env);
+  try {
+    if (!await rateLimit(db, `hosting:build-settings:${c.get("userId")}`, 120)) {
+      return c.json({ error: "Build settings lookup is temporarily rate limited." }, 429);
+    }
+    const requestedRoot = c.req.query("rootDirectory") ?? "";
+    const rootDirectory = isSafeRelativePath(requestedRoot) ? requestedRoot : ".";
+    const token = await installationToken(db, c.get("organizationId")!, c.req.param("installationId"), c.env);
+    const repositoryFullName = `${c.req.param("owner")}/${c.req.param("repository")}`;
+    const packageJson = await readGitHubRepositoryFile(token, repositoryFullName, packageFilePath(rootDirectory));
+    const framework = detectFramework(packageJson);
+    const defaults = frameworkBuildDefaults[framework];
+    let staticExportRequired = false;
+    if (framework === "nextjs") {
+      const nextConfig = await readGitHubRepositoryFile(token, repositoryFullName, nextConfigPath(rootDirectory));
+      staticExportRequired = !nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig);
+    }
+    return c.json({
+      framework,
+      installCommand: defaults?.install ?? null,
+      buildCommand: defaults?.build ?? null,
+      outputDirectory: defaults?.output ?? null,
+      staticExportRequired,
+    });
   } catch (error) {
     const result = requestError(error);
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
@@ -1566,9 +1597,9 @@ hosting.post("/webhooks/github", async c => {
 
     let accepted = 0;
     if (event === "installation" && payload.action === "deleted" && installationId) {
-      const existing = await db.getGithubInstallationByInstallationId(installationId);
-      if (existing) {
-        await db.updateGithubInstallation(existing.id, {
+      const existing = await db.getGithubInstallationsByInstallationId(installationId);
+      for (const installation of existing) {
+        await db.updateGithubInstallation(installation.id, {
           active: false,
           updated_at: new Date().toISOString(),
         });
@@ -1578,8 +1609,9 @@ hosting.post("/webhooks/github", async c => {
       const ref = typeof payload.ref === "string" ? payload.ref.replace(/^refs\/heads\//, "") : "";
       const sha = payload.after;
       if (repository && /^\d+$/.test(String(repository.id ?? "")) && ref && validCommitSha(sha)) {
-        const installation = await db.getGithubInstallationByInstallationId(installationId);
-        if (installation?.active) {
+        const installations = (await db.getGithubInstallationsByInstallationId(installationId))
+          .filter(installation => installation.active);
+        for (const installation of installations) {
           const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
             project.github_repository_id === String(repository.id) &&
             (project.production_branch === ref || project.preview_deployments_enabled),
@@ -1620,8 +1652,9 @@ hosting.post("/webhooks/github", async c => {
         branch &&
         /^\d+$/.test(String(repository.id ?? ""))
       ) {
-        const installation = await db.getGithubInstallationByInstallationId(installationId);
-        if (installation?.active) {
+        const installations = (await db.getGithubInstallationsByInstallationId(installationId))
+          .filter(installation => installation.active);
+        for (const installation of installations) {
           const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
             project.github_repository_id === String(repository.id) &&
             project.preview_deployments_enabled,
