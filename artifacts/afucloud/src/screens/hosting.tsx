@@ -84,6 +84,25 @@ const consoleTabs: { key: ConsoleTab; label: string }[] = [
   { key: 'domains', label: 'Domains' },
 ];
 
+const frameworkLabels: Record<string, string> = {
+  static: 'Static site (no build)',
+  vite: 'Vite',
+  react: 'React',
+  vue: 'Vue',
+  angular: 'Angular',
+  nextjs: 'Next.js (static export)',
+};
+
+const frameworkLabel = (value: string) => frameworkLabels[value] ?? value;
+
+type BuildSettings = {
+  framework: string;
+  installCommand: string | null;
+  buildCommand: string | null;
+  outputDirectory: string | null;
+  staticExportRequired: boolean;
+};
+
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
   connected: { title: 'GitHub connected', description: 'Your repositories are now available for hosting.', failed: false },
   denied: { title: 'GitHub authorization cancelled', description: 'No changes were made.', failed: true },
@@ -103,6 +122,8 @@ export default function HostingPage() {
   const [repositoryId, setRepositoryId] = useState('');
   const [branch, setBranch] = useState('');
   const [rootDirectory, setRootDirectory] = useState('.');
+  const [settingsRoot, setSettingsRoot] = useState('.');
+  const [framework, setFramework] = useState('auto');
   const [installCommand, setInstallCommand] = useState('');
   const [buildCommand, setBuildCommand] = useState('');
   const [outputDirectory, setOutputDirectory] = useState('');
@@ -165,6 +186,26 @@ export default function HostingPage() {
     enabled: open && Boolean(activeInstallationId && selectedRepository),
   });
 
+  // Detected build settings, requested as soon as a repository is picked so the
+  // commands appear next to the branch instead of only after the site exists.
+  const buildSettingsQuery = useQuery({
+    queryKey: ['hosting', 'build-settings', activeInstallationId, selectedRepository?.fullName, settingsRoot],
+    queryFn: () =>
+      jsonFetch<BuildSettings>(
+        `/v1/hosting/github/installations/${activeInstallationId}/repositories/${selectedRepository!.fullName}/build-settings?rootDirectory=${encodeURIComponent(settingsRoot || '.')}`,
+      ),
+    enabled: open && Boolean(activeInstallationId && selectedRepository),
+  });
+
+  useEffect(() => {
+    const settings = buildSettingsQuery.data;
+    if (!settings) return;
+    setFramework(settings.framework);
+    setInstallCommand(settings.installCommand ?? '');
+    setBuildCommand(settings.buildCommand ?? '');
+    setOutputDirectory(settings.outputDirectory ?? '');
+  }, [buildSettingsQuery.data]);
+
   // GitHub can refuse the branch listing (missing Contents permission on the App).
   // Keep the repository's default branch selectable so site creation is not blocked.
   const branchOptions = (branchesQuery.data ?? []).map((item) => item.name);
@@ -193,7 +234,7 @@ export default function HostingPage() {
           repositoryFullName: selectedRepository?.fullName,
           productionBranch: branch,
           rootDirectory,
-          framework: 'auto',
+          framework: framework || 'auto',
           runtime: 'static',
           ...(installCommand.trim() ? { installCommand: installCommand.trim() } : {}),
           ...(buildCommand.trim() ? { buildCommand: buildCommand.trim() } : {}),
@@ -207,6 +248,8 @@ export default function HostingPage() {
       setRepositoryId('');
       setBranch('');
       setRootDirectory('.');
+      setSettingsRoot('.');
+      setFramework('auto');
       setInstallCommand('');
       setBuildCommand('');
       setOutputDirectory('');
@@ -484,6 +527,7 @@ export default function HostingPage() {
                   const repo = (repositoriesQuery.data ?? []).find((item) => item.id === event.target.value);
                   setRepositoryId(event.target.value);
                   setBranch(repo?.defaultBranch ?? '');
+                  setSettingsRoot(rootDirectory.trim() || '.');
                 }}
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 required
@@ -542,6 +586,7 @@ export default function HostingPage() {
                 id="site-root"
                 value={rootDirectory}
                 onChange={(event) => setRootDirectory(event.target.value)}
+                onBlur={() => setSettingsRoot(rootDirectory.trim() || '.')}
                 placeholder="."
                 data-testid="input-site-root"
               />
@@ -556,6 +601,20 @@ export default function HostingPage() {
                   wrong app in a monorepo — for example a workspace at artifacts/my-app.
                 </p>
               </div>
+              {selectedRepository && (
+                <p className="text-xs text-muted-foreground" data-testid="text-detected-framework">
+                  {buildSettingsQuery.isLoading
+                    ? 'Detecting…'
+                    : buildSettingsQuery.data
+                      ? `Detected: ${frameworkLabel(framework)}`
+                      : 'Not detected'}
+                </p>
+              )}
+              {buildSettingsQuery.data?.staticExportRequired && (
+                <p className="text-xs text-destructive">
+                  This Next.js app has no static export configured, so AfuCloud cannot build it yet.
+                </p>
+              )}
               <div className="space-y-2">
                 <Label htmlFor="site-install-command">Install command</Label>
                 <Input

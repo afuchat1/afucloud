@@ -4,6 +4,12 @@ import {
   type CloudflareApiEnvelope,
 } from "@workspace/cloudflare-integration";
 import { normalizePagesLogs, type PagesLog } from "./pages-logs";
+import {
+  pagesAssetManifest,
+  pagesAssetUploadBody,
+  pagesDeploymentForm,
+  type PagesFile,
+} from "./pages-upload-form";
 import { cloudflareResponseError } from "./hosting-errors";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
@@ -199,6 +205,50 @@ export async function createPagesProject(
     accessToken,
     `accounts/${assertAccountId(input.accountId)}/pages/projects`,
     { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+/**
+ * Publishes a set of files with Cloudflare Pages Direct Upload.
+ *
+ * Pages resolves a deployment's manifest against its asset store, so the files
+ * must be uploaded first: a manifest hash that was never uploaded serves HTTP
+ * 500 on every request. The asset endpoints are authenticated with the
+ * short-lived upload token, not the account access token.
+ */
+export async function createDirectUploadPagesDeployment(
+  accessToken: string,
+  accountId: string,
+  projectName: string,
+  input: { branch: string; files: PagesFile[] },
+): Promise<PagesDeployment> {
+  const { manifest, assets } = await pagesAssetManifest(input.files);
+  if (!Object.keys(manifest).length) throw new Error("The repository has no files to publish");
+
+  const upload = await pagesApi<{ jwt: string }>(
+    accessToken,
+    endpoint(accountId, projectName, "/upload-token"),
+  );
+  const uploadToken = upload?.jwt;
+  if (!uploadToken) throw new Error("Cloudflare Pages did not issue an upload token");
+
+  const missing = await pagesApi<string[]>(uploadToken, "pages/assets/check-missing", {
+    method: "POST",
+    body: JSON.stringify({ hashes: assets.map(asset => asset.hash) }),
+  });
+  const missingHashes = new Set(Array.isArray(missing) ? missing : []);
+  const pending = assets.filter(asset => missingHashes.has(asset.hash));
+  if (pending.length) {
+    await pagesApi<unknown>(uploadToken, "pages/assets/upload", {
+      method: "POST",
+      body: JSON.stringify(pagesAssetUploadBody(pending)),
+    });
+  }
+
+  return pagesApi<PagesDeployment>(
+    accessToken,
+    endpoint(accountId, projectName, "/deployments"),
+    { method: "POST", body: pagesDeploymentForm(input.branch, manifest, input.files) },
   );
 }
 

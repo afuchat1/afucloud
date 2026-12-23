@@ -1,5 +1,11 @@
 import type { DbClient, Env } from "../types";
-import { hashText, platformSiteUrl, randomUrlSafeToken } from "@workspace/hosting-core";
+import {
+  createGitHubInstallationToken,
+  hashText,
+  listGitHubRepositoryFiles,
+  platformSiteUrl,
+  randomUrlSafeToken,
+} from "@workspace/hosting-core";
 import {
   deploymentReadyAt,
   isProductionDeployment,
@@ -9,14 +15,27 @@ import {
 import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
 import { hostingCnameDomain } from "./hosting-dns";
 import {
+  createDirectUploadPagesDeployment,
   createPagesDeployment,
   getPagesDeployment,
   getPagesProject,
   normalizedPagesStatus,
   type PagesDeployment,
 } from "./cloudflare-pages";
-import { dispatchSiteBuild } from "./build-dispatch";
+import { buildRunnerUrl, dispatchSiteBuild } from "./build-dispatch";
 import { CLOUDFLARE_GITHUB_LINK_MESSAGE, isGitHubLinkError } from "./hosting-errors";
+
+async function installationToken(env: Env, installationId: string): Promise<string> {
+  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
+    throw new Error("GitHub App hosting is not configured on the AfuCloud API Worker.");
+  }
+  const token = await createGitHubInstallationToken(
+    env.GITHUB_APP_ID,
+    env.GITHUB_APP_PRIVATE_KEY,
+    installationId,
+  );
+  return token.token;
+}
 
 function deploymentLog(deploymentId: string, sequence: number, stage: string, message: string) {
   return {
@@ -135,15 +154,17 @@ export async function processHostingDeploymentById(
 
   try {
     const accessToken = getCloudflarePlatformAccessToken(env);
-    // A direct-upload Pages project has no Git source: AfuCloud builds the site
-    // itself and uploads the output, while older projects keep the provider
-    // build from the linked repository.
+    // A project with no Git source is published by AfuCloud itself: a
+    // configured build runner builds the site, otherwise its files are uploaded
+    // straight from the customer's repository, so publishing never depends on
+    // the provider's Git app having access to that repository.
     const pagesProject = await getPagesProject(
       accessToken,
       project.provider_account_id,
       project.provider_project_name,
     );
-    if (!pagesProject.source) {
+    const directUpload = !pagesProject.source;
+    if (directUpload && buildRunnerUrl(env)) {
       const dispatched = await dispatchSiteBuild(env, db, { deployment, project, installation });
       if (!dispatched.dispatched) {
         await finish({
@@ -167,16 +188,33 @@ export async function processHostingDeploymentById(
       ]).catch(() => {});
       return;
     }
-    const providerDeployment = await createPagesDeployment(
-      accessToken,
-      project.provider_account_id,
-      project.provider_project_name,
-      {
-        branch: deployment.branch,
-        commitSha: deployment.commit_sha,
-        commitMessage: deployment.commit_message,
-      },
-    );
+    let uploadedFiles = 0;
+    let providerDeployment: PagesDeployment;
+    if (directUpload) {
+      const files = await listGitHubRepositoryFiles(
+        await installationToken(env, installation.installation_id),
+        project.repository_full_name,
+        deployment.commit_sha || deployment.branch,
+      );
+      uploadedFiles = files.length;
+      providerDeployment = await createDirectUploadPagesDeployment(
+        accessToken,
+        project.provider_account_id,
+        project.provider_project_name,
+        { branch: deployment.branch, files },
+      );
+    } else {
+      providerDeployment = await createPagesDeployment(
+        accessToken,
+        project.provider_account_id,
+        project.provider_project_name,
+        {
+          branch: deployment.branch,
+          commitSha: deployment.commit_sha,
+          commitMessage: deployment.commit_message,
+        },
+      );
+    }
     const upstreamId = providerDeploymentId(providerDeployment);
     if (!upstreamId) throw new Error("Cloudflare Pages did not return a deployment identifier");
 
@@ -189,7 +227,9 @@ export async function processHostingDeploymentById(
       preview_url: deployment.environment === "preview" ? providerDeployment.url ?? null : null,
       error_code: status === "failed" ? "provider_build_failed" : null,
       error_message: status === "failed"
-        ? "AfuCloud could not build this site. Check the build settings and try again."
+        ? directUpload
+          ? "AfuCloud could not publish the uploaded site. Check that the repository contains an index.html."
+          : "AfuCloud could not build this site. Check the build settings and try again."
         : null,
       completed_at: finished ? new Date().toISOString() : null,
     });
@@ -198,7 +238,9 @@ export async function processHostingDeploymentById(
         deployment.id,
         0,
         "provider",
-        `AfuCloud accepted the ${deployment.environment} deployment.`,
+        directUpload
+          ? `AfuCloud uploaded ${uploadedFiles} file${uploadedFiles === 1 ? "" : "s"} for the ${deployment.environment} deployment.`
+          : `AfuCloud accepted the ${deployment.environment} deployment.`,
       ),
     ]).catch(() => {});
   } catch (error) {

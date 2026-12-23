@@ -40,7 +40,7 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import { detectFramework, frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
@@ -240,6 +240,15 @@ function validateHostname(value: unknown): string | null {
   return hostname;
 }
 
+/**
+ * A site with no install or build step is published by direct upload instead of
+ * a provider Git build, so it works for any customer repository.
+ */
+function projectNeedsBuild(project: any): boolean {
+  return [project.install_command, project.build_command]
+    .some(value => typeof value === "string" && Boolean(value.trim()));
+}
+
 function pagesBuildConfig(project: any): Record<string, unknown> {
   const commands = [project.install_command, project.build_command]
     .filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
@@ -391,6 +400,10 @@ async function configurePagesEnvironment(
   });
 }
 
+function packageFilePath(rootDirectory: string): string {
+  return rootDirectory === "." ? "package.json" : `${rootDirectory}/package.json`;
+}
+
 function nextConfigPath(rootDirectory: string): string {
   return rootDirectory === "." ? "next.config.js" : `${rootDirectory}/next.config.js`;
 }
@@ -498,6 +511,9 @@ hosting.get("/github/oauth/callback", async c => {
       // already linked gets its own row here instead of being refused.
       const existing = await db.getGithubInstallationByInstallationId(installationId, stateRow.organization_id);
       if (existing) {
+        if (!existing.active) {
+          await db.updateGithubInstallation(existing.id, { active: true, updated_at: new Date().toISOString() });
+        }
         linkedInstallationIds.push(installationId);
         continue;
       }
@@ -661,6 +677,42 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
   }
 });
 
+/**
+ * Build settings for a repository the user just picked, so the dashboard can
+ * show the framework, install/build commands and output directory right away
+ * instead of only after the site is created.
+ */
+hosting.get("/github/installations/:installationId/repositories/:owner/:repository/build-settings", requireAuth, requireAccountAuth, async c => {
+  const db = createDbClient(c.env);
+  try {
+    if (!await rateLimit(db, `hosting:build-settings:${c.get("userId")}`, 120)) {
+      return c.json({ error: "Build settings lookup is temporarily rate limited." }, 429);
+    }
+    const requestedRoot = c.req.query("rootDirectory") ?? "";
+    const rootDirectory = isSafeRelativePath(requestedRoot) ? requestedRoot : ".";
+    const token = await installationToken(db, c.get("organizationId")!, c.req.param("installationId"), c.env);
+    const repositoryFullName = `${c.req.param("owner")}/${c.req.param("repository")}`;
+    const packageJson = await readGitHubRepositoryFile(token, repositoryFullName, packageFilePath(rootDirectory));
+    const framework = detectFramework(packageJson);
+    const defaults = frameworkBuildDefaults[framework];
+    let staticExportRequired = false;
+    if (framework === "nextjs") {
+      const nextConfig = await readGitHubRepositoryFile(token, repositoryFullName, nextConfigPath(rootDirectory));
+      staticExportRequired = !nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig);
+    }
+    return c.json({
+      framework,
+      installCommand: defaults?.install ?? null,
+      buildCommand: defaults?.build ?? null,
+      outputDirectory: defaults?.output ?? null,
+      staticExportRequired,
+    });
+  } catch (error) {
+    const result = requestError(error);
+    return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
+  }
+});
+
 // Sites are hosted in AfuCloud's own account, so there is nothing for a
 // customer to choose or connect: this reports the one account sites deploy to.
 hosting.get("/cloudflare/accounts", requireAuth, requireAccountAuth, async c => {
@@ -798,13 +850,16 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     const resolvedBuildCommand = buildCommand ?? plan.buildCommand;
 
     providerProjectName = projectSlug(name, organizationId);
-    // When a build runner is configured, AfuCloud builds the site itself and
-    // uploads the output to a direct-upload Pages project; without one the
-    // provider builds from the linked repository as before.
+    // A configured build runner lets AfuCloud build the site itself and upload
+    // the output to a direct-upload Pages project. Without one, a site that
+    // needs no build is still published by direct upload straight from the
+    // repository, while a site with build commands keeps the provider building
+    // from the linked Git source.
+    const needsBuild = Boolean(resolvedInstallCommand || resolvedBuildCommand);
     const providerProject = await createPagesProject(accessToken, {
       accountId: providerAccountId,
       projectName: providerProjectName,
-      buildMode: c.env.BUILD_RUNNER_URL ? "afucloud" : "provider",
+      buildMode: (c.env.BUILD_RUNNER_URL || !needsBuild) ? "afucloud" : "provider",
       owner: repository.owner.login,
       ownerId: String(repository.owner.id),
       repositoryName: repository.name,
@@ -955,7 +1010,8 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
     const token = cloudflareTokenForProject(c.env);
     await updatePagesProject(token, project.provider_account_id, project.provider_project_name, {
       build_config: pagesBuildConfig(nextProject),
-      source: { config: pagesSourceConfig(nextProject) },
+      // A directly uploaded site has no Git source to reconfigure.
+      ...(projectNeedsBuild(nextProject) ? { source: { config: pagesSourceConfig(nextProject) } } : {}),
     });
     const updated = await db.updateHostingProject(project.id, organizationId, update);
     if (!updated) return c.json({ error: "Hosting project settings could not be saved." }, 502);
