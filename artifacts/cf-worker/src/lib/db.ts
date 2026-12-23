@@ -135,6 +135,25 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0];
     },
+    /**
+     * Sets the auto-generated shared handle only while the profile has none, so
+     * a username a person chose is never replaced. `conflict` reports a handle
+     * another account already owns; `row` is absent when the profile already
+     * had one.
+     */
+    async assignUsernameIfMissing(id: string, username: string) {
+      const r = await request(
+        `/profiles?user_id=eq.${encodeURIComponent(id)}&username=is.null`,
+        "PATCH",
+        { username },
+        { Prefer: "return=representation" },
+        "accounts",
+      );
+      if (r.status === 409) return { conflict: true as const };
+      if (!r.ok) throw new Error(`Shared profile username update failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return { row: rows[0] ?? null };
+    },
 
     // ── Refresh Tokens ──────────────────────────────────────────────────────
     async getRefreshToken(tokenHash: string) {
