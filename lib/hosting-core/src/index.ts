@@ -398,6 +398,69 @@ export async function readGitHubRepositoryFile(
   }
 }
 
+export interface GitHubRepositoryFile {
+  path: string;
+  content: Uint8Array;
+}
+
+const REPOSITORY_FILE_LIMIT = 300;
+const REPOSITORY_BYTES_LIMIT = 20 * 1024 * 1024;
+const REPOSITORY_FILE_BYTES_LIMIT = 4 * 1024 * 1024;
+
+/**
+ * Reads every file of a branch so a site that needs no build can be published
+ * by direct upload. Cloudflare's own Git app only sees repositories it was
+ * installed on, so a customer's repository is read with the AfuCloud GitHub App.
+ */
+export async function listGitHubRepositoryFiles(
+  token: string,
+  repositoryFullName: string,
+  ref: string,
+): Promise<GitHubRepositoryFile[]> {
+  const [owner, name] = repositoryFullName.split("/");
+  if (!owner || !name || repositoryFullName.split("/").length !== 2 || !ref || ref.length > 255) {
+    throw new Error("Invalid GitHub repository reference");
+  }
+  const treeUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/git/trees/${encodeURIComponent(ref)}?recursive=1`;
+  const tree = await githubJson<{
+    tree?: Array<{ path?: unknown; type?: unknown; sha?: unknown; size?: unknown }>;
+    truncated?: unknown;
+  }>(treeUrl, token);
+  const blobs = (tree.tree ?? []).filter(entry =>
+    entry.type === "blob" &&
+    typeof entry.path === "string" &&
+    typeof entry.sha === "string" &&
+    !entry.path.startsWith(".git/") &&
+    !entry.path.includes("node_modules/") &&
+    (typeof entry.size !== "number" || entry.size <= REPOSITORY_FILE_BYTES_LIMIT),
+  ) as Array<{ path: string; sha: string }>;
+  if (tree.truncated === true || blobs.length > REPOSITORY_FILE_LIMIT) {
+    throw new Error("This repository has too many files to publish as a static site.");
+  }
+  if (!blobs.length) throw new Error("This repository has no files to publish.");
+
+  const files: GitHubRepositoryFile[] = [];
+  let totalBytes = 0;
+  for (const blob of blobs) {
+    const payload = await githubJson<{ content?: unknown; encoding?: unknown }>(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/git/blobs/${encodeURIComponent(blob.sha)}`,
+      token,
+    );
+    if (payload.encoding !== "base64" || typeof payload.content !== "string") {
+      throw new Error("GitHub returned an unreadable file while preparing this site.");
+    }
+    const content = base64UrlToBytes(
+      payload.content.replace(/\+/g, "-").replace(/\//g, "_").replace(/\s/g, "").replace(/=+$/g, ""),
+    );
+    totalBytes += content.byteLength;
+    if (totalBytes > REPOSITORY_BYTES_LIMIT) {
+      throw new Error("This repository is too large to publish as a static site.");
+    }
+    files.push({ path: blob.path, content });
+  }
+  return files;
+}
+
 export function isSafeRelativePath(value: string): boolean {
   return value === "." ||
     (value.length > 0 &&

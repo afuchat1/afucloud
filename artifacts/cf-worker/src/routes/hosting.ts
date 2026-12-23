@@ -7,6 +7,7 @@ import { ensurePlatformHostingTarget, pointHostingDomainAtSite } from "../lib/ho
 import { missingHostingScopes } from "../lib/cloudflare-hosting-scopes";
 import {
   addPagesDomain,
+  createDirectUploadPagesProject,
   createPagesDeployment,
   createPagesProject,
   deletePagesDomain,
@@ -300,6 +301,15 @@ function validateHostname(value: unknown): string | null {
     )
   ) return null;
   return hostname;
+}
+
+/**
+ * A site with no install or build step is published by direct upload instead of
+ * a provider Git build, so it works for any customer repository.
+ */
+function projectNeedsBuild(project: any): boolean {
+  return [project.install_command, project.build_command]
+    .some(value => typeof value === "string" && Boolean(value.trim()));
 }
 
 function pagesBuildConfig(project: any): Record<string, unknown> {
@@ -881,20 +891,27 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     resolvedOutputDirectory ??= defaults?.output ?? null;
 
     providerProjectName = projectSlug(name, organizationId);
-    const providerProject = await createPagesProject(accessToken, {
-      accountId: providerAccountId,
-      projectName: providerProjectName,
-      owner: repository.owner.login,
-      ownerId: String(repository.owner.id),
-      repositoryName: repository.name,
-      repositoryId: String(repository.id),
-      productionBranch,
-      rootDirectory,
-      installCommand: resolvedInstallCommand,
-      buildCommand: resolvedBuildCommand,
-      outputDirectory: resolvedOutputDirectory,
-      previewsEnabled: previewDeploymentsEnabled,
-    });
+    const needsBuild = Boolean(resolvedInstallCommand || resolvedBuildCommand);
+    const providerProject = needsBuild
+      ? await createPagesProject(accessToken, {
+        accountId: providerAccountId,
+        projectName: providerProjectName,
+        owner: repository.owner.login,
+        ownerId: String(repository.owner.id),
+        repositoryName: repository.name,
+        repositoryId: String(repository.id),
+        productionBranch,
+        rootDirectory,
+        installCommand: resolvedInstallCommand,
+        buildCommand: resolvedBuildCommand,
+        outputDirectory: resolvedOutputDirectory,
+        previewsEnabled: previewDeploymentsEnabled,
+      })
+      : await createDirectUploadPagesProject(accessToken, {
+        accountId: providerAccountId,
+        projectName: providerProjectName,
+        productionBranch,
+      });
     providerCreated = true;
 
     // Every site gets a platform-owned hostname so customers point DNS at
@@ -1034,7 +1051,8 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
     const token = await cloudflareTokenForProject(db, organizationId, c.env);
     await updatePagesProject(token, project.provider_account_id, project.provider_project_name, {
       build_config: pagesBuildConfig(nextProject),
-      source: { config: pagesSourceConfig(nextProject) },
+      // A directly uploaded site has no Git source to reconfigure.
+      ...(projectNeedsBuild(nextProject) ? { source: { config: pagesSourceConfig(nextProject) } } : {}),
     });
     const updated = await db.updateHostingProject(project.id, organizationId, update);
     if (!updated) return c.json({ error: "Hosting project settings could not be saved." }, 502);

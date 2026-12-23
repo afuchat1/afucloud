@@ -4,6 +4,7 @@ import {
   type CloudflareApiEnvelope,
 } from "@workspace/cloudflare-integration";
 import { normalizePagesLogs, type PagesLog } from "./pages-logs";
+import { pagesUploadForm } from "./pages-upload-form";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
 
@@ -176,6 +177,49 @@ export async function createPagesProject(
     accessToken,
     `accounts/${assertAccountId(input.accountId)}/pages/projects`,
     { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+/**
+ * A project with no Git source. Used for sites that need no build: the files are
+ * uploaded straight from the customer's repository, so publishing never depends
+ * on the provider's own GitHub app being installed on that account.
+ */
+export async function createDirectUploadPagesProject(
+  accessToken: string,
+  input: { accountId: string; projectName: string; productionBranch: string },
+): Promise<PagesProject> {
+  return pagesApi<PagesProject>(
+    accessToken,
+    `accounts/${assertAccountId(input.accountId)}/pages/projects`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name: input.projectName,
+        production_branch: input.productionBranch,
+      }),
+    },
+  );
+}
+
+export async function getPagesProject(
+  accessToken: string,
+  accountId: string,
+  projectName: string,
+): Promise<PagesProject> {
+  return pagesApi<PagesProject>(accessToken, endpoint(accountId, projectName));
+}
+
+export async function createDirectUploadPagesDeployment(
+  accessToken: string,
+  accountId: string,
+  projectName: string,
+  input: { branch: string; files: Array<{ path: string; content: Uint8Array }> },
+): Promise<PagesDeployment> {
+  return pagesApi<PagesDeployment>(
+    accessToken,
+    endpoint(accountId, projectName, "/deployments"),
+    { method: "POST", body: await pagesUploadForm(input.branch, input.files) },
   );
 }
 

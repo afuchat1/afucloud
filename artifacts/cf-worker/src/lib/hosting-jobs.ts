@@ -1,12 +1,31 @@
 import type { DbClient, Env } from "../types";
-import { hashText, randomUrlSafeToken } from "@workspace/hosting-core";
+import {
+  createGitHubInstallationToken,
+  hashText,
+  listGitHubRepositoryFiles,
+  randomUrlSafeToken,
+} from "@workspace/hosting-core";
 import { getCloudflareOrganizationAccessToken } from "./cloudflare-account-token";
 import {
+  createDirectUploadPagesDeployment,
   createPagesDeployment,
   getPagesDeployment,
+  getPagesProject,
   normalizedPagesStatus,
   type PagesDeployment,
 } from "./cloudflare-pages";
+
+async function installationToken(env: Env, installationId: string): Promise<string> {
+  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
+    throw new Error("GitHub App hosting is not configured on the AfuCloud API Worker.");
+  }
+  const token = await createGitHubInstallationToken(
+    env.GITHUB_APP_ID,
+    env.GITHUB_APP_PRIVATE_KEY,
+    installationId,
+  );
+  return token.token;
+}
 
 function deploymentLog(deploymentId: string, sequence: number, stage: string, message: string) {
   return {
@@ -117,16 +136,41 @@ export async function processHostingDeploymentById(
 
   try {
     const accessToken = await getCloudflareOrganizationAccessToken(db, deployment.organization_id, env);
-    const providerDeployment = await createPagesDeployment(
+    // A site with no build step is published by direct upload, so it does not
+    // depend on the provider's Git app having access to the customer's repository.
+    const providerProject = await getPagesProject(
       accessToken,
       project.provider_account_id,
       project.provider_project_name,
-      {
-        branch: deployment.branch,
-        commitSha: deployment.commit_sha,
-        commitMessage: deployment.commit_message,
-      },
-    );
+    ).catch(() => null);
+    const directUpload = Boolean(providerProject) && !providerProject?.source;
+    let uploadedFiles = 0;
+    let providerDeployment: PagesDeployment;
+    if (directUpload) {
+      const files = await listGitHubRepositoryFiles(
+        await installationToken(env, installation.installation_id),
+        project.repository_full_name,
+        deployment.commit_sha || deployment.branch,
+      );
+      uploadedFiles = files.length;
+      providerDeployment = await createDirectUploadPagesDeployment(
+        accessToken,
+        project.provider_account_id,
+        project.provider_project_name,
+        { branch: deployment.branch, files },
+      );
+    } else {
+      providerDeployment = await createPagesDeployment(
+        accessToken,
+        project.provider_account_id,
+        project.provider_project_name,
+        {
+          branch: deployment.branch,
+          commitSha: deployment.commit_sha,
+          commitMessage: deployment.commit_message,
+        },
+      );
+    }
     const upstreamId = providerDeploymentId(providerDeployment);
     if (!upstreamId) throw new Error("Cloudflare Pages did not return a deployment identifier");
 
@@ -139,7 +183,9 @@ export async function processHostingDeploymentById(
       preview_url: deployment.environment === "preview" ? providerDeployment.url ?? null : null,
       error_code: status === "failed" ? "provider_build_failed" : null,
       error_message: status === "failed"
-        ? "Cloudflare Pages reported that the build failed. Open the provider build logs for details."
+        ? directUpload
+          ? "Cloudflare Pages rejected the uploaded site. Check that the repository contains an index.html."
+          : "Cloudflare Pages reported that the build failed. Open the provider build logs for details."
         : null,
       completed_at: finished ? new Date().toISOString() : null,
     });
@@ -148,7 +194,9 @@ export async function processHostingDeploymentById(
         deployment.id,
         0,
         "provider",
-        `Cloudflare Pages accepted the ${deployment.environment} deployment.`,
+        directUpload
+          ? `AfuCloud uploaded ${uploadedFiles} file${uploadedFiles === 1 ? "" : "s"} for the ${deployment.environment} deployment.`
+          : `Cloudflare Pages accepted the ${deployment.environment} deployment.`,
       ),
     ]).catch(() => {});
   } catch (error) {
