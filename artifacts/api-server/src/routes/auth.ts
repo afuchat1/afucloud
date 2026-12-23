@@ -219,9 +219,11 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Gives a shared profile the AfuCloud identifier, and only while it has no
- * username, so a handle a person chose is never replaced. A collision on the
- * random number draws another one.
+ * Issues the AfuCloud identifier to an account created on the AfuCloud
+ * dashboard, and only while it has no username. It runs at registration alone:
+ * a login never assigns or changes a handle, so one a person set (or that
+ * another Afu product set for them) always stands. A collision on the random
+ * number draws another one.
  */
 async function assignPlatformUsername(userId: string): Promise<string | null> {
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -246,13 +248,6 @@ async function assignPlatformUsername(userId: string): Promise<string | null> {
 }
 
 async function ensureAfuCloudProfile(authUser: typeof authUsersTable.$inferSelect) {
-  const profile = await findOrCreateAfuCloudProfile(authUser);
-  if (profile.username) return profile;
-  const username = await assignPlatformUsername(authUser.id);
-  return username ? { ...profile, username } : profile;
-}
-
-async function findOrCreateAfuCloudProfile(authUser: typeof authUsersTable.$inferSelect) {
   const [existing] = await db.select().from(profilesTable).where(eq(profilesTable.userId, authUser.id)).limit(1);
   const email = authUser.email?.trim().toLowerCase();
   if (!email) throw new Error("Supabase Auth user has no email address");
@@ -414,7 +409,11 @@ router.post("/v1/dashboard/session/register", rejectDeveloperCredential, require
     updatedAt: now,
     rawUserMetaData: { name },
   }).returning();
-  const user = await ensureAfuCloudProfile(authUser);
+  const profile = await ensureAfuCloudProfile(authUser);
+  // Registration on the AfuCloud dashboard is the only place an account is
+  // issued the AfuCloud identifier. Signing in never assigns or changes one.
+  const username = await assignPlatformUsername(authUser.id);
+  const user = username ? { ...profile, username } : profile;
   // A brand-new account's first address is recorded silently: the owner does not
   // need an alert about the sign-up they just made.
   try {

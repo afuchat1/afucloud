@@ -297,9 +297,11 @@ function getAuthName(email: string, metadata: unknown): string {
 }
 
 /**
- * Gives a shared profile the AfuCloud identifier, and only while it has no
- * username, so a handle a person chose is never replaced. A collision on the
- * random number draws another one.
+ * Issues the AfuCloud identifier to an account created on the AfuCloud
+ * dashboard, and only while it has no username. It runs at registration alone:
+ * a login never assigns or changes a handle, so one a person set (or that
+ * another Afu product set for them) always stands. A collision on the random
+ * number draws another one.
  */
 async function assignPlatformUsername(
   db: ReturnType<typeof createDbClient>,
@@ -314,16 +316,6 @@ async function assignPlatformUsername(
 }
 
 async function ensureAfuCloudProfile(
-  db: ReturnType<typeof createDbClient>,
-  authUser: { id: string; email?: string; user_metadata?: Record<string, unknown>; email_confirmed_at?: string | null },
-) {
-  const profile = await findOrCreateAfuCloudProfile(db, authUser);
-  if (profile?.username) return profile;
-  const username = await assignPlatformUsername(db, authUser.id);
-  return username ? { ...profile, username } : profile;
-}
-
-async function findOrCreateAfuCloudProfile(
   db: ReturnType<typeof createDbClient>,
   authUser: { id: string; email?: string; user_metadata?: Record<string, unknown>; email_confirmed_at?: string | null },
 ) {
@@ -437,7 +429,11 @@ auth.post("/register", rejectDeveloperCredential, requireCsrf, async (c) => {
   const confirmationRequired = !authUser.email_confirmed_at;
   let user;
   try {
-    user = await ensureAfuCloudProfile(db, authUser);
+    const profile = await ensureAfuCloudProfile(db, authUser);
+    // Registration on the AfuCloud dashboard is the only place an account is
+    // issued the AfuCloud identifier. Signing in never assigns or changes one.
+    const username = await assignPlatformUsername(db, authUser.id);
+    user = username ? { ...profile, username } : profile;
   } catch {
     console.error("[AfuCloud Auth] shared profile setup deferred after signup");
     if (confirmationRequired) return c.json({ confirmationRequired: true, email }, 202);
@@ -794,14 +790,8 @@ auth.post("/refresh", rejectDeveloperCredential, requireCsrf, async (c) => {
 
 auth.get("/me", requireDashboardSession, async (c) => {
   const db = createDbClient(c.env);
-  let user = await db.getUserById(c.get("userId"));
+  const user = await db.getUserById(c.get("userId"));
   if (!user) return c.json({ error: "User not found" }, 404);
-  if (!user.username) {
-    // A profile created outside this route (for example by an Auth trigger)
-    // still gets its AfuCloud identifier the first time the dashboard loads.
-    const username = await assignPlatformUsername(db, c.get("userId"));
-    if (username) user = { ...user, username };
-  }
   return c.json(responseUser(user));
 });
 
