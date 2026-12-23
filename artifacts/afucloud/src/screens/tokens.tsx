@@ -50,7 +50,6 @@ export default function TokensPage() {
       <PageHeader
         title="Personal Access Tokens"
         description="Create bearer tokens for API access."
-        docsSection="tokens"
         actions={
           <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setNewToken(null); }}>
             <DialogTrigger asChild>
@@ -114,11 +113,11 @@ export default function TokensPage() {
                 <Badge variant={token.status === 'active' ? 'default' : 'secondary'} className="text-xs">
                    {token.revokedAt ? 'revoked' : 'active'}
                 </Badge>
-                {token.lastUsedAt && (
-                  <span className="text-xs text-muted-foreground hidden sm:block">
-                    Last used {formatDate(token.lastUsedAt)}
-                  </span>
-                )}
+                <span className="text-xs text-muted-foreground hidden sm:block">
+                  {token.lastUsedAt ? `Last used ${formatDate(token.lastUsedAt)}` : 'Never used'}
+                  {' · '}
+                  Created {formatDate(token.createdAt)}
+                </span>
                 <Button
                   variant="ghost"
                   size="icon"

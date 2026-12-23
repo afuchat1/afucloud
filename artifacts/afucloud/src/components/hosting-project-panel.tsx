@@ -1,10 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
 import {
   deploymentStatusLabel,
@@ -13,10 +11,13 @@ import {
   siteUrlFor,
   statusStyles,
 } from '@/lib/hosting-client';
+import { cn, formatDateTime } from '@/lib/utils';
+import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { HostingBuildsTab } from '@/components/hosting-builds-tab';
 import { HostingPreviewTab } from '@/components/hosting-preview-tab';
 import { HostingDomainsTab } from '@/components/hosting-domains-tab';
-import { Copy, ExternalLink, Globe, Trash2 } from 'lucide-react';
+import { HostingSettingsTab } from '@/components/hosting-settings-tab';
+import { AlertCircle, Check, Clock, Copy, ExternalLink, Loader2, Trash2 } from 'lucide-react';
 
 export { statusStyles };
 
@@ -43,6 +44,11 @@ export type HostingProject = {
   productionBranch: string;
   providerProjectName?: string | null;
   previewDeploymentsEnabled?: boolean;
+  framework?: string | null;
+  rootDirectory?: string | null;
+  installCommand?: string | null;
+  buildCommand?: string | null;
+  outputDirectory?: string | null;
   latestDeployment: HostingDeployment | null;
 };
 
@@ -55,6 +61,31 @@ type Props = {
   deploying: boolean;
   onDelete?: () => void;
 };
+
+const panelTabs = [
+  { key: 'builds', label: 'Build Logs', testId: 'tab-builds' },
+  { key: 'preview', label: 'Preview', testId: 'tab-preview' },
+  { key: 'domains', label: 'Domains', testId: 'tab-domains' },
+  { key: 'settings', label: 'Settings', testId: 'tab-settings' },
+] as const;
+
+function formatDuration(start?: string | null, end?: string | null): string {
+  if (!start || !end) return '—';
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const total = Math.round(ms / 1000);
+  const minutes = Math.floor(total / 60);
+  return minutes > 0 ? `${minutes}m ${total % 60}s` : `${total}s`;
+}
+
+function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-3">
+      <span className="w-[104px] shrink-0 text-[12px] font-medium text-white/80">{label}</span>
+      <span className="min-w-0 flex-1 text-[13px] font-semibold text-white">{children}</span>
+    </div>
+  );
+}
 
 export function HostingProjectPanel({ project, open, initialTab, onOpenChange, onDeploy, deploying, onDelete }: Props) {
   const { toast } = useToast();
@@ -89,14 +120,14 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
     queryFn: () => hostingFetch<HostingDeployment[]>(`/v1/hosting/projects/${project!.id}/deployments`),
     enabled: open && Boolean(project),
     refetchInterval: (query) =>
-      (query.state.data ?? []).some((item) => isDeploymentActive(item.status)) ? 4000 : false,
+      (query.state.data ?? []).some((item) => isDeploymentActive(item.status)) ? 4000 : LIVE_REFETCH_MS,
   });
 
   const deployments = deploymentsQuery.data ?? [];
   const selected = deployments.find((item) => item.id === selectedId) ?? deployments[0] ?? null;
   const ready = deployments.find((item) => item.status === 'ready' || item.status === 'success') ?? null;
   const siteUrl = siteUrlFor(project?.providerProjectName, Boolean(ready));
-  const openUrl = siteUrl ?? ready?.deploymentUrl ?? null;
+  const openUrl = siteUrl;
 
   useEffect(() => {
     if (open) {
@@ -105,6 +136,19 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
       setAutoDeploy(project?.previewDeploymentsEnabled !== false);
     }
   }, [open, project?.id, project?.previewDeploymentsEnabled, initialTab]);
+
+  // Once the deployment being watched finishes, show the live site instead of
+  // leaving the customer on the log tail.
+  const latestStatus = deployments[0]?.status ?? null;
+  const previousStatus = useRef<string | null>(null);
+  useEffect(() => {
+    const before = previousStatus.current;
+    previousStatus.current = latestStatus;
+    if (!open || !before) return;
+    if (isDeploymentActive(before) && (latestStatus === 'ready' || latestStatus === 'success')) {
+      setTab('preview');
+    }
+  }, [open, latestStatus]);
 
   const copy = async (value: string) => {
     try {
@@ -115,58 +159,135 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
     }
   };
 
+  const status = selected?.status ?? project?.latestDeployment?.status ?? null;
+  const failed = status === 'failed' || status === 'failure';
+  const active = isDeploymentActive(status);
+  const live = status === 'ready' || status === 'success';
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-full flex-col gap-4 overflow-hidden sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
-            <span className="truncate">{project?.name ?? 'Site'}</span>
-            {project?.latestDeployment && (
-              <Badge className={statusStyles[project.latestDeployment.status] ?? statusStyles.queued}>
-                {deploymentStatusLabel(project.latestDeployment.status)}
-              </Badge>
+      <DialogContent
+        data-testid="deployment-details-panel"
+        className={cn(
+          // The whole panel is the single scroll region, so its content flows
+          // like a page instead of scrolling inside a small card.
+          'flex flex-col gap-0 overflow-y-auto overscroll-contain rounded-none border-0 bg-[#333939] p-0 text-white',
+          // Mobile: a full-screen page with room for every row and button.
+          'inset-0 left-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-none translate-x-0 translate-y-0',
+          // Desktop: a wide, tall panel that keeps the same single scroll.
+          'sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[92vh] sm:max-h-[92vh] sm:max-w-5xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border sm:border-white/15',
+        )}
+      >
+        <div className="flex items-start gap-3 border-b border-white/10 px-4 py-4 pr-12 sm:px-6">
+          <span
+            className={cn(
+              'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md',
+              live
+                ? 'bg-[#07965B] text-white'
+                : failed
+                  ? 'bg-[#FF3B30] text-white'
+                  : active
+                    ? 'bg-[#F59E0B] text-white'
+                    : 'bg-white/10 text-white/85',
             )}
-          </DialogTitle>
-        </DialogHeader>
+          >
+            {live ? (
+              <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden="true" />
+            ) : failed ? (
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : active ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="text-[22px] font-bold leading-tight tracking-tight text-white">
+              Deployment Details
+            </DialogTitle>
+            <p className="mt-1 truncate text-[12px] font-medium text-white/85">
+              {project?.name ?? 'Site'} · {project?.repositoryFullName ?? ''}
+            </p>
+          </div>
+          {status && (
+            <Badge className={cn('mt-0.5 shrink-0', statusStyles[status] ?? statusStyles.queued)}>
+              {deploymentStatusLabel(status)}
+            </Badge>
+          )}
+        </div>
 
         {project && (
           <>
-            <div className="space-y-2">
-              <p className="truncate text-sm text-muted-foreground">
-                {project.repositoryFullName} · branch {project.productionBranch}
-              </p>
-              <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-2 sm:flex-row sm:items-center">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate font-mono text-xs text-foreground" data-testid="site-url">
-                    {openUrl ?? 'No live URL yet'}
+            <div className="border-b border-white/10 px-4 py-4 sm:px-6">
+              <div className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+                <MetaRow label="Project">{project.name}</MetaRow>
+                <MetaRow label="Status">
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 font-semibold',
+                      failed ? 'text-[#FF8A82]' : live ? 'text-[#3FDB9C]' : 'text-[#F0B34B]',
+                    )}
+                  >
+                    {live && <Check className="h-3 w-3" aria-hidden="true" />}
+                    {status ? deploymentStatusLabel(status) : 'Not deployed'}
                   </span>
-                </div>
-                {openUrl && (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-8 gap-1.5"
-                      onClick={() => copy(openUrl)}
-                      data-testid="button-copy-site-url"
+                </MetaRow>
+                <MetaRow label="Branch">
+                  <span className="inline-flex items-center gap-1">
+                    {selected?.branch ?? project.productionBranch}
+                  </span>
+                </MetaRow>
+                <MetaRow label="Deployed At">
+                  {selected ? formatDateTime(selected.completedAt ?? selected.createdAt) : '—'}
+                </MetaRow>
+                <MetaRow label="Environment">{selected?.environment ?? 'production'}</MetaRow>
+                <MetaRow label="Duration">{formatDuration(selected?.startedAt, selected?.completedAt)}</MetaRow>
+                <MetaRow label="Commit">
+                  <span className="font-mono text-[11px]">
+                    {selected?.commitSha ? selected.commitSha.slice(0, 7) : '—'}
+                  </span>
+                </MetaRow>
+                <MetaRow label="URL">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span
+                      className={cn('min-w-0 break-all font-mono text-[11px]', openUrl ? 'text-[#3FDB9C]' : 'text-white/85')}
+                      data-testid="site-url"
                     >
-                      <Copy className="h-3.5 w-3.5" />
-                      Copy
-                    </Button>
-                    <Button size="sm" variant="outline" className="h-8 gap-1.5" asChild>
-                      <a href={openUrl} target="_blank" rel="noreferrer" data-testid="link-open-site">
-                        Open site
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    </Button>
-                  </div>
-                )}
+                      {openUrl ?? 'No live URL yet'}
+                    </span>
+                    {openUrl && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => copy(openUrl)}
+                          title="Copy site URL"
+                          aria-label="Copy site URL"
+                          data-testid="button-copy-site-url"
+                          className="rounded p-0.5 text-white/85 transition-colors hover:text-white"
+                        >
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                        <a
+                          href={openUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open site"
+                          aria-label="Open site"
+                          data-testid="link-open-site"
+                          className="rounded p-0.5 text-white/85 transition-colors hover:text-white"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                      </>
+                    )}
+                  </span>
+                </MetaRow>
               </div>
-              <div className="flex items-center justify-between gap-3 rounded-md border border-border p-2">
+
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2.5">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">Auto-deploy</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[13px] font-semibold text-white">Auto-deploy</p>
+                  <p className="text-[12px] font-medium leading-snug text-white/85">
                     Deploy every pull request and branch update automatically.
                   </p>
                 </div>
@@ -183,66 +304,84 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
               </div>
             </div>
 
-            <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
-              <TabsList className="w-full justify-start">
-                <TabsTrigger value="builds" data-testid="tab-builds">
-                  Builds
-                </TabsTrigger>
-                <TabsTrigger value="preview" data-testid="tab-preview">
-                  Preview
-                </TabsTrigger>
-                <TabsTrigger value="domains" data-testid="tab-domains">
-                  Domains
-                </TabsTrigger>
-              </TabsList>
+            <div
+              className="sticky top-0 z-10 flex items-center gap-5 border-b border-white/10 bg-[#333939] px-4 sm:px-6"
+              role="tablist"
+              aria-label="Deployment views"
+            >
+              {panelTabs.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.key}
+                  onClick={() => setTab(item.key)}
+                  data-testid={item.testId}
+                  className={cn(
+                    '-mb-px border-b-2 py-3 text-[14px] font-semibold transition-colors',
+                    tab === item.key
+                      ? 'border-[#3FDB9C] text-white'
+                      : 'border-transparent text-white/85 hover:text-white',
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                <TabsContent value="builds" className="m-0 pt-3">
-                  <HostingBuildsTab
-                    projectId={project.id}
-                    deployments={deployments}
-                    loading={deploymentsQuery.isLoading}
-                    error={deploymentsQuery.error ? (deploymentsQuery.error as Error).message : null}
-                    selected={selected}
-                    onSelect={setSelectedId}
-                    onDeploy={() => onDeploy(project.id)}
-                    deploying={deploying}
-                  />
-                </TabsContent>
+            <div className="px-4 py-4 sm:px-6 sm:py-5">
+              {tab === 'builds' && (
+                <HostingBuildsTab
+                  projectId={project.id}
+                  providerProjectName={project.providerProjectName ?? null}
+                  deployments={deployments}
+                  loading={deploymentsQuery.isLoading}
+                  error={deploymentsQuery.error ? (deploymentsQuery.error as Error).message : null}
+                  selected={selected}
+                  onSelect={setSelectedId}
+                  onDeploy={() => onDeploy(project.id)}
+                  deploying={deploying}
+                />
+              )}
+              {tab === 'preview' && (
+                <HostingPreviewTab
+                  siteUrl={siteUrl}
+                  status={selected?.status ?? null}
+                  onDeploy={() => onDeploy(project.id)}
+                  deploying={deploying}
+                />
+              )}
+              {tab === 'domains' && <HostingDomainsTab projectId={project.id} />}
+              {tab === 'settings' && (
+                <HostingSettingsTab
+                  project={project}
+                  onSaved={() => queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] })}
+                />
+              )}
+            </div>
 
-                <TabsContent value="preview" className="m-0 pt-3">
-                  <HostingPreviewTab
-                    siteUrl={siteUrl}
-                    deploymentUrl={ready?.deploymentUrl ?? null}
-                    status={selected?.status ?? null}
-                    onDeploy={() => onDeploy(project.id)}
-                    deploying={deploying}
-                  />
-                </TabsContent>
-
-                <TabsContent value="domains" className="m-0 pt-3">
-                  <HostingDomainsTab projectId={project.id} />
-                </TabsContent>
-              </div>
-            </Tabs>
-
-            {onDelete && (
-              <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-xs text-muted-foreground">
-                  Deleting removes this Pages project, its deployments, domains, and environment variables.
-                </p>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="shrink-0 gap-1.5 self-start text-destructive hover:text-destructive sm:self-auto"
+            <div className="sticky bottom-0 z-10 mt-auto flex items-center justify-between gap-3 border-t border-white/10 bg-[#333939] px-4 py-3 sm:px-6">
+              {onDelete ? (
+                <button
+                  type="button"
                   onClick={onDelete}
                   data-testid="button-delete-site"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-white/25 px-3 py-2 text-[12px] font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/[0.08]"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-3.5 w-3.5 text-[#FF8A82]" aria-hidden="true" />
                   Delete site
-                </Button>
-              </div>
-            )}
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                className="rounded-md bg-[#07965B] px-4 py-2 text-[12px] font-bold text-white ring-1 ring-white/20 transition-colors hover:bg-[#068A53]"
+              >
+                Close
+              </button>
+            </div>
           </>
         )}
       </DialogContent>

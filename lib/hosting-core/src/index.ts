@@ -236,7 +236,22 @@ async function githubJson<T>(url: string, token: string, init: RequestInit = {})
     },
   });
   if (!response.ok) {
-    throw new Error(`GitHub request failed with HTTP ${response.status}`);
+    // GitHub explains the rejection in the body ("Validation failed", the
+    // offending field, a docs link). Keep it: the bare status alone leaves an
+    // operator guessing which permission or input GitHub objected to.
+    let detail = "";
+    try {
+      const body = await response.json() as { message?: unknown; documentation_url?: unknown };
+      if (typeof body.message === "string" && body.message) {
+        detail = `: ${body.message}`;
+        if (typeof body.documentation_url === "string" && body.documentation_url) {
+          detail += ` (${body.documentation_url})`;
+        }
+      }
+    } catch {
+      // A non-JSON error body (rate-limit page, proxy error) leaves the status alone.
+    }
+    throw new Error(`GitHub request failed with HTTP ${response.status}${detail}`);
   }
   return response.json() as Promise<T>;
 }
@@ -286,14 +301,14 @@ export async function createGitHubInstallationToken(
   installationId: string,
 ): Promise<GitHubInstallationToken> {
   const appJwt = await createGitHubAppJwt(appId, privateKey);
+  // No explicit permission set: GitHub rejects the whole request with 422 when
+  // one requested permission was not granted to the app (or is awaiting
+  // approval), which blocked repository listing entirely. Without the body the
+  // token carries exactly the permissions the app itself holds.
   return githubJson<GitHubInstallationToken>(
     `https://api.github.com/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
     appJwt,
-    {
-      method: "POST",
-      body: JSON.stringify({ permissions: { contents: "read", metadata: "read", pull_requests: "read" } }),
-      headers: { "content-type": "application/json" },
-    },
+    { method: "POST" },
   );
 }
 
@@ -363,6 +378,43 @@ export async function getGitHubRepositoryBranch(
     throw new Error("GitHub branch details were incomplete");
   }
   return { name: branch.name, commitSha: branch.commit.sha };
+}
+
+/**
+ * Lists one directory of a repository. Returns an empty list for a path the
+ * repository does not have, so callers can probe optional workspace folders.
+ */
+export async function listGitHubRepositoryDirectory(
+  token: string,
+  repositoryFullName: string,
+  directoryPath: string,
+): Promise<Array<{ name: string; path: string; type: "file" | "dir" }>> {
+  const [owner, name] = repositoryFullName.split("/");
+  if (!owner || !name || repositoryFullName.split("/").length !== 2) {
+    throw new Error("Invalid GitHub repository name");
+  }
+  const safePath = directoryPath === "" || directoryPath === "." ? "" : directoryPath;
+  if (safePath && !isSafeRelativePath(safePath)) throw new Error("Invalid GitHub repository directory path");
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${safePath.split("/").filter(Boolean).map(encodeURIComponent).join("/")}`;
+  const response = await fetch(url, {
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${token}`,
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "AfuCloud-Hosting",
+    },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`GitHub directory lookup failed with HTTP ${response.status}`);
+  const result = await response.json() as unknown;
+  if (!Array.isArray(result)) return [];
+  return result.flatMap(entry => {
+    const item = entry as { name?: unknown; path?: unknown; type?: unknown };
+    if (typeof item.name !== "string" || typeof item.path !== "string") return [];
+    if (item.type !== "file" && item.type !== "dir") return [];
+    return [{ name: item.name, path: item.path, type: item.type as "file" | "dir" }];
+  });
 }
 
 export async function readGitHubRepositoryFile(

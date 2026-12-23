@@ -80,7 +80,6 @@ export default function ProjectsPage() {
       <PageHeader
         title="Projects"
         description="Organize image libraries and project access."
-        docsSection="images"
         actions={
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>

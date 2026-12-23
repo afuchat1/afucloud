@@ -3,10 +3,13 @@ import {
   apiKeysTable,
   billingSubscriptionsTable,
   db,
+  imagesTable,
   projectsTable,
   storageContainersTable,
 } from "@workspace/db";
 import {
+  AFUCHAT_TIER_FOR_AFUCLOUD_PLAN,
+  AFUCLOUD_PLAN_LIMITS,
   ECOSYSTEM_PRODUCTS,
   FALLBACK_AFUCHAT_PLANS,
   ecosystemPlan,
@@ -34,6 +37,7 @@ export const BILLING_TIERS = {
       storageContainers: 2,
       apiKeys: 3,
       maxFileSizeBytes: 10 * 1024 * 1024,
+      storageBytes: 2 * 1024 * 1024 * 1024,
     },
   },
   pro: {
@@ -46,6 +50,7 @@ export const BILLING_TIERS = {
       storageContainers: 25,
       apiKeys: 50,
       maxFileSizeBytes: 100 * 1024 * 1024,
+      storageBytes: 100 * 1024 * 1024 * 1024,
     },
   },
   business: {
@@ -58,6 +63,7 @@ export const BILLING_TIERS = {
       storageContainers: 100,
       apiKeys: 250,
       maxFileSizeBytes: 250 * 1024 * 1024,
+      storageBytes: 500 * 1024 * 1024 * 1024,
     },
   },
 } as const;
@@ -363,6 +369,46 @@ async function verifyMembership(
   };
 }
 
+/**
+ * An AfuCloud subscription includes AfuChat premium. Whop stays the access
+ * authority; an active membership is mirrored into the AfuChat plan row the
+ * AfuChat app reads. A grant failure never blocks AfuCloud entitlements.
+ */
+async function grantAfuchatPremium(userId: string, subscription: SubscriptionRow | null) {
+  if (!subscription || !hasPaidAccess(subscription.status) || !isTierKey(subscription.tierKey)) return;
+  const afuchatTier = AFUCHAT_TIER_FOR_AFUCLOUD_PLAN[subscription.tierKey];
+
+  try {
+    const planResult = await db.execute(sql`
+      select id, duration_days
+      from public.subscription_plans
+      where lower(coalesce(tier, '')) = ${afuchatTier} and coalesce(is_active, true)
+      order by acoin_price asc
+      limit 1
+    `);
+    const plan = ((planResult as unknown as { rows?: { id: string; duration_days: number | null }[] }).rows ?? [])[0];
+    if (!plan?.id) return;
+
+    const existing = await db.execute(sql`
+      select id
+      from public.user_subscriptions
+      where user_id = ${userId} and plan_id = ${plan.id}
+        and coalesce(is_active, true) and expires_at > now()
+      limit 1
+    `);
+    if (((existing as unknown as { rows?: { id: string }[] }).rows ?? []).length > 0) return;
+
+    const days = Number(plan.duration_days) > 0 ? Number(plan.duration_days) : 30;
+    const expiresAt = subscription.currentPeriodEnd ?? new Date(Date.now() + days * 86_400_000);
+    await db.execute(sql`
+      insert into public.user_subscriptions (user_id, plan_id, started_at, expires_at, is_active, acoin_paid)
+      values (${userId}, ${plan.id}, now(), ${expiresAt}, true, 0)
+    `);
+  } catch (error) {
+    console.error("[billing] AfuChat premium grant failed", error);
+  }
+}
+
 async function persistVerifiedMembership(
   env: BillingEnvironment,
   userId: string,
@@ -374,7 +420,7 @@ async function persistVerifiedMembership(
   if (!isTierKey(subscription.tierKey)) {
     throw new BillingError("The stored AfuCloud plan is invalid.", 409);
   }
-  return saveSubscription({
+  const saved = await saveSubscription({
     userId,
     tierKey: subscription.tierKey,
     status: verified.status,
@@ -386,6 +432,8 @@ async function persistVerifiedMembership(
     cancelAtPeriodEnd: verified.cancelAtPeriodEnd,
     manageUrl: verified.manageUrl,
   });
+  await grantAfuchatPremium(userId, saved ?? subscription);
+  return saved;
 }
 
 async function resolveSubscription(env: BillingEnvironment, userId: string): Promise<SubscriptionRow | null> {
@@ -397,7 +445,7 @@ async function resolveSubscription(env: BillingEnvironment, userId: string): Pro
     if (!isTierKey(subscription.tierKey)) {
       throw new BillingError("The stored AfuCloud plan is invalid.", 409);
     }
-    return saveSubscription({
+    const saved = await saveSubscription({
       userId,
       tierKey: subscription.tierKey,
       status: verified.status,
@@ -409,6 +457,8 @@ async function resolveSubscription(env: BillingEnvironment, userId: string): Pro
       cancelAtPeriodEnd: verified.cancelAtPeriodEnd,
       manageUrl: verified.manageUrl,
     });
+    await grantAfuchatPremium(userId, saved ?? subscription);
+    return saved;
   }
 
   const payment = await findPaidPayment(env, subscription);
@@ -517,12 +567,17 @@ export async function getBillingSummary(userId: string) {
   // Whop plans stay honoured for existing subscribers; the highest of the two
   // wins so one AfuChat plan never lowers an AfuCloud subscription.
   const currentTier = planKeyForRank(Math.max(tierRank(whopTier), tierRank(ecosystem.subscription?.tier)));
-  const [projects, containers, keyCounts] = await Promise.all([
+  const [projects, containers, keyCounts, storageTotals] = await Promise.all([
     db.select({ id: projectsTable.id }).from(projectsTable).where(eq(projectsTable.userId, userId)),
     db.select({ id: storageContainersTable.id }).from(storageContainersTable)
       .where(eq(storageContainersTable.userId, userId)),
     db.select({ value: count() }).from(apiKeysTable)
       .innerJoin(projectsTable, eq(apiKeysTable.projectId, projectsTable.id))
+      .where(eq(projectsTable.userId, userId)),
+    // Trashed images still occupy storage until the Recycle Bin is emptied,
+    // so every row counts toward the account-wide quota.
+    db.select({ value: sql<number>`coalesce(sum(${imagesTable.size}), 0)` }).from(imagesTable)
+      .innerJoin(projectsTable, eq(imagesTable.projectId, projectsTable.id))
       .where(eq(projectsTable.userId, userId)),
   ]);
 
@@ -534,7 +589,9 @@ export async function getBillingSummary(userId: string) {
       projects: projects.length,
       storageContainers: containers.length,
       apiKeys: Number(keyCounts[0]?.value ?? 0),
+      storageBytes: Number(storageTotals[0]?.value ?? 0),
     },
+    limits: AFUCLOUD_PLAN_LIMITS[currentTier],
     plans: Object.values(BILLING_TIERS),
     ecosystem,
   };

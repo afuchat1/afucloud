@@ -1,329 +1,616 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { PageHeader } from '@/components/page-header';
+import {
+  ArrowRight, Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart, Trash2,
+} from 'lucide-react';
+import { CloudflareResultToast } from '@/components/cloudflare-result';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { useToast } from '@/hooks/use-toast';
-import { cn } from '@/lib/utils';
 import {
-  CheckCircle2, CircleAlert, Copy, Globe2, Plus, RefreshCw,
-  ShieldCheck, Trash2, X, ArrowUpRight, LockKeyhole,
-} from 'lucide-react';
-import { SiCloudflare } from 'react-icons/si';
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
-import { customFetchResponse } from '@workspace/api-client-react';
-import { useAutoConfigureDomainVerification, useDisconnectCloudflare, useGetCloudflareConnection, useListCloudflareZones, useStartCloudflareAuthorization } from '@workspace/api-client-react';
+import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
+import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
+import {
+  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, missingRegistrantFields, saveCartRegistrant,
+  type CartRegistrant,
+} from '@/lib/domain-cart';
 import { Link } from '@/lib/navigation';
-import { DomainRegistrationPanel } from './domain-registration-panel';
-const headers = () => ({
-  'Content-Type': 'application/json',
-});
+import { formatDate } from '@/lib/utils';
+import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
-type Hostname = {
-  id: string; hostname: string; service: string; serviceId?: string | null;
-  status: string; sslStatus: string; dnsStatus: string;
-  dnsRecord: { type: string; name: string; value: string };
-};
-type Domain = {
-  id: string; hostname: string; verificationStatus: string; sslStatus: string;
-  dnsStatus: string; verifiedAt?: string | null;
-  dnsRecord: { type: string; name: string; fqdn: string; value: string };
-  hostnames: Hostname[];
+type SearchResult = DomainRegistrationSearchResponse['results'][number];
+
+type CartItem = {
+  domainName: string;
+  retailPrice: number;
+  currency: string;
 };
 
-async function jsonFetch(path: string, init?: RequestInit) {
-  const res = await customFetchResponse(`${API_BASE}${path}`, { ...init, headers: { ...headers(), ...(init?.headers ?? {}) } });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
+type DomainOrder = {
+  id: string;
+  domainName: string;
+  status: string;
+  registrationYears: number;
+  purchaseUrl: string | null;
+  currency: string;
+  retailPrice: number;
+  registeredAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+};
+
+async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await customFetchResponse(`${API_BASE}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    // A missing or failing route means the registrar API is not reachable here,
+    // not that the person typed something wrong.
+    if (response.status === 404 || response.status >= 500) {
+      throw new Error('Domain purchasing is temporarily unavailable. Try again in a moment.');
+    }
+    throw new Error(body.error || `Request failed (${response.status})`);
+  }
+  return body as T;
 }
 
-function Status({ ok, children }: { ok: boolean; children: React.ReactNode }) {
-  return (
-    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
-       ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-200')}>
-      {ok ? <CheckCircle2 className="h-3 w-3" /> : <CircleAlert className="h-3 w-3" />}
-      {children}
-    </span>
-  );
+/** True when AfuCloud can actually sell this result. */
+function buyable(result: SearchResult) {
+  return result.availabilityStatus === 'available' &&
+    result.registrable &&
+    result.tier.toLowerCase() !== 'premium' &&
+    result.currency.toUpperCase() === 'USD' &&
+    typeof result.retailPrice === 'number';
+}
+
+function availabilityLabel(result: SearchResult) {
+  if (buyable(result)) return 'Available';
+  if (result.availabilityStatus === 'taken') return 'Taken';
+  if (result.availabilityStatus === 'unknown') return 'Check again';
+  return 'Unavailable';
 }
 
 export default function DomainsPage() {
-  const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [addOpen, setAddOpen] = useState(false);
-  const [domainName, setDomainName] = useState('');
-  const [selected, setSelected] = useState<Domain | null>(null);
-  const [hostnameOpen, setHostnameOpen] = useState(false);
-  const [hostnameLabel, setHostnameLabel] = useState('');
-  const [hostnameService, setHostnameService] = useState('cdn');
-  const [busy, setBusy] = useState<string | null>(null);
-  const connection = useGetCloudflareConnection();
-  const zones = useListCloudflareZones({ query: { enabled: !!connection.data?.connected, queryKey: ['/api/v1/cloudflare/zones'] } });
-  const startAuthorization = useStartCloudflareAuthorization();
-  const disconnectCloudflare = useDisconnectCloudflare();
-  const autoConfigure = useAutoConfigureDomainVerification();
+  const queryClient = useQueryClient();
+  const [term, setTerm] = useState('');
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
+  const [checkoutError, setCheckoutError] = useState('');
 
-  const { data: domains = [], isLoading } = useQuery<Domain[]>({
-    queryKey: ['domains'],
-    queryFn: () => jsonFetch('/v1/domains'),
+  const ordersQuery = useQuery<DomainOrder[]>({
+    queryKey: ['domain-registration-orders'],
+    queryFn: () => jsonFetch<DomainOrder[]>('/v1/domains/registrations/orders'),
   });
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['domains'] });
+  // Registrant details come from the signed-in profile, so a cart only needs a
+  // confirmation instead of a full form.
+  const profileQuery = useQuery<DashboardUser>({
+    queryKey: dashboardSessionQueryKey,
+    queryFn: () => dashboardSessionRequest<DashboardUser>('me'),
+    staleTime: 0,
+    retry: false,
+  });
 
-  const run = async (key: string, action: () => Promise<void>, success: string) => {
-    setBusy(key);
-    try { await action(); await refresh(); toast({ title: success }); }
-    catch (error) { toast({ title: 'Action failed', description: error instanceof Error ? error.message : 'Please try again', variant: 'destructive' }); }
-    finally { setBusy(null); }
+  useEffect(() => {
+    const profile = profileQuery.data;
+    if (!profile) return;
+    setRegistrant(current => {
+      if (Object.values(current).some(value => value)) return current;
+      return {
+        email: profile.email || '',
+        name: profile.name || '',
+        phone: profile.phone || '',
+        organization: profile.company || '',
+        street: profile.address?.street || '',
+        city: profile.address?.city || '',
+        state: profile.address?.state || '',
+        postalCode: profile.address?.postalCode || '',
+        countryCode: profile.address?.countryCode || '',
+      };
+    });
+  }, [profileQuery.data]);
+
+  const search = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const query = term.trim();
+    if (!query) return;
+    setBusy(true);
+    setError('');
+    setResults([]);
+    try {
+      const response = await jsonFetch<DomainRegistrationSearchResponse>(
+        `/v1/domains/registrations/search?q=${encodeURIComponent(query)}`,
+      );
+      const next = Array.isArray(response.results) ? response.results : [];
+      setResults(next);
+      if (!next.length) setError('No matching domains were returned. Try another name.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Domain search is temporarily unavailable.');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const addDomain = async (event: React.FormEvent) => {
-    event.preventDefault();
-    await run('add', async () => {
-      const created = await jsonFetch('/v1/domains', { method: 'POST', body: JSON.stringify({ hostname: domainName }) });
-      setSelected(created);
-      setDomainName('');
-      setAddOpen(false);
-    }, 'Domain added');
+  const inCart = (domainName: string) => cart.some(item => item.domainName === domainName);
+
+  const toggleCart = (result: SearchResult) => {
+    setError('');
+    setCart(current => current.some(item => item.domainName === result.domainName)
+      ? current.filter(item => item.domainName !== result.domainName)
+      : [...current, {
+        domainName: result.domainName,
+        retailPrice: Number(result.retailPrice),
+        currency: result.currency.toUpperCase(),
+      }]);
   };
 
-  const verifyDomain = (domain: Domain) => run(`verify-${domain.id}`, async () => {
-    const updated = await jsonFetch(`/v1/domains/${domain.id}/verify`, { method: 'POST' });
-    setSelected(updated);
-  }, 'Domain verification checked');
+  const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
+  const orders = ordersQuery.data ?? [];
+  // The purchase files the signed-in account's details, so the dialog shows them
+  // and only asks for whatever the profile is still missing.
+  const registrantMissing = missingRegistrantFields(registrant);
+  const missingKeys = new Set(registrantMissing.map(field => field.key));
 
-  const addHostname = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!selected) return;
-    await run('hostname-add', async () => {
-      await jsonFetch(`/v1/domains/${selected.id}/hostnames`, {
-        method: 'POST',
-        body: JSON.stringify({ label: hostnameLabel, service: hostnameService }),
+  const setContact = (key: keyof CartRegistrant, value: string) => {
+    setRegistrant(current => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase() : value }));
+  };
+
+  /** Keeps the profile in step with the registrant form. Never blocks checkout. */
+  const persistRegistrantToProfile = async (person: CartRegistrant) => {
+    try {
+      await dashboardSessionRequest('me/update', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: person.name,
+          phone: person.phone,
+          company: person.organization,
+          address: {
+            street: person.street,
+            city: person.city,
+            state: person.state,
+            postalCode: person.postalCode,
+            countryCode: person.countryCode,
+          },
+        }),
       });
-      setHostnameLabel('');
-      setHostnameOpen(false);
-    }, 'Hostname added');
-  };
-
-  const verifyHostname = (domain: Domain, hostname: Hostname) => run(`hostname-${hostname.id}`, async () => {
-    try {
-      const updated = await jsonFetch(`/v1/domains/${domain.id}/hostnames/${hostname.id}/verify`, { method: 'POST' });
-      setSelected(prev => prev ? { ...prev, hostnames: prev.hostnames.map(item => item.id === hostname.id ? updated : item) } : prev);
-    } catch (error) {
-      await refresh();
-      const latestDomain = queryClient.getQueryData<Domain[]>(['domains'])?.find(item => item.id === domain.id);
-      if (latestDomain) setSelected(latestDomain);
-      throw error;
-    }
-      }, 'Hostname status checked');
-
-  const removeHostname = (domain: Domain, hostname: Hostname) => {
-    if (!confirm(`Remove ${hostname.hostname}?`)) return;
-    run(`delete-hostname-${hostname.id}`, async () => {
-      await jsonFetch(`/v1/domains/${domain.id}/hostnames/${hostname.id}`, { method: 'DELETE' });
-      if (selected?.id === domain.id) setSelected(prev => prev ? { ...prev, hostnames: prev.hostnames.filter(item => item.id !== hostname.id) } : prev);
-    }, 'Hostname removed');
-  };
-
-  const removeDomain = (domain: Domain) => {
-    if (!confirm(`Remove ${domain.hostname}?`)) return;
-    run(`delete-${domain.id}`, async () => {
-      await jsonFetch(`/v1/domains/${domain.id}`, { method: 'DELETE' });
-      if (selected?.id === domain.id) setSelected(null);
-    }, 'Domain removed');
-  };
-
-  const copy = (value: string) => {
-    navigator.clipboard.writeText(value);
-    toast({ title: 'Copied to clipboard' });
-  };
-
-  const connectCloudflare = async () => {
-    try {
-      const result = await startAuthorization.mutateAsync();
-      window.location.assign(result.authorizationUrl);
-    } catch (error) {
-      toast({ title: 'Could not start Cloudflare authorization', description: error instanceof Error ? error.message : 'Please try again', variant: 'destructive' });
+      await queryClient.invalidateQueries({ queryKey: dashboardSessionQueryKey });
+    } catch {
+      // The profile is a convenience copy; the order already has the details.
     }
   };
 
-  const configureOwnership = async (domain: Domain) => {
+  const startCartCheckout = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!cart.length || !acceptedTerms) return;
+    setCheckoutBusy(true);
+    setCheckoutError('');
     try {
-      const result = await autoConfigure.mutateAsync({ domainId: domain.id });
-      await Promise.all([refresh(), connection.refetch()]);
-      toast({ title: result.created ? 'Ownership record configured' : 'Ownership record checked', description: result.message });
-    } catch (error) {
-      toast({ title: 'Could not configure ownership record', description: error instanceof Error ? error.message : 'Please try again', variant: 'destructive' });
-    }
-  };
-
-  const disconnect = async () => {
-    if (!window.confirm('Disconnect Cloudflare? DNS management will be unavailable until you reconnect. Existing DNS records are not removed.')) return;
-    try {
-      const result = await disconnectCloudflare.mutateAsync();
-      await Promise.all([connection.refetch(), zones.refetch()]);
-      toast({ title: 'Cloudflare connection removed', description: result.message });
-    } catch (error) {
-      toast({ title: 'Could not disconnect Cloudflare', description: error instanceof Error ? error.message : 'Please try again', variant: 'destructive' });
+      // Any detail filled in here has to reach the profile first: the order files
+      // the account's own registrant details, not the request body.
+      await persistRegistrantToProfile(registrant);
+      const response = await jsonFetch<{ groupId: string; purchaseUrl: string }>(
+        '/v1/domains/registrations/cart-checkout',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            domains: cart.map(item => item.domainName),
+            registrationYears: 1,
+            registrant,
+            contactExtensions: {},
+          }),
+        },
+      );
+      const saved = saveCartRegistrant(response.groupId, registrant);
+      void queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
+      if (!saved) {
+        toast({
+          title: 'Keep this page open during checkout',
+          description: 'Your browser could not retain the registrant details. Return to this tab after payment to finish the registrations.',
+          variant: 'destructive',
+        });
+        setCheckoutBusy(false);
+        return;
+      }
+      window.location.assign(response.purchaseUrl);
+    } catch (caught) {
+      setCheckoutError(caught instanceof Error ? caught.message : 'Could not start checkout.');
+      setCheckoutBusy(false);
     }
   };
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Custom domains"
-        description="Connect a Cloudflare DNS zone you control and manage its records. Registration stays separate."
-        docsSection="domains"
-        actions={<Button className="gap-2" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" />Add domain</Button>}
-      />
+      <CloudflareResultToast />
 
-      <DomainRegistrationPanel />
+      <div className="flex items-center gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary sm:h-14 sm:w-14">
+          <Globe2 className="h-6 w-6 sm:h-8 sm:w-8" />
+        </span>
+        <h2 className="text-3xl font-bold tracking-tight sm:text-4xl">Domains</h2>
+        <Link
+          href="/domains/manage"
+          className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Settings2 className="h-4 w-4" />
+          Manage
+        </Link>
+      </div>
 
-      <section className="overflow-hidden rounded-xl border border-card-border bg-card" data-testid="cloudflare-connection">
-        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-          <div className="flex items-start gap-4">
-            <div aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F38020]/10 text-[#F38020]">
-              <SiCloudflare className="h-6 w-6" />
-            </div>
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">DNS provider</p>
-              <h2 className="mt-1 text-lg font-semibold">Cloudflare connection</h2>
-              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">AfuCloud uses your authorization to write DNS records only to zones you can access. No API tokens are shown or stored in your browser.</p>
-              {connection.data?.connected && <div className="mt-3 flex flex-wrap gap-2" data-testid="cloudflare-connected-status">
-                <Status ok>Connected</Status>
-                {connection.data.expiresAt && <span className="text-xs text-muted-foreground">Authorization expires {new Date(connection.data.expiresAt).toLocaleDateString()}</span>}
-                {!!connection.data.scopes?.length && <span className="text-xs text-muted-foreground">Scopes: {connection.data.scopes.join(', ')}</span>}
-              </div>}
-            </div>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            {connection.data?.connected ? <>
-              <Button variant="outline" onClick={() => connection.refetch()} disabled={connection.isFetching} data-testid="refresh-cloudflare-zones"><RefreshCw className="mr-2 h-4 w-4" />Refresh zones</Button>
-              <Button variant="outline" onClick={disconnect} disabled={disconnectCloudflare.isPending} data-testid="disconnect-cloudflare">{disconnectCloudflare.isPending ? 'Disconnecting…' : 'Disconnect'}</Button>
-            </> : <Button onClick={connectCloudflare} disabled={startAuthorization.isPending} data-testid="connect-cloudflare">
-              <SiCloudflare aria-hidden="true" className="mr-2 h-4 w-4 text-[#F38020]" />{startAuthorization.isPending ? 'Starting…' : 'Connect Cloudflare'}
-            </Button>}
-          </div>
+      <form
+        onSubmit={search}
+        className="search-card-glow relative flex flex-col gap-2 rounded-2xl border border-primary/20 bg-card p-2 shadow-sm sm:flex-row sm:items-center sm:rounded-full sm:pl-5"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-0">
+          <Search className="h-5 w-5 shrink-0 text-muted-foreground" />
+          <Input
+            value={term}
+            onChange={event => setTerm(event.target.value)}
+            placeholder="Search for a domain name…"
+            aria-label="Domain name to search"
+            data-testid="input-domain-search"
+            maxLength={253}
+            className="h-11 flex-1 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0"
+          />
         </div>
-        {connection.data?.connected && <div className="border-t border-border bg-muted/30 px-5 py-4 sm:px-6">
-          <div className="flex items-center justify-between gap-3">
-            <div><p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Accessible zones</p>
-              {zones.isLoading ? <p className="mt-1 text-sm text-muted-foreground">Loading Cloudflare zones…</p>
-                : zones.isError ? <div className="mt-1 flex items-center gap-2 text-sm text-destructive"><span>Could not load zones.</span><button className="underline" onClick={() => zones.refetch()}>Retry</button></div>
-                : !zones.data?.length ? <p className="mt-1 text-sm text-muted-foreground">No accessible zones found for this connection.</p>
-                : <p className="mt-1 text-sm text-muted-foreground">{zones.data.length} zone{zones.data.length === 1 ? '' : 's'} available · {zones.data.map(zone => zone.name).join(', ')}</p>}
+        <Button
+          type="submit"
+          disabled={busy}
+          className="h-11 shrink-0 rounded-full px-6 text-base font-semibold"
+          data-testid="button-search-domains"
+        >
+          {busy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+          Search
+        </Button>
+      </form>
+
+      {error && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      <section className="overflow-hidden rounded-2xl border border-card-border bg-card">
+        <div className="hidden grid-cols-[2fr_1fr_1.2fr_1fr] items-center border-b border-border px-5 py-3 text-sm font-semibold text-muted-foreground sm:grid">
+          <span>Domain</span>
+          <span>Status</span>
+          <span>Price (per year)</span>
+          <span className="text-right">Action</span>
+        </div>
+
+        {results.length === 0 && (
+          <p className="px-5 py-8 text-center text-sm text-muted-foreground">
+            {busy ? 'Checking availability…' : 'Search a name above to see live availability and prices.'}
+          </p>
+        )}
+
+        {results.map(result => {
+          const purchasable = buyable(result);
+          const added = inCart(result.domainName);
+          return (
+            <div
+              key={result.domainName}
+              data-testid={`result-domain-${result.domainName}`}
+              className="grid gap-3 border-b border-border px-5 py-4 last:border-0 sm:grid-cols-[2fr_1fr_1.2fr_1fr] sm:items-center sm:gap-0"
+            >
+              <div className="flex min-w-0 items-center justify-between gap-2 sm:block">
+                <span className="truncate font-semibold tracking-tight">{result.domainName}</span>
+                <span className="sm:hidden">
+                  <StatusBadge result={result} />
+                </span>
+              </div>
+
+              <span className="hidden sm:block">
+                <StatusBadge result={result} />
+              </span>
+
+              <div>
+                {purchasable ? (
+                  <p className="text-sm">
+                    <span className="text-base font-semibold">{formatMoney(result.retailPrice, result.currency)}</span>
+                    <span className="ml-1 text-muted-foreground">/ year</span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {result.reason || (result.availabilityStatus === 'taken'
+                      ? 'Already registered'
+                      : 'Not available through AfuCloud')}
+                  </p>
+                )}
+              </div>
+
+              <div className="sm:flex sm:justify-end">
+                {purchasable ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleCart(result)}
+                    data-testid={`button-cart-domain-${result.domainName}`}
+                    className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition sm:w-auto ${
+                      added
+                        ? 'bg-foreground text-background hover:bg-foreground/90'
+                        : 'bg-primary text-primary-foreground hover:bg-primary/90'
+                    }`}
+                  >
+                    {added ? <Check className="h-4 w-4" /> : <ShoppingCart className="h-4 w-4" />}
+                    {added ? 'Added to Cart' : 'Add to Cart'}
+                  </button>
+                ) : (
+                  <span className="inline-flex h-10 items-center justify-center rounded-full bg-muted px-4 text-xs font-medium text-muted-foreground">
+                    {availabilityLabel(result)}
+                  </span>
+                )}
+              </div>
             </div>
-            <span className="hidden text-xs text-muted-foreground sm:inline-flex sm:items-center sm:gap-1"><LockKeyhole className="h-3.5 w-3.5" />OAuth authorization</span>
-          </div>
-        </div>}
-        {connection.isLoading && <div className="animate-pulse border-t border-border px-5 py-4 text-sm text-muted-foreground" data-testid="cloudflare-loading">Checking connection status…</div>}
-        {connection.isError && <div className="border-t border-border px-5 py-3 text-sm text-destructive" data-testid="cloudflare-connection-error">Connection status unavailable. <button className="underline" onClick={() => connection.refetch()}>Retry</button></div>}
+          );
+        })}
       </section>
 
-      {isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2">
-          {[1, 2].map(item => <div key={item} className="h-36 animate-pulse rounded-lg border border-card-border bg-card" />)}
-        </div>
-      ) : domains.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border bg-card px-6 py-16 text-center">
-          <Globe2 className="mx-auto h-10 w-10 text-muted-foreground/40" />
-          <h2 className="mt-4 font-semibold">No domains connected</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Add a root domain to use it with CDN and future AfuCloud services.</p>
-          <Button className="mt-5 gap-2" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" />Add your first domain</Button>
-        </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {domains.map(domain => (
-            <div key={domain.id} className="rounded-lg border border-card-border bg-card p-5">
-              <div className="flex min-w-0 items-start justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10"><Globe2 className="h-5 w-5 text-primary" /></div>
-                  <div className="min-w-0">
-                    <h2 className="break-all font-semibold">{domain.hostname}</h2>
-                    <div className="mt-1 flex flex-wrap gap-1.5">
-                      <Status ok={domain.verificationStatus === 'verified'}>{domain.verificationStatus === 'verified' ? 'Verified' : 'Verification pending'}</Status>
-                      <Status ok={domain.sslStatus === 'active'}>{domain.sslStatus === 'active' ? 'SSL Active' : 'SSL pending'}</Status>
-                    </div>
-                  </div>
-                </div>
-                <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" onClick={() => removeDomain(domain)} disabled={busy === `delete-${domain.id}`}><Trash2 className="h-4 w-4" /></Button>
-              </div>
-              <div className="mt-5 flex items-center justify-between border-t border-border pt-4">
-                <span className="text-xs text-muted-foreground">{domain.hostnames.length} hostname{domain.hostnames.length === 1 ? '' : 's'} connected</span>
-                <div className="flex gap-2">
-                  <Link href={`/domains/${domain.id}/dns`} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent" data-testid={`manage-dns-${domain.id}`}>DNS records<ArrowUpRight className="h-3.5 w-3.5" /></Link>
-                  <Button variant="outline" size="sm" onClick={() => setSelected(domain)}>Manage</Button>
-                </div>
-              </div>
+      {cart.length > 0 && (
+        <section
+          data-testid="domain-cart-summary"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-card p-4 sm:p-5"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <ShoppingCart className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-semibold">Shopping Cart</p>
+              <p className="text-xs text-muted-foreground">
+                {cart.length} domain{cart.length === 1 ? '' : 's'} selected
+              </p>
             </div>
-          ))}
+          </div>
+
+          <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:justify-end">
+            <div className="flex items-center gap-2">
+              <span className="text-xl font-bold text-primary" data-testid="text-cart-total">
+                {formatMoney(cartTotal, 'USD')}
+              </span>
+              {cart.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setCart([])}
+                  className="text-muted-foreground"
+                  aria-label="Empty cart"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+            <Button
+              type="button"
+              disabled={cart.length === 0}
+              onClick={() => {
+                setCheckoutError('');
+                setAcceptedTerms(false);
+                setCheckoutOpen(true);
+              }}
+              data-testid="button-continue-to-cart-checkout"
+              className="h-11 rounded-xl px-5 font-semibold"
+            >
+              Continue to Checkout
+              <ArrowRight className="ml-2 h-4 w-4" />
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {cart.length > 0 && (
+        <div className="rounded-2xl border border-card-border bg-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">In your cart</p>
+          <ul className="mt-2 divide-y divide-border">
+            {cart.map(item => (
+              <li key={item.domainName} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <span className="truncate">{item.domainName}</span>
+                <span className="flex items-center gap-3">
+                  <span className="text-muted-foreground">{formatMoney(item.retailPrice, item.currency)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCart(current => current.filter(entry => entry.domainName !== item.domainName))}
+                    className="text-muted-foreground hover:text-foreground"
+                    aria-label={`Remove ${item.domainName} from the cart`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="w-[calc(100%-1rem)] max-w-lg p-4 sm:p-6">
-          <DialogHeader><DialogTitle>Add a root domain</DialogTitle></DialogHeader>
-          <form className="space-y-4" onSubmit={addDomain}>
-            <div className="space-y-2"><Label htmlFor="domain-name">Root domain</Label><Input id="domain-name" value={domainName} onChange={event => setDomainName(event.target.value)} placeholder="example.com" required /></div>
-            <p className="text-xs leading-relaxed text-muted-foreground">A TXT record will be generated for <code>_afu-verification</code>. You can add it at your DNS provider, then return here to verify ownership.</p>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button><Button type="submit" disabled={busy === 'add'}>{busy === 'add' ? 'Adding…' : 'Add domain'}</Button></div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {orders.length > 0 && (
+        <section className="overflow-hidden rounded-xl border border-card-border bg-card">
+          <div className="border-b border-border px-5 py-4">
+            <h3 className="font-semibold">Your domain orders</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Dates appear once the registrar confirms them.</p>
+          </div>
+          <div className="divide-y divide-border">
+            {orders.map(order => (
+              <div key={order.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="break-all font-medium">{order.domainName}</p>
+                    <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                      {domainOrderStatusLabel(order.status)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Ordered {formatDate(order.createdAt)} · {order.registrationYears} year{order.registrationYears === 1 ? '' : 's'} ·{' '}
+                    {formatMoney(order.retailPrice, order.currency)}
+                    {order.expiresAt ? ` · Renews by ${formatDate(order.expiresAt)}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {order.purchaseUrl && order.status === 'pending_payment' && (
+                    <a
+                      href={order.purchaseUrl}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                    >
+                      Finish payment
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                  <Link
+                    href={`/domains/register?registrationOrder=${encodeURIComponent(order.id)}`}
+                    className="inline-flex h-9 items-center rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent"
+                  >
+                    View order
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
-      <Dialog open={!!selected} onOpenChange={open => !open && setSelected(null)}>
-        <DialogContent className="w-[calc(100%-1rem)] max-h-[calc(100dvh-1rem)] max-w-3xl overflow-x-hidden overflow-y-auto p-4 sm:max-h-[90vh] sm:p-6">
-          {selected && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex min-w-0 items-center gap-2 break-all"><Globe2 className="h-5 w-5 shrink-0 text-primary" />{selected.hostname}</DialogTitle>
-              </DialogHeader>
-              <div className="min-w-0 space-y-6">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-lg border border-card-border bg-card p-3"><p className="text-xs text-muted-foreground">Ownership</p><div className="mt-1"><Status ok={selected.verificationStatus === 'verified'}>{selected.verificationStatus === 'verified' ? 'Verified' : 'Pending'}</Status></div></div>
-                  <div className="rounded-lg border border-card-border bg-card p-3"><p className="text-xs text-muted-foreground">SSL/TLS</p><div className="mt-1"><Status ok={selected.sslStatus === 'active'}>{selected.sslStatus === 'active' ? 'Active' : 'Pending'}</Status></div></div>
-                  <div className="rounded-lg border border-card-border bg-card p-3"><p className="text-xs text-muted-foreground">DNS</p><div className="mt-1"><Status ok={selected.dnsStatus === 'configured'}>{selected.dnsStatus === 'configured' ? 'Configured' : 'Pending'}</Status></div></div>
+      <Dialog open={checkoutOpen} onOpenChange={setCheckoutOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Confirm your account details</DialogTitle>
+            <DialogDescription>
+              These legal details are filed with the registrar for every domain in your cart. They are the details on
+              your AfuCloud account.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={startCartCheckout} className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
+              <p className="font-medium">
+                {cart.length} domain{cart.length === 1 ? '' : 's'} · {formatMoney(cartTotal, 'USD')}
+              </p>
+              <p className="mt-1 break-all text-xs text-muted-foreground">
+                {cart.map(item => item.domainName).join(', ')}
+              </p>
+            </div>
+
+            {profileQuery.isLoading ? (
+              <p className="text-sm text-muted-foreground">Loading your account details…</p>
+            ) : (
+              <>
+                <div
+                  data-testid="cart-registrant-summary"
+                  className="space-y-1 rounded-lg border border-border px-3 py-2 text-sm"
+                >
+                  {!missingKeys.has('name') && <p className="font-medium">{registrant.name}</p>}
+                  {!missingKeys.has('email') && (
+                    <p className="break-all text-xs text-muted-foreground">{registrant.email}</p>
+                  )}
+                  {!missingKeys.has('phone') && <p className="text-xs text-muted-foreground">{registrant.phone}</p>}
+                  {registrant.organization && (
+                    <p className="text-xs text-muted-foreground">{registrant.organization}</p>
+                  )}
+                  {!missingKeys.has('street') && !missingKeys.has('city') &&
+                    !missingKeys.has('postalCode') && !missingKeys.has('countryCode') && (
+                    <p className="text-xs text-muted-foreground">
+                      {[
+                        registrant.street,
+                        registrant.city,
+                        registrant.state,
+                        registrant.postalCode,
+                        registrant.countryCode,
+                      ].filter(Boolean).join(', ')}
+                    </p>
+                  )}
                 </div>
 
-                {selected.verificationStatus !== 'verified' && (
-                  <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-4 dark:border-amber-900 dark:bg-amber-950/40">
-                    <div className="flex flex-col items-start justify-between gap-3 sm:flex-row"><div><h3 className="font-medium text-amber-900 dark:text-amber-100">Verify domain ownership</h3><p className="mt-1 text-xs leading-relaxed text-amber-800 dark:text-amber-200">Add the AfuCloud verification TXT record automatically, or add it manually with your DNS provider.</p></div><div className="flex shrink-0 flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => configureOwnership(selected)} disabled={!connection.data?.connected || autoConfigure.isPending} data-testid="auto-configure-ownership">{autoConfigure.isPending ? 'Configuring…' : 'Configure automatically'}</Button><Button size="sm" variant="outline" onClick={() => verifyDomain(selected)} disabled={busy === `verify-${selected.id}`} className="gap-1.5" data-testid="verify-domain"><RefreshCw className="h-3.5 w-3.5" />{busy === `verify-${selected.id}` ? 'Checking…' : 'Check DNS'}</Button></div></div>
-                    {!connection.data?.connected && <p className="mt-2 text-xs text-amber-800 dark:text-amber-200">Connect Cloudflare above to configure the record automatically.</p>}
-                    <div className="mt-4 grid min-w-0 gap-2 text-xs sm:grid-cols-[100px_1fr]"><span className="text-muted-foreground">Type</span><code>TXT</code><span className="text-muted-foreground">Name</span><code>_afu-verification</code><span className="text-muted-foreground">Value</span><div className="flex min-w-0 items-center gap-2"><code className="min-w-0 break-all">{selected.dnsRecord.value}</code><Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={() => copy(selected.dnsRecord.value)}><Copy className="h-3 w-3" /></Button></div></div>
-                  </section>
-                )}
-
-                <section>
-                  <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div><h3 className="font-semibold">Hostnames</h3><p className="text-xs text-muted-foreground">Connect subdomains to AfuCloud services without re-verifying the root domain.</p></div>
-                    <div className="flex flex-wrap gap-2">
-                      {selected.verificationStatus === 'verified' && selected.hostnames.some(hostname => hostname.service === 'cdn') && <Link href={`/domains/${selected.id}/dns`} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent" data-testid={`configure-hostname-dns-${selected.id}`}>Configure CDN DNS<ArrowUpRight className="h-3.5 w-3.5" /></Link>}
-                      <Button size="sm" className="gap-1.5" disabled={selected.verificationStatus !== 'verified'} onClick={() => setHostnameOpen(true)}><Plus className="h-3.5 w-3.5" />Add hostname</Button>
+                {registrantMissing.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      Your account is missing some of the legal details the registrar needs. Add them once — they are
+                      saved to your profile and reused for every purchase.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {registrantMissing.map(field => (
+                        <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
+                          <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
+                          <Input
+                            id={`cart-${field.key}`}
+                            type={field.type ?? 'text'}
+                            value={registrant[field.key]}
+                            onChange={event => setContact(field.key, event.target.value)}
+                            placeholder={field.placeholder}
+                            maxLength={120}
+                            className="mt-1"
+                            required
+                          />
+                        </div>
+                      ))}
                     </div>
                   </div>
-                  {selected.hostnames.some(hostname => hostname.service === 'cdn') && <p className="mb-3 text-xs leading-relaxed text-muted-foreground">Configure all registered CDN CNAMEs from the DNS records page in one action. Existing conflicting records are left unchanged; certificate setup remains separate.</p>}
-                 {selected.hostnames.length === 0 ? <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">No hostnames configured yet.</div> : <div className="space-y-2">{selected.hostnames.map(hostname => <div key={hostname.id} className="rounded-lg border border-card-border bg-card p-4"><div className="flex items-start justify-between gap-3"><div><p className="font-medium">{hostname.hostname}</p><div className="mt-1 flex flex-wrap gap-1.5"><Status ok={hostname.status === 'active'}>{hostname.status === 'active' ? 'Active' : hostname.dnsStatus === 'configured' ? 'TLS pending' : 'DNS pending'}</Status><Status ok={hostname.sslStatus === 'active'}>{hostname.sslStatus === 'active' ? 'SSL Active' : 'SSL pending'}</Status><span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{hostname.service}</span></div></div><div className="flex items-center gap-1"><Button variant="ghost" size="sm" className="gap-1 text-xs" onClick={() => verifyHostname(selected, hostname)} disabled={busy === `hostname-${hostname.id}`}><RefreshCw className="h-3 w-3" />Check status</Button><Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={() => removeHostname(selected, hostname)}><X className="h-4 w-4" /></Button></div></div><div className="mt-3 flex items-center gap-2 rounded bg-muted/50 px-3 py-2 text-xs"><span className="text-muted-foreground">CNAME</span><code className="truncate">{hostname.dnsRecord.value}</code><Button variant="ghost" size="icon" className="ml-auto h-6 w-6 shrink-0" onClick={() => copy(hostname.dnsRecord.value)}><Copy className="h-3 w-3" /></Button></div>{hostname.dnsStatus === 'configured' && hostname.sslStatus !== 'active' && <p className="mt-2 text-xs text-muted-foreground">DNS is correct. Complete hostname and TLS setup in AfuCloud, then check status again.</p>}</div>)}</div>}
-                </section>
-              </div>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+                )}
+              </>
+            )}
 
-      <Dialog open={hostnameOpen} onOpenChange={setHostnameOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Add hostname under {selected?.hostname}</DialogTitle></DialogHeader>
-          <form className="space-y-4" onSubmit={addHostname}>
-            <div className="space-y-2"><Label htmlFor="hostname-label">Hostname label</Label><div className="flex items-center gap-2"><Input id="hostname-label" value={hostnameLabel} onChange={event => setHostnameLabel(event.target.value)} placeholder="cdn" required /><span className="text-sm text-muted-foreground">.{selected?.hostname}</span></div></div>
-            <div className="space-y-2"><Label htmlFor="hostname-service">Connected service</Label><select id="hostname-service" value={hostnameService} onChange={event => setHostnameService(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="cdn">AfuCloud CDN</option><option value="storage">AfuCloud Storage</option><option value="api">AfuCloud API</option><option value="unconnected">Unconnected</option></select></div>
-            <p className="text-xs text-muted-foreground">For CDN hostnames, open DNS records and configure all missing CNAMEs in one action. Existing conflicting records are never overwritten; hostname and TLS setup is separate.</p>
-            <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setHostnameOpen(false)}>Cancel</Button><Button type="submit" disabled={busy === 'hostname-add'}>{busy === 'hostname-add' ? 'Adding…' : 'Add hostname'}</Button></div>
+            <label className="flex items-start gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={acceptedTerms}
+                onChange={event => setAcceptedTerms(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
+                data-testid="checkbox-cart-terms"
+              />
+              <span>
+                I am the legal registrant and understand completed registrations are non-refundable. AfuCloud renewal
+                checkout is not available yet.
+              </span>
+            </label>
+
+            {checkoutError && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                {checkoutError}
+              </p>
+            )}
+
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setCheckoutOpen(false)} disabled={checkoutBusy}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading}
+                data-testid="button-pay-domain-cart"
+              >
+                {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Pay {formatMoney(cartTotal, 'USD')}
+              </Button>
+            </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function StatusBadge({ result }: { result: SearchResult }) {
+  const available = buyable(result);
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${
+        available
+          ? 'bg-primary/10 text-primary'
+          : 'bg-muted text-muted-foreground'
+      }`}
+    >
+      {available
+        ? <CheckCircle2 className="h-3.5 w-3.5" />
+        : <CircleAlert className="h-3.5 w-3.5" />}
+      {availabilityLabel(result)}
+    </span>
   );
 }

@@ -178,7 +178,53 @@ export function createDbClient(env: Env) {
       await request(`/refresh_tokens?user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
     },
 
+    // ── Password resets ─────────────────────────────────────────────────────
+    async createPasswordResetToken(data: {
+      user_id: string;
+      token_hash: string;
+      expires_at: string;
+      requested_ip?: string | null;
+    }) {
+      const r = await request("/password_reset_tokens", "POST", data, { Prefer: "return=representation" });
+      if (!r.ok) throw new Error(`Password reset link could not be created: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async getPasswordResetToken(tokenHash: string) {
+      const r = await request(`/password_reset_tokens?token_hash=eq.${encodeURIComponent(tokenHash)}&limit=1`);
+      if (!r.ok) throw new Error(`Password reset lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async markPasswordResetTokenUsed(id: string) {
+      await request(`/password_reset_tokens?id=eq.${encodeURIComponent(id)}`, "PATCH", {
+        used_at: new Date().toISOString(),
+      });
+    },
+    async deleteUnusedPasswordResetTokens(userId: string) {
+      await request(
+        `/password_reset_tokens?user_id=eq.${encodeURIComponent(userId)}&used_at=is.null`,
+        "DELETE",
+      );
+    },
+
     // ── Sign-in IP history ──────────────────────────────────────────────────
+    /**
+     * Whether this device has already signed in to the account. A device is its
+     * user-agent: a phone's address changes on a mobile network every few
+     * minutes, so an address cannot tell two sign-ins apart.
+     */
+    async hasLoginDevice(userId: string, userAgent: string | null) {
+      const device = userAgent === null
+        ? "user_agent=is.null"
+        : `user_agent=eq.${encodeURIComponent(userAgent)}`;
+      const r = await request(
+        `/login_ips?user_id=eq.${encodeURIComponent(userId)}&${device}&select=id&limit=1`,
+      );
+      if (!r.ok) throw new Error(`Sign-in device lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows.length > 0;
+    },
     async recordLoginIp(data: {
       user_id: string;
       ip: string;
@@ -313,23 +359,56 @@ export function createDbClient(env: Env) {
       );
       return r.json() as Promise<any[]>;
     },
+    /** Exact number of authenticated developer-API requests for a project. */
+    async countProjectApiRequests(projectId: string) {
+      const r = await request(
+        `/api_requests?project_id=eq.${encodeURIComponent(projectId)}&select=id`,
+        "HEAD",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) return 0;
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
     async getImageStats(projectId: string) {
-      const [all, deleted] = await Promise.all([
+      const [all, deleted, apiRequests] = await Promise.all([
         fetchAllRows<{ size: number | null; favorite: boolean }>(
           `/images?project_id=eq.${encodeURIComponent(projectId)}&deleted_at=is.null&select=size,favorite`,
         ),
         fetchAllRows<{ id: string }>(
           `/images?project_id=eq.${encodeURIComponent(projectId)}&deleted_at=not.is.null&select=id`,
         ),
+        request(
+          `/api_requests?project_id=eq.${encodeURIComponent(projectId)}&select=id`,
+          "HEAD",
+          undefined,
+          { Prefer: "count=exact", Range: "0-0" },
+        ).then((r) => {
+          const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+          return r.ok && Number.isFinite(total) ? total : 0;
+        }).catch(() => 0),
       ]);
       return {
         totalImages: all.length,
         storageUsed: all.reduce((sum, image) => sum + (image.size ?? 0), 0),
         favoriteImages: all.filter(image => image.favorite).length,
         deletedImages: deleted.length,
-        apiRequests: 0,
+        apiRequests,
         bandwidth: 0,
       };
+    },
+    /** Image bytes across every project the account owns, trash included. */
+    async getAccountStorageUsed(userId: string) {
+      const projects = await fetchAllRows<{ id: string }>(
+        `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,
+      );
+      if (projects.length === 0) return 0;
+      const projectIds = projects.map(project => project.id).join(",");
+      const images = await fetchAllRows<{ size: number | null }>(
+        `/images?project_id=in.(${projectIds})&select=size`,
+      );
+      return images.reduce((sum, image) => sum + (image.size ?? 0), 0);
     },
     async getImageUploadEvents(userId: string, projectIds: string[], since: Date) {
       if (projectIds.length === 0) return [] as Array<{ created_at: string }>;
@@ -368,6 +447,37 @@ export function createDbClient(env: Env) {
       await request(`/api_keys?id=eq.${encodeURIComponent(id)}`, "PATCH", {
         last_used_at: new Date().toISOString(),
       });
+    },
+    /** Records one authenticated request so the dashboard can count usage. */
+    async logApiRequest(data: {
+      user_id: string;
+      project_id: string;
+      api_key_id: string;
+      method: string;
+      path: string;
+      status?: number | null;
+    }) {
+      const r = await request("/api_requests", "POST", data, { Prefer: "return=minimal" });
+      if (!r.ok) throw new Error(`API request log write failed: HTTP ${r.status}`);
+    },
+    /** Total requests served by one API key (exact count, no rows transferred). */
+    async countApiRequests(apiKeyId: string) {
+      const r = await request(
+        `/api_requests?api_key_id=eq.${encodeURIComponent(apiKeyId)}&select=id`,
+        "HEAD",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) return 0;
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
+    async getApiRequests(apiKeyId: string, limit = 50) {
+      const r = await request(
+        `/api_requests?api_key_id=eq.${encodeURIComponent(apiKeyId)}&order=created_at.desc&limit=${limit}`,
+      );
+      if (!r.ok) throw new Error(`API request log lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
     },
 
     // ── Personal Tokens ─────────────────────────────────────────────────────
@@ -446,6 +556,13 @@ export function createDbClient(env: Env) {
     async getActiveDomainRegistrationOrdersByHostname(hostname: string) {
       const r = await request(
         `/domain_registration_orders?hostname=eq.${encodeURIComponent(hostname)}&status=in.(creating_checkout,pending_payment,paid,registering,processing,manual_review,registered)&order=created_at.desc&limit=1`,
+      );
+      if (!r.ok) throw new Error(`Domain registration order lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
+    },
+    async getDomainRegistrationOrdersByCheckoutGroup(groupId: string, userId: string) {
+      const r = await request(
+        `/domain_registration_orders?checkout_group_id=eq.${encodeURIComponent(groupId)}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.asc&limit=50`,
       );
       if (!r.ok) throw new Error(`Domain registration order lookup failed: HTTP ${r.status}`);
       return r.json() as Promise<any[]>;
@@ -619,6 +736,41 @@ export function createDbClient(env: Env) {
       if (!r.ok) throw new Error(`AfuChat subscription lookup failed: HTTP ${r.status}`);
       return await r.json() as any[];
     },
+    /**
+     * Grants the AfuChat plan that an AfuCloud subscription includes. AfuChat
+     * reads its own public.user_subscriptions rows, so a paid AfuCloud plan has
+     * to appear there. Idempotent: an already-active row for that plan is kept.
+     */
+    async grantAfuchatSubscription(userId: string, planId: string, expiresAt: string) {
+      const now = encodeURIComponent(new Date().toISOString());
+      const existing = await request(
+        `/user_subscriptions?user_id=eq.${encodeURIComponent(userId)}&plan_id=eq.${encodeURIComponent(planId)}&is_active=eq.true&expires_at=gt.${now}&select=id&limit=1`,
+        "GET",
+        undefined,
+        undefined,
+        "public",
+      );
+      if (!existing.ok) throw new Error(`AfuChat subscription lookup failed: HTTP ${existing.status}`);
+      const rows = await existing.json() as any[];
+      if (rows.length > 0) return false;
+
+      const created = await request(
+        "/user_subscriptions",
+        "POST",
+        {
+          user_id: userId,
+          plan_id: planId,
+          started_at: new Date().toISOString(),
+          expires_at: expiresAt,
+          is_active: true,
+          acoin_paid: 0,
+        },
+        { Prefer: "return=representation" },
+        "public",
+      );
+      if (!created.ok) throw new Error(`AfuChat subscription could not be granted: HTTP ${created.status}`);
+      return true;
+    },
     async getApiKeyCountForUser(userId: string) {
       const projects = await fetchAllRows<{ id: string }>(
         `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,
@@ -661,26 +813,34 @@ export function createDbClient(env: Env) {
     },
 
     // ── Cloudflare OAuth connections ─────────────────────────────────────────
+    // Personal connections are the rows with no organization. The unique index
+    // covering them is partial (`WHERE organization_id IS NULL`), which
+    // PostgreSQL cannot target with ON CONFLICT (user_id), so replacing the row
+    // is a delete followed by an insert.
     async getCloudflareConnection(userId: string) {
-      const r = await request(`/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+      const r = await request(
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null&limit=1`,
+      );
       if (!r.ok) throw new Error(`Cloudflare connection lookup failed: HTTP ${r.status}`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
     async upsertCloudflareConnection(data: Record<string, unknown>) {
-      const r = await request(
-        "/cloudflare_connections?on_conflict=user_id",
-        "POST",
-        data,
-        { Prefer: "resolution=merge-duplicates,return=representation" },
+      const userId = String(data.user_id ?? "");
+      if (!userId) throw new Error("A user is required for a personal Cloudflare connection.");
+      const removed = await request(
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null`,
+        "DELETE",
       );
+      if (!removed.ok) throw new Error(`Cloudflare connection reset failed: HTTP ${removed.status}`);
+      const r = await request("/cloudflare_connections", "POST", data, { Prefer: "return=representation" });
       if (!r.ok) throw new Error(`Cloudflare connection save failed: HTTP ${r.status}`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
     async updateCloudflareConnection(userId: string, data: Record<string, unknown>) {
       const r = await request(
-        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}`,
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null`,
         "PATCH",
         data,
         { Prefer: "return=representation" },
@@ -690,7 +850,10 @@ export function createDbClient(env: Env) {
       return rows[0] ?? null;
     },
     async deleteCloudflareConnection(userId: string) {
-      const r = await request(`/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+      const r = await request(
+        `/cloudflare_connections?user_id=eq.${encodeURIComponent(userId)}&organization_id=is.null`,
+        "DELETE",
+      );
       if (!r.ok) throw new Error(`Cloudflare connection removal failed: HTTP ${r.status}`);
     },
     async getOrganizationCloudflareConnection(organizationId: string) {
@@ -870,23 +1033,16 @@ export function createDbClient(env: Env) {
       const r = await request(`/github_installations?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&active=eq.true&limit=1`);
       return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
     },
-    async getGithubInstallationByInstallationId(installationId: string) {
-      const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&limit=1`);
+    async getGithubInstallationByInstallationId(installationId: string, organizationId: string) {
+      const r = await request(
+        `/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`,
+      );
       return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
     },
-    // The same GitHub installation can be linked by more than one organization,
-    // so lookups are scoped to the organization whenever one is known.
-    async getGithubInstallationForOrganization(installationId: string, organizationId: string) {
-      const params = new URLSearchParams({
-        installation_id: `eq.${installationId}`,
-        organization_id: `eq.${organizationId}`,
-        limit: "1",
-      });
-      const r = await request(`/github_installations?${params}`);
-      return (await checkedRows<any>(r, "GitHub installation lookup"))[0] ?? null;
-    },
-    async getGithubInstallationsByInstallationId(installationId: string) {
-      const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}`);
+    // The same installation can be linked by several organizations, so a
+    // webhook delivery has to act on every organization's row.
+    async getGithubInstallationRowsByInstallationId(installationId: string) {
+      const r = await request(`/github_installations?installation_id=eq.${encodeURIComponent(installationId)}&order=created_at.asc`);
       return checkedRows<any>(r, "GitHub installation lookup");
     },
     async createGithubInstallation(data: Record<string, unknown>) {

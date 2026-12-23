@@ -18,6 +18,10 @@ export const imagesTable = afucloudSchema.table("images", {
   favorite: boolean("favorite").notNull().default(false),
   tags: text("tags").array().notNull().default([]),
   album: text("album"),
+  /** When the photo was taken (EXIF DateTimeOriginal), falling back to the file timestamp. */
+  takenAt: timestamp("taken_at", { withTimezone: true }),
+  /** Capture origin: camera/device reported by the file, or "Web upload". */
+  origin: text("origin"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),

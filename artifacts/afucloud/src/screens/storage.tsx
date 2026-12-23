@@ -222,7 +222,6 @@ export default function StoragePage() {
       <PageHeader
         title="Object storage"
         description="Store and deliver files from containers."
-        docsSection="storage"
         actions={<Button className="gap-2" onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" />New container</Button>}
       />
 

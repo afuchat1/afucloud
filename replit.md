@@ -130,6 +130,7 @@ The public host is routed through the shared gateway. AfuCloud remains isolated 
 - **API gateway:** existing shared Worker `afu-api`, configured in `workers/api-gateway/wrangler.toml`
 - **Product API:** `afucloud-api`, configured in `artifacts/cf-worker/wrangler.toml`, called through the gateway's `AFUCLOUD_API` service binding
 - **Product paths:** `/afucloud/*` and legacy `/v1/*` both reach `afucloud-api`; `/` and `/healthz` are forwarded for compatibility. More-specific routes for other Afu products remain assigned to their existing Workers.
+- **AI gateway:** the Copilot, Deploy Doctor and project starter call Engagera through the `ENGAGERA_AI` service binding (`engagera-api-v2`). A global `fetch` to `api.afuchat.com/v1/ai/*` from inside a Worker on the same zone never reaches Engagera — it answers `522` — so keep the binding in place when changing the AI client.
 - **CDN Worker:** `afucloud-cdn`, configured in `workers/afucloud-cdn/wrangler.toml`, handles only `cdn.afuchat.com/cloud/*`
 - **CDN compatibility:** keep the existing `cdn.afuchat.com` R2 custom-domain association and all root paths unchanged; keep `img.afuchat.com` active for old image URLs
 - **Path guard**: `pnpm run build`, `pnpm run deploy`, and `pnpm run deploy:cdn` run `test:cdn-path-contract`; do not bypass this check when changing public asset URLs or CDN route ownership

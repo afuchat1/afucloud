@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { eq, and, sql, isNull, count } from "drizzle-orm";
-import { db, projectsTable, imagesTable } from "@workspace/db";
+import { db, projectsTable, imagesTable, apiRequestsTable } from "@workspace/db";
 import { requireAccountAuth, requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
@@ -89,11 +89,13 @@ router.get("/v1/projects/:id/stats", requireAuth, requireProjectAuth, async (req
     .where(and(eq(imagesTable.projectId, id), sql`${imagesTable.deletedAt} is not null`));
   const [fav] = await db.select({ favoriteImages: count(imagesTable.id) }).from(imagesTable)
     .where(and(eq(imagesTable.projectId, id), eq(imagesTable.favorite, true), isNull(imagesTable.deletedAt)));
+  const [requestRow] = await db.select({ apiRequests: count(apiRequestsTable.id) }).from(apiRequestsTable)
+    .where(eq(apiRequestsTable.projectId, id));
   res.json({
     totalImages: Number(s?.imageCount ?? 0),
     storageUsed: Number(s?.storageUsed ?? 0),
     bandwidth: 0,
-    apiRequests: 0,
+    apiRequests: Number(requestRow?.apiRequests ?? 0),
     deletedImages: Number(deleted?.deletedImages ?? 0),
     favoriteImages: Number(fav?.favoriteImages ?? 0),
   });

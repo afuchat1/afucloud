@@ -10,6 +10,7 @@ import {
   pagesDeploymentForm,
   type PagesFile,
 } from "./pages-upload-form";
+import { cloudflareResponseError } from "./hosting-errors";
 
 const API_ROOT = "https://api.cloudflare.com/client/v4";
 
@@ -116,14 +117,17 @@ async function pagesApi<T>(
   });
   const envelope = await response.json().catch(() => ({})) as CloudflareApiEnvelope<T>;
   if (!response.ok || envelope.success !== true) {
-    throw new CloudflareRequestError(
-      "AfuCloud hosting could not complete the request",
-      response.status || 502,
-      undefined,
-      response.status,
-    );
+    throw cloudflareResponseError(response.status, envelope.errors);
   }
   return envelope.result;
+}
+
+export async function getPagesProject(
+  accessToken: string,
+  accountId: string,
+  projectName: string,
+): Promise<PagesProject> {
+  return pagesApi<PagesProject>(accessToken, endpoint(accountId, projectName));
 }
 
 export async function createPagesProject(
@@ -131,6 +135,9 @@ export async function createPagesProject(
   input: {
     accountId: string;
     projectName: string;
+    // "afucloud" creates a direct-upload project AfuCloud builds and uploads
+    // itself; "provider" keeps the provider building from the Git source.
+    buildMode: "afucloud" | "provider";
     owner: string;
     ownerId: string;
     repositoryName: string;
@@ -143,6 +150,22 @@ export async function createPagesProject(
     previewsEnabled: boolean;
   },
 ): Promise<PagesProject> {
+  if (input.buildMode === "afucloud") {
+    // A direct-upload project has no Git source and no provider build config:
+    // AfuCloud builds the site itself and uploads the finished output, so the
+    // provider never needs the GitHub link only its dashboard can create.
+    return pagesApi<PagesProject>(
+      accessToken,
+      `accounts/${assertAccountId(input.accountId)}/pages/projects`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          name: input.projectName,
+          production_branch: input.productionBranch,
+        }),
+      },
+    );
+  }
   const buildConfig: Record<string, unknown> = { root_dir: input.rootDirectory };
   const buildSteps = [input.installCommand, input.buildCommand].filter(
     (command): command is string => Boolean(command?.trim()),
@@ -183,36 +206,6 @@ export async function createPagesProject(
     `accounts/${assertAccountId(input.accountId)}/pages/projects`,
     { method: "POST", body: JSON.stringify(body) },
   );
-}
-
-/**
- * A project with no Git source. Used for sites that need no build: the files are
- * uploaded straight from the customer's repository, so publishing never depends
- * on the provider's own GitHub app being installed on that account.
- */
-export async function createDirectUploadPagesProject(
-  accessToken: string,
-  input: { accountId: string; projectName: string; productionBranch: string },
-): Promise<PagesProject> {
-  return pagesApi<PagesProject>(
-    accessToken,
-    `accounts/${assertAccountId(input.accountId)}/pages/projects`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        name: input.projectName,
-        production_branch: input.productionBranch,
-      }),
-    },
-  );
-}
-
-export async function getPagesProject(
-  accessToken: string,
-  accountId: string,
-  projectName: string,
-): Promise<PagesProject> {
-  return pagesApi<PagesProject>(accessToken, endpoint(accountId, projectName));
 }
 
 /**

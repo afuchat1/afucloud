@@ -10,9 +10,6 @@ import {
   getListImagesQueryKey,
   getGetProjectStatsQueryKey,
 } from '@workspace/api-client-react';
-import { PageHeader } from '@/components/page-header';
-import { StatCard } from '@/components/stat-card';
-import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -20,6 +17,8 @@ import { useToast } from '@/hooks/use-toast';
 import { formatBytes, formatDate } from '@/lib/utils';
 import { cn } from '@/lib/utils';
 import { API_BASE, resolveImageUrl } from '@/lib/api-base';
+import { groupImagesByMonth, inspectImageFile } from '@/lib/image-metadata';
+import { ImageGridCard } from '@/components/image-grid-card';
 import {
   Upload, Image as ImageIcon, HardDrive, Star, Search,
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
@@ -37,9 +36,22 @@ interface UploadItem {
   status: 'uploading' | 'done' | 'error';
   progress: number;
   error?: string;
+  /** Set when the file could not be decoded, so it is dropped instead of uploaded. */
+  broken?: boolean;
+  width?: number | null;
+  height?: number | null;
+  takenAt?: string | null;
+  origin?: string | null;
 }
 
 type Tab = 'images' | 'trash';
+
+/** Account-wide storage allowance, shared by every project on the plan. */
+interface StorageBilling {
+  currentTier: string;
+  usage: { storageBytes: number };
+  limits: { storageBytes: number; maxFileSizeBytes: number };
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -149,7 +161,16 @@ export default function ProjectDetailPage() {
 
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: project, isLoading: projectLoading } = useGetProject(projectId);
-  const { data: stats, isLoading: statsLoading } = useGetProjectStats(projectId);
+  const { data: stats } = useGetProjectStats(projectId);
+  const { data: billing } = useQuery<StorageBilling>({
+    queryKey: ['billing', 'subscription'],
+    queryFn: async () => {
+      const res = await customFetchResponse(`${API_BASE}/v1/billing`, { headers: authHeaders() });
+      if (!res.ok) throw new Error('Failed to load storage usage');
+      return res.json();
+    },
+    retry: false,
+  });
   const { data: imagesData, isLoading: imagesLoading } = useListImages(projectId, {
     search: search || undefined,
     limit: 200,
@@ -184,6 +205,11 @@ export default function ProjectDetailPage() {
 
   const trashImages = trashData?.images ?? [];
   const pendingUploads = uploadQueue.filter(it => it.status !== 'done').length;
+  const storageUsed = billing?.usage.storageBytes ?? stats?.storageUsed ?? 0;
+  const storageLimit = billing?.limits.storageBytes ?? 0;
+  const storageFull = storageLimit > 0 && storageUsed >= storageLimit;
+  const storagePercent = storageLimit > 0 ? Math.min(100, Math.round((storageUsed / storageLimit) * 100)) : 0;
+  const groupedImages = useMemo(() => groupImagesByMonth<Image>(filteredImages), [filteredImages]);
 
   // ── Sync detail dialog state when selectedImage changes ───────────────────
   useEffect(() => {
@@ -228,7 +254,17 @@ export default function ProjectDetailPage() {
         const response = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/confirm-upload`, {
           method: 'POST',
           headers: authHeaders(),
-          body: JSON.stringify({ imageId, key, size: item.file.size, originalName: item.file.name, name: item.file.name }),
+          body: JSON.stringify({
+            imageId,
+            key,
+            size: item.file.size,
+            originalName: item.file.name,
+            name: item.file.name,
+            width: item.width ?? null,
+            height: item.height ?? null,
+            takenAt: item.takenAt ?? null,
+            origin: item.origin ?? null,
+          }),
         });
         if (response.status >= 500) throw new Error(`Upload confirmation failed (HTTP ${response.status})`);
         return response;
@@ -237,26 +273,56 @@ export default function ProjectDetailPage() {
       await queryClient.invalidateQueries({ queryKey: getListImagesQueryKey(projectId) });
       updateQueueItem(item.id, { status: 'done', progress: 100 });
       queryClient.invalidateQueries({ queryKey: getGetProjectStatsQueryKey(projectId) });
+      queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
       } catch (err) {
         updateQueueItem(item.id, { status: 'error', error: err instanceof Error ? err.message : 'Upload failed' });
       }
     });
   }, [projectId, queryClient, updateQueueItem]);
 
-  const addFiles = useCallback((files: File[] | FileList) => {
+  const addFiles = useCallback(async (files: File[] | FileList) => {
+    if (storageFull) {
+      toast({
+        title: 'Storage full',
+        description: 'Your plan\'s storage is used up across all projects. Delete files or upgrade to upload more.',
+        variant: 'destructive',
+      });
+      return;
+    }
     const fileArr = Array.from(files).filter(f => ALLOWED_TYPES.includes(f.type) || f.type.startsWith('image/'));
     if (fileArr.length === 0) {
       toast({ title: 'Unsupported format', description: 'Please upload image files', variant: 'destructive' });
       return;
     }
-    const newItems: UploadItem[] = fileArr.map(file => ({
-      id: crypto.randomUUID(), file, name: file.name, status: 'uploading' as const, progress: 0,
+    // Screen every file locally first: broken images are dropped here, before they
+    // are uploaded or shown anywhere. This is a plain file decode, not an AI call.
+    const inspected = await Promise.all(fileArr.map(async file => ({ file, inspection: await inspectImageFile(file) })));
+    const newItems: UploadItem[] = inspected.map(({ file, inspection }) => ({
+      id: crypto.randomUUID(),
+      file,
+      name: file.name,
+      status: inspection.ok ? 'uploading' as const : 'error' as const,
+      progress: 0,
+      error: inspection.ok ? undefined : inspection.error,
+      broken: !inspection.ok,
+      width: inspection.width,
+      height: inspection.height,
+      takenAt: inspection.takenAt,
+      origin: inspection.origin,
     }));
     setUploadQueue(prev => [...prev, ...newItems]);
-    newItems.forEach(item => uploadFile(item));
-  }, [uploadFile, toast]);
+    const dropped = newItems.filter(item => item.broken).length;
+    if (dropped > 0) {
+      toast({
+        title: `${dropped} broken image${dropped === 1 ? '' : 's'} skipped`,
+        description: 'Unreadable files are removed before they reach your gallery.',
+        variant: 'destructive',
+      });
+    }
+    newItems.filter(item => !item.broken).forEach(item => uploadFile(item));
+  }, [uploadFile, toast, storageFull]);
 
-  const retryUpload = useCallback((item: UploadItem) => uploadFile(item), [uploadFile]);
+  const retryUpload = useCallback((item: UploadItem) => { if (!item.broken) uploadFile(item); }, [uploadFile]);
   const dismissDoneItems = () => setUploadQueue(prev => prev.filter(it => it.status !== 'done'));
 
   // ── Clipboard paste ───────────────────────────────────────────────────────
@@ -381,6 +447,7 @@ export default function ProjectDetailPage() {
       const res = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/${imageId}/permanent`, { method: 'DELETE', headers: authHeaders() });
       if (res.ok) {
         queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
+        queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
         toast({ title: 'Permanently deleted' });
       } else {
         const data = await res.json().catch(() => ({}));
@@ -398,6 +465,7 @@ export default function ProjectDetailPage() {
       if (res.ok) {
         const data = await res.json();
         queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
+        queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
         toast({ title: 'Recycle Bin emptied', description: `${data.count} images permanently deleted` });
       } else toast({ title: 'Failed to empty Recycle Bin', variant: 'destructive' });
     } catch { toast({ title: 'Failed to empty Recycle Bin', description: 'Network error', variant: 'destructive' }); }
@@ -463,199 +531,213 @@ export default function ProjectDetailPage() {
     return <div className="text-center py-16"><p className="text-muted-foreground">Project not found</p></div>;
   }
 
+  const filterChipClass = (active: boolean) =>
+    cn(
+      'flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors',
+      active
+        ? 'border-primary/40 bg-primary/15 text-primary'
+        : 'border-card-border bg-card text-muted-foreground hover:border-border hover:text-foreground',
+    );
+
   return (
     <div className="space-y-6">
-      {/* Back */}
-      <Link href="/projects">
-        <Button variant="ghost" size="sm" className="gap-2 -ml-2">
-          <ArrowLeft className="h-4 w-4" />
-          Back to Projects
-        </Button>
+      <Link
+        href="/projects"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Projects
       </Link>
 
-      <PageHeader
-        title={project.name}
-        description={project.description || undefined}
-        docsSection="images"
-        actions={
-          <div className="flex max-w-full flex-wrap items-center gap-2">
-            <Link href={`/projects/${projectId}/analytics`}>
-              <Button variant="outline" size="sm" className="gap-2"><BarChart3 className="h-4 w-4" />Analytics</Button>
-            </Link>
-            <Link href={`/projects/${projectId}/api-keys`}>
-              <Button variant="outline" size="sm" className="gap-2"><Key className="h-4 w-4" />API Keys</Button>
-            </Link>
-            <Link href={`/projects/${projectId}/webhooks`}>
-              <Button variant="outline" size="sm" className="gap-2"><Webhook className="h-4 w-4" />Webhooks</Button>
-            </Link>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-2">
+          <h1 className="break-words text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{project.name}</h1>
+          {project.description && (
+            <p className="break-words text-sm text-muted-foreground">{project.description}</p>
+          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5"><ImageIcon className="h-4 w-4" />{stats?.totalImages ?? 0} images</span>
+            <span className="inline-flex items-center gap-1.5"><HardDrive className="h-4 w-4" />{formatBytes(stats?.storageUsed ?? 0)}</span>
+            <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4" />{stats?.favoriteImages ?? 0} favorites</span>
+            <span className="inline-flex items-center gap-1.5"><BarChart3 className="h-4 w-4" />{stats?.apiRequests ?? 0} requests</span>
           </div>
-        }
-      />
-
-      {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {statsLoading ? (
-          [...Array(4)].map((_, i) => <div key={i} className="h-28 rounded-lg border border-card-border bg-card animate-pulse" />)
-        ) : (
-          <>
-            <StatCard label="Total Images" value={stats?.totalImages || 0} icon={ImageIcon} />
-            <StatCard label="Storage Used" value={formatBytes(stats?.storageUsed || 0)} icon={HardDrive} />
-            <StatCard label="Favorites" value={stats?.favoriteImages || 0} icon={Star} />
-            <StatCard label="API Requests" value={stats?.apiRequests || 0} />
-          </>
-        )}
+          {storageLimit > 0 && (
+            <div className="max-w-xs space-y-1.5 pt-1">
+              <div className="flex items-center justify-between gap-3">
+                <span className={cn('inline-flex items-center gap-1.5 text-sm', storageFull ? 'font-medium text-destructive' : 'text-muted-foreground')}>
+                  <HardDrive className="h-4 w-4" />
+                  {formatBytes(storageUsed)} of {formatBytes(storageLimit)} storage
+                </span>
+                <span className={cn('text-sm font-semibold', storageFull ? 'text-destructive' : 'text-muted-foreground')}>
+                  {storageFull ? 'Full' : `${storagePercent}%`}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn('h-full rounded-full transition-all', storageFull ? 'bg-destructive' : 'bg-primary')}
+                  style={{ width: `${storagePercent}%` }}
+                />
+              </div>
+              <p className="text-sm text-muted-foreground">Shared by all your projects on this plan</p>
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Link href={`/projects/${projectId}/analytics`}>
+            <Button variant="outline" size="sm" className="gap-2"><BarChart3 className="h-4 w-4" />Analytics</Button>
+          </Link>
+          <Link href={`/projects/${projectId}/api-keys`}>
+            <Button variant="outline" size="sm" className="gap-2"><Key className="h-4 w-4" />API Keys</Button>
+          </Link>
+          <Link href={`/projects/${projectId}/webhooks`}>
+            <Button variant="outline" size="sm" className="gap-2"><Webhook className="h-4 w-4" />Webhooks</Button>
+          </Link>
+        </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-card-border">
+      <div className="flex w-fit items-center gap-1 rounded-lg border border-card-border bg-card p-1">
         {(['images', 'trash'] as Tab[]).map(tab => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
             className={cn(
-              'flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px',
-              activeTab === tab ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground',
+              'flex items-center gap-2 rounded-md px-3.5 py-1.5 text-sm font-semibold transition-colors',
+              activeTab === tab ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {tab === 'trash' ? <Trash2 className="h-3.5 w-3.5" /> : <ImageIcon className="h-3.5 w-3.5" />}
+            {tab === 'trash' ? <Trash2 className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
             {tab === 'images' ? 'Images' : 'Recycle Bin'}
+            {tab === 'images' && allImages.length > 0 && (
+              <span className="text-sm font-semibold opacity-70">{allImages.length}</span>
+            )}
             {tab === 'trash' && trashImages.length > 0 && (
-              <span className="ml-0.5 rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-semibold text-destructive">
-                {trashImages.length}
-              </span>
+              <span className="rounded-full bg-destructive/15 px-1.5 text-sm font-semibold text-destructive">{trashImages.length}</span>
             )}
           </button>
         ))}
       </div>
 
-      {/* ── IMAGES TAB ────────────────────────────────────────────────────────── */}
+      {/* ── IMAGES TAB ───────────────────────────────────────────────────────── */}
       {activeTab === 'images' && (
         <>
-          {/* Search + action bar */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search images…"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                className="pl-9"
+          {storageFull && (
+            <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+              Storage full — uploads are paused on all your projects. Delete images or upgrade your plan to free space.
+            </p>
+          )}
+          {/* Toolbar */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Search images"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  className="h-10 pl-9"
+                />
+              </div>
+              <Button
+                variant={bulkMode ? 'secondary' : 'outline'}
+                size="icon"
+                className="h-10 w-10 shrink-0"
+                onClick={() => { setBulkMode(v => !v); setSelectedIds(new Set()); }}
+                aria-label={bulkMode ? 'Exit selection' : 'Select images'}
+              >
+                <Layers className="h-4 w-4" />
+              </Button>
+              <Button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={storageFull}
+                title={storageFull ? 'Storage full — delete files or upgrade your plan' : undefined}
+                className="h-10 shrink-0 gap-2 px-4"
+              >
+                <Upload className="h-4 w-4" />
+                <span className="hidden sm:inline">Upload</span>
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={e => e.target.files && addFiles(e.target.files)}
+                className="hidden"
               />
             </div>
-            <Button
-              variant={bulkMode ? 'secondary' : 'outline'}
-              size="sm"
-              onClick={() => { setBulkMode(v => !v); setSelectedIds(new Set()); }}
-              className="gap-2 shrink-0"
-            >
-              <Layers className="h-4 w-4" />
-              {bulkMode ? 'Exit select' : 'Select'}
-            </Button>
-            <Button onClick={() => fileInputRef.current?.click()} className="gap-2 shrink-0">
-              <Upload className="h-4 w-4" />
-              Upload
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={e => e.target.files && addFiles(e.target.files)}
-              className="hidden"
-            />
-          </div>
 
-          {/* Album / filter pills */}
-          {(albums.length > 0 || allImages.some(img => img.favorite)) && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <FolderOpen className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-              {/* All */}
-              <button
-                onClick={() => setAlbumFilter(null)}
-                className={cn(
-                  'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border transition-colors',
-                  albumFilter === null
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-card border-card-border text-muted-foreground hover:text-foreground hover:border-border',
+            {(albums.length > 0 || allImages.some(img => img.favorite)) && (
+              <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button onClick={() => setAlbumFilter(null)} className={filterChipClass(albumFilter === null)}>
+                  All
+                  <span className="opacity-70">{allImages.length}</span>
+                </button>
+                {allImages.some(img => img.favorite) && (
+                  <button
+                    onClick={() => setAlbumFilter(albumFilter === '__favs' ? null : '__favs')}
+                    className={filterChipClass(albumFilter === '__favs')}
+                  >
+                    <Star className="h-3.5 w-3.5" />
+                    Favorites
+                    <span className="opacity-70">{allImages.filter(img => img.favorite).length}</span>
+                  </button>
                 )}
-              >
-                All
-                <span className="opacity-60">{allImages.length}</span>
-              </button>
-              {/* Favorites */}
-              {allImages.some(img => img.favorite) && (
-                <button
-                  onClick={() => setAlbumFilter(albumFilter === '__favs' ? null : '__favs')}
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border transition-colors',
-                    albumFilter === '__favs'
-                      ? 'bg-yellow-400/20 text-yellow-700 border-yellow-400/40'
-                      : 'bg-card border-card-border text-muted-foreground hover:text-foreground hover:border-border',
-                  )}
-                >
-                  <Star className="h-3 w-3" />
-                  Favorites
-                  <span className="opacity-60">{allImages.filter(img => img.favorite).length}</span>
-                </button>
-              )}
-              {/* Album pills */}
-              {albums.map(album => (
-                <button
-                  key={album}
-                  onClick={() => setAlbumFilter(albumFilter === album ? null : album)}
-                  className={cn(
-                    'flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border transition-colors',
-                    albumFilter === album
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-card border-card-border text-muted-foreground hover:text-foreground hover:border-border',
-                  )}
-                >
-                  {album}
-                  <span className="opacity-60">{allImages.filter(img => img.album === album).length}</span>
-                </button>
-              ))}
-            </div>
-          )}
+                {albums.map(album => (
+                  <button
+                    key={album}
+                    onClick={() => setAlbumFilter(albumFilter === album ? null : album)}
+                    className={filterChipClass(albumFilter === album)}
+                  >
+                    {album}
+                    <span className="opacity-70">{allImages.filter(img => img.album === album).length}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Upload queue */}
           {uploadQueue.length > 0 && (
-            <div className="rounded-lg border border-card-border bg-card p-4 space-y-2">
-              <div className="flex items-center justify-between mb-3">
-                <p className="text-xs font-semibold text-foreground uppercase tracking-wider">
+            <div className="rounded-lg border border-card-border bg-card px-4 py-3">
+              <div className="mb-3 flex items-center justify-between">
+                <p className="text-sm font-semibold text-foreground">
                   Uploads
-                  {pendingUploads > 0 && <span className="ml-2 text-muted-foreground font-normal normal-case">{pendingUploads} in progress…</span>}
+                  {pendingUploads > 0 && <span className="ml-2 font-normal text-muted-foreground">{pendingUploads} in progress</span>}
                 </p>
-                <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={dismissDoneItems}>Clear done</Button>
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-sm" onClick={dismissDoneItems}>Clear done</Button>
               </div>
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              <div className="max-h-56 space-y-2.5 overflow-y-auto pr-1">
                 {uploadQueue.map(item => (
                   <div key={item.id} className="flex items-center gap-3">
-                    <div className="shrink-0 w-5">
-                      {item.status === 'done' && <CheckCircle2 className="h-4 w-4 text-green-500" />}
+                    <div className="w-5 shrink-0">
+                      {item.status === 'done' && <CheckCircle2 className="h-4 w-4 text-primary" />}
                       {item.status === 'error' && <AlertCircle className="h-4 w-4 text-destructive" />}
-                      {item.status === 'uploading' && <div className="h-4 w-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />}
+                      {item.status === 'uploading' && <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />}
                     </div>
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <p className="text-xs font-medium truncate text-foreground">{item.name}</p>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="truncate text-sm font-medium text-foreground">{item.name}</p>
                       {item.status === 'uploading' && (
-                        <div className="h-1 rounded-full bg-muted overflow-hidden">
-                          <div className="h-full bg-primary rounded-full transition-all duration-200" style={{ width: `${item.progress}%` }} />
+                        <div className="h-1 overflow-hidden rounded-full bg-muted">
+                          <div className="h-full rounded-full bg-primary transition-all duration-200" style={{ width: `${item.progress}%` }} />
                         </div>
                       )}
-                      {item.status === 'error' && <p className="text-[10px] text-destructive">{item.error}</p>}
+                      {item.status === 'error' && <p className="text-sm text-destructive">{item.error}</p>}
                     </div>
-                    <div className="shrink-0 text-[11px] text-muted-foreground w-12 text-right">
+                    <div className="w-14 shrink-0 text-right text-sm text-muted-foreground">
                       {item.status === 'uploading' && `${item.progress}%`}
-                       {item.status === 'done' && <span className="text-green-600 dark:text-green-400">Done</span>}
-                      {item.status === 'error' && (
-                        <button onClick={() => retryUpload(item)} className="flex items-center gap-0.5 text-primary hover:underline text-[11px]">
-                          <RefreshCw className="h-3 w-3" />Retry
+                      {item.status === 'done' && <span className="text-primary">Done</span>}
+                      {item.status === 'error' && !item.broken && (
+                        <button onClick={() => retryUpload(item)} className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+                          <RefreshCw className="h-3.5 w-3.5" />Retry
                         </button>
                       )}
                     </div>
                     {item.status !== 'uploading' && (
-                      <button onClick={() => setUploadQueue(prev => prev.filter(i => i.id !== item.id))} className="shrink-0 text-muted-foreground/50 hover:text-muted-foreground">
-                        <X className="h-3.5 w-3.5" />
+                      <button
+                        onClick={() => setUploadQueue(prev => prev.filter(i => i.id !== item.id))}
+                        aria-label="Dismiss upload"
+                        className="shrink-0 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-4 w-4" />
                       </button>
                     )}
                   </div>
@@ -664,197 +746,162 @@ export default function ProjectDetailPage() {
             </div>
           )}
 
-          {/* Image grid */}
+          {/* Gallery */}
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={cn(
-              'relative rounded-xl border-2 border-dashed transition-colors min-h-[120px]',
-              isDragOver ? 'border-primary bg-primary/5' : 'border-transparent',
-            )}
+            className="relative min-h-[160px]"
           >
             {isDragOver && (
-              <div className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl pointer-events-none">
-                <CloudUpload className="h-10 w-10 text-primary mb-2" strokeWidth={1.5} />
-                <p className="text-sm font-semibold text-primary">Drop images here</p>
+              <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl bg-background/85">
+                <CloudUpload className="mb-2 h-8 w-8 text-primary" strokeWidth={1.5} />
+                <p className="text-sm font-semibold text-primary">Drop to upload</p>
               </div>
             )}
 
             {bulkMode && filteredImages.length > 0 && (
-              <div className="flex items-center gap-3 mb-3 px-1">
+              <div className="mb-3 flex items-center gap-3 px-1">
                 <button
                   onClick={selectedIds.size === filteredImages.length ? clearSelection : selectAll}
-                  className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                  className="flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  <div className={cn(
-                    'w-4 h-4 rounded border-2 flex items-center justify-center transition-colors',
-                    selectedIds.size === filteredImages.length ? 'bg-primary border-primary' : 'border-border',
-                  )}>
-                    {selectedIds.size === filteredImages.length && <Check className="h-2.5 w-2.5 text-white" />}
-                  </div>
+                  <span
+                    className={cn(
+                      'flex h-4 w-4 items-center justify-center rounded border-2 transition-colors',
+                      selectedIds.size === filteredImages.length ? 'border-primary bg-primary' : 'border-border',
+                    )}
+                  >
+                    {selectedIds.size === filteredImages.length && <Check className="h-3 w-3 text-primary-foreground" strokeWidth={3} />}
+                  </span>
                   {selectedIds.size === filteredImages.length ? 'Deselect all' : 'Select all'}
                 </button>
-                {selectedIds.size > 0 && (
-                  <span className="text-xs text-primary font-medium">{selectedIds.size} selected</span>
-                )}
+                {selectedIds.size > 0 && <span className="text-sm font-medium text-primary">{selectedIds.size} selected</span>}
               </div>
             )}
 
             {imagesLoading ? (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {[...Array(8)].map((_, i) => <div key={i} className="aspect-square rounded-lg border border-card-border bg-card animate-pulse" />)}
-              </div>
-            ) : filteredImages.length > 0 ? (
-              <div className={cn('grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4', isDragOver && 'opacity-30')}>
-                {filteredImages.map((image, index) => (
-                  <button
-                    key={image.id}
-                    onClick={() => bulkMode ? toggleSelect(image.id) : setSelectedImage(image)}
-                    className={cn(
-                      'group relative aspect-square rounded-lg border bg-card overflow-hidden transition-all',
-                      bulkMode && selectedIds.has(image.id)
-                        ? 'border-primary ring-2 ring-primary/20'
-                        : 'border-card-border hover:border-border',
-                    )}
-                    style={{ animationDelay: `${index * 20}ms` }}
-                  >
-                    <img
-                      src={resolveImageUrl(image.publicUrl || image.url)}
-                      alt={image.name}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                    <div className="absolute bottom-0 left-0 right-0 p-3 text-left opacity-0 group-hover:opacity-100 transition-opacity">
-                      <p className="text-xs font-medium text-white truncate">{image.name}</p>
-                      <p className="text-xs text-white/80">{formatBytes(image.size)}</p>
-                      {image.album && <p className="text-[10px] text-white/60 truncate mt-0.5">{image.album}</p>}
-                    </div>
-                    {/* Checkbox overlay in bulk mode */}
-                    {bulkMode && (
-                      <div className="absolute top-2 left-2">
-                        <div className={cn(
-                          'w-5 h-5 rounded border-2 flex items-center justify-center transition-colors shadow-sm',
-                          selectedIds.has(image.id) ? 'bg-primary border-primary' : 'bg-white/90 border-white/90',
-                        )}>
-                          {selectedIds.has(image.id) && <Check className="h-3 w-3 text-white" />}
-                        </div>
-                      </div>
-                    )}
-                    {/* Favorite star */}
-                    {image.favorite && !bulkMode && (
-                      <div className="absolute top-2 right-2">
-                        <Star className="h-4 w-4 fill-yellow-400 text-yellow-400 drop-shadow" />
-                      </div>
-                    )}
-                    {/* Tags badge */}
-                    {(image.tags ?? []).length > 0 && !bulkMode && (
-                      <div className="absolute top-2 left-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <span className="flex items-center gap-0.5 rounded bg-black/50 px-1.5 py-0.5 text-[10px] text-white">
-                          <Tag className="h-2.5 w-2.5" />
-                          {(image.tags ?? []).length}
-                        </span>
-                      </div>
-                    )}
-                  </button>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+                {[...Array(8)].map((_, i) => (
+                  <div key={i} className="aspect-[4/3] animate-pulse rounded-lg border border-card-border bg-card" />
                 ))}
               </div>
+            ) : filteredImages.length > 0 ? (
+              <div className={cn('space-y-8 transition-opacity', isDragOver && 'opacity-40')}>
+                {groupedImages.map(group => (
+                  <section key={group.key} className="space-y-3">
+                    <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-2">
+                      <h2 className="text-sm font-semibold text-foreground">{group.label}</h2>
+                      <span className="text-sm text-muted-foreground">{group.images.length}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+                      {group.images.map((image, index) => (
+                        <ImageGridCard
+                          key={image.id}
+                          image={image}
+                          index={index}
+                          bulkMode={bulkMode}
+                          selected={selectedIds.has(image.id)}
+                          onSelect={toggleSelect}
+                          onOpen={setSelectedImage}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            ) : search.trim() ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
+                <Search className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
+                <p className="text-sm font-semibold text-foreground">No images match “{search.trim()}”</p>
+                <button onClick={() => setSearch('')} className="mt-1 text-sm text-primary hover:underline">Clear search</button>
+              </div>
+            ) : albumFilter ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
+                <FolderOpen className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
+                <p className="text-sm font-semibold text-foreground">Nothing in this view</p>
+                <button onClick={() => setAlbumFilter(null)} className="mt-1 text-sm text-primary hover:underline">Show all images</button>
+              </div>
             ) : (
-              !isDragOver && (
-                albumFilter ? (
-                  <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
-                    <div className="h-14 w-14 rounded-xl border-2 border-dashed border-border flex items-center justify-center">
-                      <FolderOpen className="h-6 w-6 text-muted-foreground/40" strokeWidth={1.5} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-foreground">No images in this filter</p>
-                      <button className="text-xs text-primary underline underline-offset-2 mt-1" onClick={() => setAlbumFilter(null)}>
-                        Show all images
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
-                    <div className="h-14 w-14 rounded-xl border-2 border-dashed border-border flex items-center justify-center">
-                      <CloudUpload className="h-6 w-6 text-muted-foreground/40" strokeWidth={1.5} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-foreground">Drop images here to upload</p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        or{' '}
-                        <button className="text-primary underline underline-offset-2" onClick={() => fileInputRef.current?.click()}>
-                          browse files
-                        </button>
-                        {' '}· Paste with Ctrl+V · PNG, JPEG, WebP, GIF, AVIF, SVG
-                      </p>
-                    </div>
-                  </div>
-                )
-              )
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
+                <div className="mb-4 rounded-full border border-card-border bg-card p-3">
+                  <ImageIcon className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
+                </div>
+                <p className="text-base font-semibold text-foreground">No images yet</p>
+                <p className="mt-1 text-sm text-muted-foreground">Upload images to start this gallery.</p>
+                <Button className="mt-5 gap-2" onClick={() => fileInputRef.current?.click()}>
+                  <Upload className="h-4 w-4" />
+                  Upload images
+                </Button>
+              </div>
             )}
           </div>
-
-          {filteredImages.length > 0 && !isDragOver && !bulkMode && (
-            <p className="text-xs text-muted-foreground text-center">
-              Drag images anywhere on this page to upload · or paste with Ctrl+V
-            </p>
-          )}
         </>
       )}
 
-      {/* ── TRASH TAB ─────────────────────────────────────────────────────────── */}
+      {/* ── TRASH TAB ─────────────────────────────────────────────────────────────── */}
       {activeTab === 'trash' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
-              {trashLoading ? 'Loading…' : trashImages.length === 0 ? 'Recycle Bin is empty' : `${trashImages.length} image${trashImages.length !== 1 ? 's' : ''} in trash`}
+              {trashLoading
+                ? 'Loading…'
+                : trashImages.length === 0
+                  ? 'Recycle Bin is empty'
+                  : `${trashImages.length} image${trashImages.length !== 1 ? 's' : ''} · not counted in storage`}
             </p>
             {trashImages.length > 0 && (
               <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleRestoreAll}>
-                  <RotateCcw className="h-3.5 w-3.5" />Restore all
+                <Button variant="outline" size="sm" className="gap-2" onClick={handleRestoreAll}>
+                  <RotateCcw className="h-4 w-4" />Restore all
                 </Button>
-                <Button variant="destructive" size="sm" className="gap-2 text-xs" onClick={handleEmptyTrash}>
-                  <Trash2 className="h-3.5 w-3.5" />Empty Bin
+                <Button variant="destructive" size="sm" className="gap-2" onClick={handleEmptyTrash}>
+                  <Trash2 className="h-4 w-4" />Empty bin
                 </Button>
               </div>
             )}
           </div>
-          {trashImages.length > 0 && (
-             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 leading-relaxed dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
-              Images in the Recycle Bin are not counted in your storage. Permanently deleted images cannot be recovered.
-            </div>
-          )}
+
           {trashLoading ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-              {[...Array(4)].map((_, i) => <div key={i} className="aspect-square rounded-lg border border-card-border bg-card animate-pulse" />)}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
+              {[...Array(4)].map((_, i) => (
+                <div key={i} className="aspect-[4/3] animate-pulse rounded-lg border border-card-border bg-card" />
+              ))}
             </div>
           ) : trashImages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
-              <div className="h-14 w-14 rounded-full bg-muted flex items-center justify-center">
-                <Trash2 className="h-6 w-6 text-muted-foreground/40" strokeWidth={1.5} />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-foreground">Recycle Bin is empty</p>
-                <p className="text-xs text-muted-foreground mt-1">Deleted images will appear here</p>
-              </div>
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
+              <Trash2 className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
+              <p className="text-sm font-semibold text-foreground">Recycle Bin is empty</p>
+              <p className="mt-1 text-sm text-muted-foreground">Deleted images stay here until you remove them for good.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
               {trashImages.map(image => (
-                <div key={image.id} className="group relative rounded-lg border border-card-border bg-card overflow-hidden">
-                  <div className="aspect-square relative">
-                    <img src={resolveImageUrl(image.publicUrl || image.url)} alt={image.name} className="w-full h-full object-cover opacity-60 grayscale" />
+                <div key={image.id} className="overflow-hidden rounded-lg border border-card-border bg-card">
+                  <div className="relative aspect-[4/3] bg-muted">
+                    <img
+                      src={resolveImageUrl(image.publicUrl || image.url)}
+                      alt={image.name}
+                      className="h-full w-full object-cover opacity-60 grayscale"
+                    />
                   </div>
-                  <div className="p-2.5 space-y-1.5">
-                    <p className="text-xs font-medium text-foreground truncate">{image.name}</p>
-                    {image.deletedAt && <p className="text-[10px] text-muted-foreground">Deleted {formatDate(image.deletedAt)}</p>}
-                    <div className="flex gap-1.5 pt-0.5">
-                      <Button variant="outline" size="sm" className="flex-1 h-7 text-xs gap-1" onClick={() => handleRestore(image.id)}>
-                        <RotateCcw className="h-3 w-3" />Restore
+                  <div className="space-y-2 p-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-foreground">{image.name}</p>
+                      {image.deletedAt && <p className="text-sm text-muted-foreground">Deleted {formatDate(image.deletedAt)}</p>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button variant="outline" size="sm" className="h-8 flex-1 gap-1.5" onClick={() => handleRestore(image.id)}>
+                        <RotateCcw className="h-3.5 w-3.5" />Restore
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-destructive" onClick={() => handlePermanentDelete(image.id, image.name)}>
-                        <Trash2 className="h-3.5 w-3.5" />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                        aria-label={`Delete ${image.name} permanently`}
+                        onClick={() => handlePermanentDelete(image.id, image.name)}
+                      >
+                        <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>
                   </div>
@@ -921,60 +968,54 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
-      {/* ── Image Detail Dialog ────────────────────────────────────────────────── */}
+      {/* ── Image detail ───────────────────────────────────────────────────────── */}
       <Dialog open={!!selectedImage} onOpenChange={() => setSelectedImage(null)}>
-        <DialogContent className="w-[calc(100%-1rem)] max-w-3xl max-h-[calc(100dvh-1rem)] overflow-x-hidden overflow-y-auto p-4 sm:max-h-[90vh] sm:p-6">
+        <DialogContent
+          className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-4xl overflow-hidden p-0 sm:max-h-[92vh]"
+          onOpenAutoFocus={event => event.preventDefault()}
+        >
           {selectedImage && (
-            <>
-              <DialogHeader>
-                <DialogTitle>Image details</DialogTitle>
-              </DialogHeader>
-              <div className="min-w-0 space-y-5">
-                {/* Preview */}
-                <div className="flex min-h-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30 p-2 sm:p-3">
-                  <img
-                    src={resolveImageUrl(selectedImage.publicUrl || selectedImage.url)}
-                    alt={selectedImage.name}
-                    className="h-auto max-h-[38vh] w-auto max-w-full object-contain sm:max-h-72"
-                  />
-                </div>
+            <div className="grid max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-h-[92vh] sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] sm:overflow-hidden">
+              <div className="flex min-h-[200px] items-center justify-center bg-black/40 p-4 sm:min-h-0 sm:p-6">
+                <img
+                  src={resolveImageUrl(selectedImage.publicUrl || selectedImage.url)}
+                  alt={selectedImage.name}
+                  className="max-h-[40vh] w-auto max-w-full rounded object-contain sm:max-h-[80vh]"
+                />
+              </div>
 
-                {/* Name (editable) */}
+              <div className="min-w-0 space-y-5 overflow-y-auto p-4 sm:max-h-[92vh] sm:p-6 sm:pr-12">
+                <DialogHeader>
+                  <DialogTitle className="text-base">Image details</DialogTitle>
+                </DialogHeader>
+
                 <div className="min-w-0 space-y-1.5">
-                  <label className="text-xs text-muted-foreground font-medium">Name</label>
-                  <Input
-                    value={editName}
-                    onChange={e => setEditName(e.target.value)}
-                    className="text-sm"
-                  />
+                  <label className="text-sm font-medium text-muted-foreground">Name</label>
+                  <Input value={editName} onChange={e => setEditName(e.target.value)} className="text-sm" />
                 </div>
 
-                {/* Album (editable) */}
                 <div className="space-y-1.5">
-                  <label className="text-xs text-muted-foreground font-medium">Album</label>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Input
-                      value={editAlbum}
-                      onChange={e => setEditAlbum(e.target.value)}
-                      placeholder="Add to album…"
-                      className="text-sm flex-1"
-                      list="album-suggestions"
-                    />
-                    <datalist id="album-suggestions">
-                      {albums.map(a => <option key={a} value={a} />)}
-                    </datalist>
-                  </div>
+                  <label className="text-sm font-medium text-muted-foreground">Album</label>
+                  <Input
+                    value={editAlbum}
+                    onChange={e => setEditAlbum(e.target.value)}
+                    placeholder="Add to album"
+                    className="text-sm"
+                    list="album-suggestions"
+                  />
+                  <datalist id="album-suggestions">
+                    {albums.map(a => <option key={a} value={a} />)}
+                  </datalist>
                 </div>
 
-                {/* Tags (editable) */}
                 <div className="space-y-2">
-                  <label className="text-xs text-muted-foreground font-medium">Tags</label>
-                  <div className="flex flex-wrap gap-1.5 min-h-[32px]">
+                  <label className="text-sm font-medium text-muted-foreground">Tags</label>
+                  <div className="flex min-h-8 flex-wrap items-center gap-1.5">
                     {editTags.map(tag => (
-                      <span key={tag} className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-foreground">
+                      <span key={tag} className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-sm font-medium text-foreground">
                         {tag}
-                        <button onClick={() => handleTagRemove(tag)} className="text-muted-foreground hover:text-foreground ml-0.5">
-                          <X className="h-3 w-3" />
+                        <button onClick={() => handleTagRemove(tag)} aria-label={`Remove ${tag}`} className="text-muted-foreground hover:text-foreground">
+                          <X className="h-3.5 w-3.5" />
                         </button>
                       </span>
                     ))}
@@ -982,58 +1023,62 @@ export default function ProjectDetailPage() {
                       value={tagInput}
                       onChange={e => setTagInput(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleTagAdd(); } }}
-                      placeholder="Add tag…"
-                      className="h-7 text-xs w-28 rounded-full"
+                      placeholder="Add tag"
+                      className="h-8 w-28 rounded-full text-sm"
                     />
                   </div>
                 </div>
 
-                {/* Metadata */}
-                <div className="grid grid-cols-2 gap-3 text-sm rounded-lg border border-card-border bg-muted/20 p-3">
-                  <div><p className="text-muted-foreground text-xs">Format</p><p className="font-medium mt-0.5">{selectedImage.format.toUpperCase()}</p></div>
-                  <div><p className="text-muted-foreground text-xs">Size</p><p className="font-medium mt-0.5">{formatBytes(selectedImage.size)}</p></div>
+                <dl className="grid grid-cols-2 gap-3 rounded-lg border border-card-border bg-muted/20 p-3 text-sm">
+                  <div><dt className="text-muted-foreground">Format</dt><dd className="font-medium text-foreground">{selectedImage.format.toUpperCase()}</dd></div>
+                  <div><dt className="text-muted-foreground">Size</dt><dd className="font-medium text-foreground">{formatBytes(selectedImage.size)}</dd></div>
                   {selectedImage.width && selectedImage.height && (
-                    <div><p className="text-muted-foreground text-xs">Dimensions</p><p className="font-medium mt-0.5">{selectedImage.width} × {selectedImage.height}px</p></div>
+                    <div><dt className="text-muted-foreground">Dimensions</dt><dd className="font-medium text-foreground">{selectedImage.width} × {selectedImage.height}px</dd></div>
                   )}
-                  <div><p className="text-muted-foreground text-xs">Uploaded</p><p className="font-medium mt-0.5">{formatDate(selectedImage.createdAt)}</p></div>
-                </div>
+                  <div><dt className="text-muted-foreground">Taken</dt><dd className="font-medium text-foreground">{formatDate(selectedImage.takenAt || selectedImage.createdAt)}</dd></div>
+                  <div><dt className="text-muted-foreground">Origin</dt><dd className="truncate font-medium text-foreground">{selectedImage.origin || 'Not recorded'}</dd></div>
+                  <div><dt className="text-muted-foreground">Uploaded</dt><dd className="font-medium text-foreground">{formatDate(selectedImage.createdAt)}</dd></div>
+                </dl>
 
-                {/* URL */}
                 <div className="space-y-1.5">
-                  <p className="text-xs text-muted-foreground font-medium">Public URL</p>
+                  <p className="text-sm font-medium text-muted-foreground">Public URL</p>
                   <div className="flex items-center gap-2">
-                    <code className="flex-1 rounded bg-muted px-3 py-2 text-xs font-mono truncate text-foreground">
+                    <code className="flex-1 truncate rounded bg-muted px-3 py-2 text-sm text-foreground">
                       {resolveImageUrl(selectedImage.publicUrl || selectedImage.url)}
                     </code>
-                    <Button variant="ghost" size="sm" className="text-xs shrink-0" onClick={() => navigator.clipboard.writeText(resolveImageUrl(selectedImage.publicUrl || selectedImage.url))}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => navigator.clipboard.writeText(resolveImageUrl(selectedImage.publicUrl || selectedImage.url))}
+                    >
                       Copy
                     </Button>
                   </div>
                 </div>
 
-                {/* Actions */}
-                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
-                  <Button variant="outline" size="sm" onClick={() => handleToggleFavorite(selectedImage.id)} className="shrink-0 gap-2">
-                    <Star className={cn('h-4 w-4', selectedImage.favorite && 'fill-yellow-400 text-yellow-400')} />
+                <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+                  <Button variant="outline" size="sm" className="gap-2" onClick={() => handleToggleFavorite(selectedImage.id)}>
+                    <Star className={cn('h-4 w-4', selectedImage.favorite && 'fill-amber-400 text-amber-400')} />
                     {selectedImage.favorite ? 'Unfavorite' : 'Favorite'}
                   </Button>
-                  <Button variant="outline" size="sm" asChild className="shrink-0 gap-2">
+                  <Button variant="outline" size="sm" asChild className="gap-2">
                     <a href={(selectedImage as Image & { downloadUrl?: string }).downloadUrl || selectedImage.url} download>
                       <Download className="h-4 w-4" />Download
                     </a>
                   </Button>
-                  <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-                    <Button size="sm" onClick={handleSaveImageDetails} disabled={isSavingDetails} className="min-w-0 flex-1 gap-2 sm:flex-none">
-                      {isSavingDetails ? <div className="h-3.5 w-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" /> : null}
+                  <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+                    <Button size="sm" onClick={handleSaveImageDetails} disabled={isSavingDetails} className="flex-1 gap-2 sm:flex-none">
+                      {isSavingDetails && <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />}
                       Save changes
                     </Button>
-                    <Button variant="destructive" size="sm" onClick={() => handleSoftDelete(selectedImage.id)} className="shrink-0 gap-2">
+                    <Button variant="destructive" size="sm" className="gap-2" onClick={() => handleSoftDelete(selectedImage.id)}>
                       <Trash2 className="h-4 w-4" />Delete
                     </Button>
                   </div>
                 </div>
               </div>
-            </>
+            </div>
           )}
         </DialogContent>
       </Dialog>

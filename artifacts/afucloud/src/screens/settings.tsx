@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useToast } from '@/hooks/use-toast';
 import { CreditCard, Copy, ExternalLink, RefreshCw, User, Shield, LogOut, Monitor } from 'lucide-react';
+import { formatBytes } from '@/lib/utils';
 import { deviceLabel, signInTime } from '@/lib/device-label';
 import { clearAuthTokens, dashboardSessionRequest, paidPlanKey, prepareDashboardCsrf, type DashboardUser } from '@/lib/auth-session';
 import { customFetch } from '@workspace/api-client-react';
@@ -25,6 +26,7 @@ type BillingPlan = {
     storageContainers: number;
     apiKeys: number;
     maxFileSizeBytes: number;
+    storageBytes: number;
   };
 };
 
@@ -68,7 +70,9 @@ type BillingSummary = {
     projects: number;
     storageContainers: number;
     apiKeys: number;
+    storageBytes: number;
   };
+  limits: BillingPlan['limits'];
   plans: BillingPlan[];
   ecosystem: null | {
     products: { key: string; name: string }[];
@@ -91,6 +95,7 @@ type SignIn = {
 function billingLimitLabel(plan: { limits: BillingPlan['limits'] }): string[] {
   return [
     `${plan.limits.projects} projects`,
+    `${formatBytes(plan.limits.storageBytes)} storage`,
     `${plan.limits.storageContainers} storage containers`,
     `${plan.limits.apiKeys} API keys`,
     `${Math.round(plan.limits.maxFileSizeBytes / 1024 / 1024)} MB max file size`,
@@ -404,7 +409,31 @@ export default function SettingsPage() {
                     <span>{billingQuery.data.usage.projects} projects</span>
                     <span>{billingQuery.data.usage.storageContainers} storage containers</span>
                     <span>{billingQuery.data.usage.apiKeys} API keys</span>
+                    <span className={billingQuery.data.usage.storageBytes >= billingQuery.data.limits.storageBytes ? 'font-medium text-destructive' : ''}>
+                      {formatBytes(billingQuery.data.usage.storageBytes)} of {formatBytes(billingQuery.data.limits.storageBytes)} storage
+                    </span>
                   </div>
+                  {(() => {
+                    const used = billingQuery.data.usage.storageBytes;
+                    const limit = billingQuery.data.limits.storageBytes;
+                    const full = used >= limit;
+                    const percent = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+                    return (
+                      <div className="mt-2">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={`h-full rounded-full ${full ? 'bg-destructive' : 'bg-primary'}`}
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                        <p className={`mt-1 text-xs ${full ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
+                          {full
+                            ? 'Storage full — uploads are paused on every project until you free space or upgrade.'
+                            : `${formatBytes(Math.max(0, limit - used))} left for uploads across all your projects`}
+                        </p>
+                      </div>
+                    );
+                  })()}
                   {!pendingSubscription && billingQuery.data.currentTier !== 'free' && currentPlan && (
                     <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                       {billingLimitLabel(currentPlan).map(limit => <li key={limit}>{limit}</li>)}
@@ -457,28 +486,19 @@ export default function SettingsPage() {
                   </p>
                 )}
 
-                {!pendingSubscription && !waitingForCheckoutVerification && ecosystem && ecosystem.plans.length > 0 && (
+                {!pendingSubscription && !waitingForCheckoutVerification && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-foreground">One subscription, every Afu product</p>
-                      <p className="text-xs text-muted-foreground">AfuChat · Engagera AI · AfuCloud</p>
+                      <p className="text-xs font-medium text-foreground">AfuCloud plans</p>
+                      <p className="text-xs text-muted-foreground">Billed in US dollars through Whop</p>
                     </div>
-                    {ecosystemSubscription ? (
-                      <p className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-foreground">
-                        Your {ecosystemSubscription.name} plan is active
-                        {ecosystemSubscription.expiresAt
-                          ? ` until ${new Date(ecosystemSubscription.expiresAt).toLocaleDateString()}`
-                          : ''}
-                        {' '}and covers AfuChat, Engagera AI and AfuCloud.
-                      </p>
-                    ) : (
-                      <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                        No active AfuChat plan yet. Upgrade once in AfuChat and the same plan unlocks premium features here and in Engagera AI.
-                      </p>
-                    )}
+                    <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+                      Every paid plan also unlocks AfuChat premium: Pro includes AfuChat Pro, Business includes AfuChat Platinum.
+                    </p>
                     <div className="grid gap-3 md:grid-cols-3">
-                      {ecosystem.plans.map(plan => {
-                        const isCurrent = ecosystemSubscription?.planKey === plan.key;
+                      {billingQuery.data.plans.map((plan: BillingPlan) => {
+                        const isCurrent = billingQuery.data?.currentTier === plan.key;
+                        const isPaid = plan.key !== 'free';
                         return (
                           <div
                             key={plan.key}
@@ -486,42 +506,44 @@ export default function SettingsPage() {
                           >
                             <h3 className="text-sm font-semibold text-foreground">{plan.name}</h3>
                             <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
-                              {plan.acoinPrice.toLocaleString()}
+                              ${plan.monthlyPriceUsd}
                               <span className="ml-1 text-xs font-normal text-muted-foreground">
-                                ACoins / {plan.durationDays} days
+                                {isPaid ? '/month' : 'forever'}
                               </span>
                             </p>
                             <p className="mt-1 min-h-10 text-xs leading-5 text-muted-foreground">{plan.description}</p>
                             <ul className="my-4 space-y-2 text-xs text-muted-foreground">
-                              {plan.afucloudFeatures.map(feature => (
+                              {billingLimitLabel(plan).map(feature => (
                                 <li key={feature} className="flex items-center gap-2">
                                   <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
                                   {feature}
                                 </li>
                               ))}
+                              {isPaid && (
+                                <li className="flex items-center gap-2">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
+                                  AfuChat {plan.key === 'business' ? 'Platinum' : 'Pro'} premium
+                                </li>
+                              )}
                             </ul>
-                            <details className="mb-3 flex-1 text-xs text-muted-foreground">
-                              <summary className="cursor-pointer font-medium text-foreground">
-                                AfuChat {plan.name} features
-                              </summary>
-                              <ul className="mt-2 space-y-1">
-                                {plan.afuchatFeatures.map(feature => <li key={feature}>{feature}</li>)}
-                              </ul>
-                            </details>
                             {isCurrent ? (
                               <Button type="button" variant="outline" disabled className="w-full">
                                 Current plan
                               </Button>
+                            ) : !isPaid ? (
+                              <Button type="button" variant="outline" disabled className="w-full">
+                                Included
+                              </Button>
                             ) : (
-                              <a href={ecosystem.upgradeUrl} target="_blank" rel="noreferrer">
-                                <Button
-                                  type="button"
-                                  variant={plan.key === 'pro' ? 'default' : 'outline'}
-                                  className="w-full"
-                                >
-                                  Upgrade in AfuChat
-                                </Button>
-                              </a>
+                              <Button
+                                type="button"
+                                variant={plan.key === 'pro' ? 'default' : 'outline'}
+                                className="w-full"
+                                disabled={!billingQuery.data?.checkoutConfigured || checkoutMutation.isPending}
+                                onClick={() => setOfferPlanKey(plan.key as Exclude<BillingPlan['key'], 'free'>)}
+                              >
+                                {billingQuery.data?.checkoutConfigured ? 'Start 7-day free trial' : 'Checkout unavailable'}
+                              </Button>
                             )}
                           </div>
                         );

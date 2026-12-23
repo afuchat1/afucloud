@@ -4,14 +4,13 @@ import { ExternalLink, Monitor, RotateCw, Smartphone } from 'lucide-react';
 
 type Props = {
   siteUrl: string | null;
-  deploymentUrl: string | null;
   status: string | null;
   onDeploy: () => void;
   deploying: boolean;
 };
 
-export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, deploying }: Props) {
-  const url = siteUrl ?? deploymentUrl;
+export function HostingPreviewTab({ siteUrl, status, onDeploy, deploying }: Props) {
+  const url = siteUrl;
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [reloadKey, setReloadKey] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -22,9 +21,9 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
 
   if (!url) {
     return (
-      <div className="space-y-3 rounded-lg border border-dashed border-border p-6 text-center">
-        <p className="text-sm font-medium text-foreground">No live site yet</p>
-        <p className="text-sm text-muted-foreground">
+      <div className="space-y-3 rounded-lg border border-dashed border-white/15 p-6 text-center">
+        <p className="text-sm font-medium text-white">No live site yet</p>
+        <p className="text-sm text-white/80">
           The preview appears here as soon as a deployment finishes.
         </p>
         <Button size="sm" onClick={onDeploy} disabled={deploying} data-testid="button-preview-deploy">
@@ -37,7 +36,7 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1 rounded-md border border-border p-0.5">
+        <div className="flex items-center gap-1 rounded-md border border-white/15 p-0.5">
           <Button
             size="sm"
             variant={device === 'desktop' ? 'secondary' : 'ghost'}
@@ -78,18 +77,18 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
       </div>
 
       {status && status !== 'ready' && status !== 'success' && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-white/80">
           Showing the last successful build while this deployment is {status}.
         </p>
       )}
 
-      <div className="relative flex justify-center overflow-hidden rounded-md border border-border bg-muted/30">
+      <div className="relative flex justify-center overflow-hidden rounded-md border border-white/15 bg-white/[0.04]">
         <div
           className={`relative w-full ${device === 'mobile' ? 'max-w-[390px]' : ''}`}
           style={{ height: 'min(60vh, 480px)' }}
         >
           {!loaded && (
-            <div className="absolute inset-0 flex items-center justify-center bg-muted/40 text-sm text-muted-foreground">
+            <div className="absolute inset-0 flex items-center justify-center bg-white/[0.05] text-sm text-white/80">
               Loading preview…
             </div>
           )}
@@ -103,7 +102,7 @@ export function HostingPreviewTab({ siteUrl, deploymentUrl, status, onDeploy, de
           />
         </div>
       </div>
-      <p className="truncate text-xs text-muted-foreground">{url}</p>
+      <p className="truncate text-xs text-white/80">{url}</p>
     </div>
   );
 }

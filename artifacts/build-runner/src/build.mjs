@@ -1,0 +1,176 @@
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const commandTimeoutMs = 10 * 60 * 1000;
+const maxLogChars = 4000;
+const maxErrorChars = 2000;
+const maxCapturedChars = 16000;
+
+export function resolveOutputPath(workspaceDir, outputDirectory) {
+  const workspace = path.resolve(workspaceDir);
+  const target = path.resolve(workspace, outputDirectory || ".");
+  if (target !== workspace && !target.startsWith(workspace + path.sep)) {
+    throw new Error("Invalid output directory");
+  }
+  return target;
+}
+
+export function redactSecrets(text, job) {
+  let result = String(text ?? "");
+  for (const secret of [job?.gitToken, job?.providerToken, job?.callbackToken]) {
+    if (typeof secret === "string" && secret.length > 0) {
+      result = result.split(secret).join("***");
+    }
+  }
+  return result;
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function spawnCommand(command, { cwd, env }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, { cwd, shell: true, env });
+    let output = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(new Error(`Command timed out after 10 minutes: ${command}\n${output.slice(-maxErrorChars)}`));
+    }, commandTimeoutMs);
+
+    function finish(error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(output);
+    }
+
+    const capture = (chunk) => {
+      output = (output + chunk.toString()).slice(-maxCapturedChars);
+    };
+
+    child.stdout.on("data", capture);
+    child.stderr.on("data", capture);
+    child.on("error", (error) => finish(error));
+    child.on("close", (code, signal) => {
+      if (code === 0) {
+        finish();
+        return;
+      }
+      const reason = signal ? `signal ${signal}` : `exit code ${code}`;
+      finish(new Error(`Command failed (${reason}): ${command}\n${output.slice(-maxErrorChars)}`));
+    });
+  });
+}
+
+export function run(command, cwd) {
+  return spawnCommand(command, { cwd, env: process.env });
+}
+
+export async function cloneRepository(job, destDir) {
+  const remote = `https://x-access-token:${job.gitToken}@github.com/${job.repositoryFullName}.git`;
+  await run("git init -q", destDir);
+  await run(`git remote add origin ${shellQuote(remote)}`, destDir);
+  await run(`git fetch --depth 1 origin ${shellQuote(job.commitSha)}`, destDir);
+  await run("git checkout -q FETCH_HEAD", destDir);
+}
+
+function parseDeploymentUrl(output, projectName) {
+  const project = projectName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const preview = output.match(new RegExp(`https://[a-z0-9]+\\.${project}\\.pages\\.dev`));
+  if (preview) return preview[0];
+
+  const complete = output.match(/Deployment complete! Take a peek over at\s+(\S+)/);
+  if (complete) return complete[1];
+
+  return `https://${projectName}.pages.dev`;
+}
+
+export async function uploadSite({ outputPath, job }) {
+  const command = [
+    "npx --yes wrangler@3 pages deploy",
+    shellQuote(outputPath),
+    `--project-name=${shellQuote(job.projectName)}`,
+    `--branch=${shellQuote(job.branch)}`,
+    `--commit-hash=${shellQuote(job.commitSha)}`,
+    `--commit-message=${shellQuote(job.commitMessage || job.commitSha)}`,
+    "--commit-dirty=true",
+  ].join(" ");
+
+  const output = await spawnCommand(command, {
+    cwd: path.dirname(outputPath),
+    env: {
+      ...process.env,
+      CLOUDFLARE_API_TOKEN: job.providerToken,
+      CLOUDFLARE_ACCOUNT_ID: job.accountId,
+    },
+  });
+
+  return { deploymentUrl: parseDeploymentUrl(output, job.projectName) };
+}
+
+async function assertOutputReady(outputPath) {
+  const info = await stat(outputPath).catch(() => null);
+  if (!info?.isDirectory()) throw new Error(`Build output directory is missing: ${outputPath}`);
+  const entries = await readdir(outputPath);
+  if (entries.length === 0) throw new Error(`Build output directory is empty: ${outputPath}`);
+}
+
+export async function buildSite(job, deps = {}) {
+  const clone = deps.clone ?? cloneRepository;
+  const runCommand = deps.run ?? run;
+  const upload = deps.upload ?? uploadSite;
+  const onLog = deps.log ?? (() => {});
+  const transcript = [];
+
+  const tail = () => transcript.join("\n").slice(-maxLogChars);
+  const append = (text) => {
+    const clean = redactSecrets(text, job).trim();
+    if (!clean) return;
+    transcript.push(clean);
+    onLog(clean);
+  };
+
+  const tempRoot = await mkdtemp(path.join(tmpdir(), "build-runner-"));
+  const workspaceDir = path.join(tempRoot, "repo");
+
+  try {
+    append(`Cloning ${job.repositoryFullName} at ${job.commitSha}`);
+    await mkdir(workspaceDir, { recursive: true });
+    await clone(job, workspaceDir);
+
+    const rootDir = path.resolve(workspaceDir, job.rootDirectory || ".");
+
+    if (job.installCommand) {
+      append(`Installing dependencies: ${job.installCommand}`);
+      append(await runCommand(job.installCommand, rootDir));
+    }
+
+    if (job.buildCommand) {
+      append(`Building: ${job.buildCommand}`);
+      append(await runCommand(job.buildCommand, rootDir));
+    }
+
+    // Without a build command the repository is expected to be served as-is.
+    const outputDirectory = job.buildCommand ? job.outputDirectory : ".";
+    const outputPath = resolveOutputPath(rootDir, outputDirectory);
+    await assertOutputReady(outputPath);
+
+    append(`Uploading ${outputPath}`);
+    const { deploymentUrl } = await upload({ outputPath, job });
+    append(`Deployed to ${deploymentUrl}`);
+
+    return { deploymentUrl, log: tail() };
+  } catch (error) {
+    const failure = new Error(redactSecrets(error?.message ?? String(error), job));
+    failure.log = tail();
+    throw failure;
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+}

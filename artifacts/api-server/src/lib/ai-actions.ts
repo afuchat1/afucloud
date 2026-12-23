@@ -7,8 +7,15 @@
 //
 // Mirrored in artifacts/cf-worker/src/lib/ai-actions.ts; keep both in sync.
 
-import { and, eq, ilike } from "drizzle-orm";
-import { apiKeysTable, db, projectsTable, storageContainersTable } from "@workspace/db";
+import { and, desc, eq, ilike, sql } from "drizzle-orm";
+import {
+  apiKeysTable,
+  db,
+  loginIpsTable,
+  projectsTable,
+  refreshTokensTable,
+  storageContainersTable,
+} from "@workspace/db";
 import { generateTokenWithPrefix } from "./auth";
 import { getBillingSummary } from "./billing";
 import { AFUCLOUD_PLAN_LIMITS, AFUCLOUD_PLAN_NAMES } from "./ecosystem-plans";
@@ -37,6 +44,63 @@ function environment(value: unknown): "development" | "testing" | "production" {
   return value === "production" || value === "testing" ? value : "development";
 }
 
+/** A short readable name for a browser's user agent. */
+function deviceName(userAgent: string | null): string {
+  if (!userAgent) return "Unknown device";
+  const browser = /Edg\//.test(userAgent) ? "Edge"
+    : /OPR\//.test(userAgent) ? "Opera"
+    : /Chrome\//.test(userAgent) ? "Chrome"
+    : /Firefox\//.test(userAgent) ? "Firefox"
+    : /Safari\//.test(userAgent) ? "Safari"
+    : "Browser";
+  const platform = /Android/.test(userAgent) ? "Android"
+    : /iPhone|iPad|iPod/.test(userAgent) ? "iOS"
+    : /Windows/.test(userAgent) ? "Windows"
+    : /Mac OS X/.test(userAgent) ? "macOS"
+    : /Linux/.test(userAgent) ? "Linux"
+    : "";
+  return platform ? `${browser} on ${platform}` : browser;
+}
+
+type SignedInDevice = {
+  id: string;
+  device: string;
+  ip: string;
+  userAgent: string | null;
+  location: string | null;
+  lastSeenAt: string;
+  current: boolean;
+};
+
+/** The devices signed in to the account, newest first, with the one in use flagged. */
+async function signedInDevices(userId: string, sessionId?: string): Promise<SignedInDevice[]> {
+  const rows = await db.select().from(loginIpsTable)
+    .where(eq(loginIpsTable.userId, userId))
+    .orderBy(desc(loginIpsTable.lastSeenAt))
+    .limit(10);
+  let current: { ip: string | null; userAgent: string | null } | null = null;
+  if (sessionId) {
+    const [session] = await db.select({ ip: refreshTokensTable.ip, userAgent: refreshTokensTable.userAgent })
+      .from(refreshTokensTable).where(eq(refreshTokensTable.id, sessionId)).limit(1);
+    current = session ?? null;
+  }
+  return rows.map(row => ({
+    id: row.id,
+    device: deviceName(row.userAgent),
+    ip: row.ip,
+    userAgent: row.userAgent,
+    location: [row.locationCity, row.locationCountry].filter(Boolean).join(", ") || null,
+    lastSeenAt: row.lastSeenAt.toISOString(),
+    current: current ? row.ip === current.ip && (row.userAgent ?? null) === (current.userAgent ?? null) : false,
+  }));
+}
+
+function describeDevice(device: SignedInDevice): string {
+  const where = device.location ? ` — ${device.location}` : "";
+  const when = device.current ? "this device" : `last seen ${device.lastSeenAt.slice(0, 10)}`;
+  return `${device.device}${where} (${when})`;
+}
+
 async function findProject(userId: string, reference: string) {
   if (reference) {
     const [byName] = await db.select().from(projectsTable)
@@ -63,9 +127,9 @@ async function planUsage(userId: string) {
 /** Runs one platform action for the user and describes what happened. */
 export async function executeCopilotAction(
   request: CopilotActionRequest,
-  ctx: { userId: string },
+  ctx: { userId: string; sessionId?: string },
 ): Promise<CopilotActionResult> {
-  const { userId } = ctx;
+  const { userId, sessionId } = ctx;
   const args = request.args;
 
   switch (request.action) {
@@ -209,6 +273,60 @@ export async function executeCopilotAction(
           ? `The account has ${containers.length} storage container(s): ${containers.map(container => container.name).join(", ")}.`
           : "The account has no storage containers yet.",
         data: { containers: containers.map(container => ({ id: container.id, name: container.name })) },
+      };
+    }
+
+    case "list_sessions": {
+      const devices = await signedInDevices(userId, sessionId);
+      return {
+        ok: true,
+        kind: "list_sessions",
+        summary: devices.length
+          ? `${devices.length} device(s) are signed in: ${devices.map(describeDevice).join("; ")}.`
+          : "No devices are signed in to this account.",
+        data: { devices },
+      };
+    }
+
+    case "end_session": {
+      const reference = text(args.device, 80).toLowerCase();
+      const devices = await signedInDevices(userId, sessionId);
+      const others = devices.filter(device => !device.current);
+      const everyOther = !reference || ["all", "every", "everything", "others", "other devices"].includes(reference);
+      const targets = everyOther
+        ? others
+        : others.filter(device => device.id === reference || device.device.toLowerCase().includes(reference));
+
+      if (targets.length === 0) {
+        const matchedCurrent = !everyOther && devices.some(device => device.current
+          && (device.id === reference || device.device.toLowerCase().includes(reference)));
+        return {
+          ok: false,
+          kind: "end_session",
+          summary: matchedCurrent
+            ? "That is the device you are using. Sign out instead, or name another device."
+            : others.length === 0
+              ? "Only the device you are using is signed in, so there is nothing to end."
+              : `No other device matches "${text(args.device, 80)}". Signed-in devices: ${others.map(describeDevice).join("; ")}.`,
+        };
+      }
+
+      for (const target of targets) {
+        await db.delete(refreshTokensTable).where(and(
+          eq(refreshTokensTable.userId, userId),
+          eq(refreshTokensTable.ip, target.ip),
+          sql`${refreshTokensTable.userAgent} IS NOT DISTINCT FROM ${target.userAgent}`,
+        ));
+        await db.delete(loginIpsTable).where(eq(loginIpsTable.id, target.id));
+      }
+
+      const remaining = devices.length - targets.length;
+      return {
+        ok: true,
+        kind: "end_session",
+        summary: `Signed out ${targets.length} device(s): ${targets.map(device => device.device).join(", ")}. `
+          + `${remaining} device(s) stay signed in.`,
+        data: { ended: targets.map(device => device.device), page: "/activity" },
       };
     }
 

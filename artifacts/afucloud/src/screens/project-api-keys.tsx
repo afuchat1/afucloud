@@ -16,8 +16,13 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { API_BASE } from '@/lib/api-base';
+import { customFetchResponse } from '@workspace/api-client-react';
 import { formatDate } from '@/lib/utils';
-import { ArrowLeft, Key, Plus, Trash2, Copy, Check, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Key, Plus, Trash2, Copy, Check, Eye, EyeOff, LoaderCircle } from 'lucide-react';
+
+type RequestLogEntry = { id: string; method: string; path: string; status: number | null; createdAt: string };
+type RequestLog = { total: number; requests: RequestLogEntry[] };
 
 const SCOPES = ['images:read', 'images:write', 'images:delete', 'projects:read'];
 const ENV_COLORS: Record<string, string> = {
@@ -39,6 +44,9 @@ export default function ProjectApiKeysPage() {
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [secretVisible, setSecretVisible] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [requestsFor, setRequestsFor] = useState<{ id: string; name: string } | null>(null);
+  const [requestLog, setRequestLog] = useState<RequestLog | null>(null);
+  const [requestsBusy, setRequestsBusy] = useState(false);
 
   const { data: project } = useGetProject(projectId);
   const { data: keys = [], isLoading } = useListApiKeys(projectId);
@@ -76,6 +84,22 @@ export default function ProjectApiKeysPage() {
     );
   };
 
+  const openRequests = async (key: any) => {
+    setRequestsFor({ id: key.id, name: key.name });
+    setRequestLog(null);
+    setRequestsBusy(true);
+    try {
+      const response = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/api-keys/${key.id}/requests`);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+      setRequestLog({ total: Number(body.total ?? 0), requests: Array.isArray(body.requests) ? body.requests : [] });
+    } catch (error: any) {
+      toast({ title: 'Could not load requests', description: error.message, variant: 'destructive' });
+    } finally {
+      setRequestsBusy(false);
+    }
+  };
+
   const handleCopy = async (text: string) => {
     await navigator.clipboard.writeText(text);
     setCopied(true);
@@ -100,7 +124,6 @@ export default function ProjectApiKeysPage() {
       <PageHeader
         title="API Keys"
         description="Create and manage project credentials."
-        docsSection="apikeys"
         actions={
           <Button onClick={() => setShowCreate(true)} className="gap-2">
             <Plus className="h-4 w-4" />
@@ -176,6 +199,7 @@ export default function ProjectApiKeysPage() {
             </Button>
           </div>
         ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-card-border">
@@ -183,6 +207,7 @@ export default function ProjectApiKeysPage() {
                 <th className="text-left px-5 py-3 text-xs font-medium text-muted-foreground">Environment</th>
                 <th className="text-left px-5 py-3 text-xs font-medium text-muted-foreground">Prefix</th>
                 <th className="text-left px-5 py-3 text-xs font-medium text-muted-foreground">Scopes</th>
+                <th className="text-left px-5 py-3 text-xs font-medium text-muted-foreground">Requests</th>
                 <th className="text-left px-5 py-3 text-xs font-medium text-muted-foreground">Last used</th>
                 <th className="text-left px-5 py-3 text-xs font-medium text-muted-foreground">Created</th>
                 <th className="px-5 py-3" />
@@ -211,6 +236,16 @@ export default function ProjectApiKeysPage() {
                       ))}
                     </div>
                   </td>
+                  <td className="px-5 py-3.5">
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-foreground underline-offset-2 hover:underline disabled:no-underline disabled:text-muted-foreground"
+                      onClick={() => openRequests(key)}
+                      data-testid={`view-requests-${key.id}`}
+                    >
+                      {typeof key.requestCount === 'number' ? key.requestCount.toLocaleString() : '0'}
+                    </button>
+                  </td>
                   <td className="px-5 py-3.5 text-muted-foreground text-xs">
                     {key.lastUsedAt ? formatDate(key.lastUsedAt) : 'Never'}
                   </td>
@@ -229,8 +264,48 @@ export default function ProjectApiKeysPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
+
+      {/* Recent requests for one key */}
+      <Dialog open={!!requestsFor} onOpenChange={open => { if (!open) { setRequestsFor(null); setRequestLog(null); } }}>
+        <DialogContent className="w-[calc(100%-1rem)] max-w-2xl p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="min-w-0 break-all">Requests · {requestsFor?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              {requestLog
+                ? `${requestLog.total.toLocaleString()} authenticated request${requestLog.total === 1 ? '' : 's'} recorded. Showing the latest ${requestLog.requests.length}.`
+                : 'Loading recorded requests…'}
+            </p>
+            {requestsBusy ? (
+              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Loading requests…
+              </div>
+            ) : requestLog && requestLog.requests.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+                No requests yet. Requests appear here as soon as this key is used.
+              </div>
+            ) : (
+              <div className="max-h-[50vh] divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                {requestLog?.requests.map(entry => (
+                  <div key={entry.id} className="flex items-center gap-3 px-3 py-2 text-xs">
+                    <span className="w-12 shrink-0 font-mono font-semibold text-foreground">{entry.method}</span>
+                    <code className="min-w-0 flex-1 truncate text-muted-foreground">{entry.path}</code>
+                    <span className={entry.status && entry.status >= 400 ? 'text-destructive' : 'text-muted-foreground'}>
+                      {entry.status ?? '—'}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">{formatDate(entry.createdAt)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Help */}
       <div className="rounded-lg border border-card-border bg-card p-5 text-sm text-muted-foreground leading-relaxed space-y-1">

@@ -14,6 +14,7 @@ import {
   parseDomainSearchInput,
   type DomainSearchQuote,
 } from "../lib/domain-search";
+import { cartDomainNames, cartPlanTitle, cartTotal, MAX_CART_DOMAINS } from "../lib/domain-cart";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 
 const registrations = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -40,6 +41,34 @@ function normalizeDomain(input: unknown): string {
   if (labels.length < 2 || labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return "";
   if ((labels.at(-1)?.length ?? 0) < 2) return "";
   return value;
+}
+
+const REGISTRANT_PROFILE_ERROR =
+  "Your AfuCloud account is missing the legal contact details the registrar requires. Add a full name, a phone number written as +256.700000000, and your postal address to your profile, then try again.";
+
+/** The legal registrant of every purchase is the signed-in account itself. */
+function registrantFromProfile(profile: Record<string, any> | null | undefined) {
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  return {
+    email: text(profile?.email),
+    phone: text(profile?.phone),
+    name: text(profile?.name) || text(profile?.full_name),
+    organization: text(profile?.company),
+    street: text(profile?.address_street),
+    city: text(profile?.address_city),
+    state: text(profile?.address_state),
+    postalCode: text(profile?.address_postal_code),
+    countryCode: text(profile?.address_country),
+  };
+}
+
+/**
+ * Reads the registrant from the account profile, so a purchase always files the
+ * person's own details and a client cannot supply someone else's.
+ */
+async function accountRegistrant(db: ReturnType<typeof createDbClient>, userId: string) {
+  const profile = await db.getUserById(userId).catch(() => null);
+  return normalizeRegistrant(registrantFromProfile(profile));
 }
 
 function markupPercent(env: Env): number {
@@ -179,6 +208,7 @@ function apiOrder(order: any) {
     registeredAt: order.registration_created_at ?? null,
     expiresAt: order.registration_expires_at ?? null,
     error: order.error_message ?? null,
+    checkoutGroupId: order.checkout_group_id ?? null,
     createdAt: order.created_at,
   };
 }
@@ -301,13 +331,22 @@ async function findPaidPayment(env: Env, order: any) {
 
 async function refreshOrderPayment(env: Env, db: ReturnType<typeof createDbClient>, order: any, userId: string) {
   if (order.status !== "pending_payment" && order.status !== "creating_checkout") return order;
-  const payment = await findPaidPayment(env, order);
+  // Cart orders share one Whop checkout: only the first order in the group
+  // holds the checkout and payment ids, the rest read the payment through it.
+  const anchor = order.whop_checkout_configuration_id
+    ? order
+    : order.checkout_group_id
+      ? await db.getDomainRegistrationOrder(order.checkout_group_id, userId).catch(() => null)
+      : null;
+  if (!anchor?.whop_checkout_configuration_id) return order;
+  const payment = await findPaidPayment(env, anchor);
   if (!payment) return order;
+  const paymentId = anchor.id === order.id ? payment.id ?? null : null;
   return await db.updateDomainRegistrationOrder(order.id, userId, {
     status: "paid",
-    whop_payment_id: payment.id ?? null,
+    whop_payment_id: paymentId,
     error_message: null,
-  }) ?? { ...order, status: "paid", whop_payment_id: payment.id ?? null };
+  }) ?? { ...order, status: "paid", whop_payment_id: paymentId };
 }
 
 async function refreshRegistrationStatus(env: Env, db: ReturnType<typeof createDbClient>, order: any, userId: string) {
@@ -622,6 +661,178 @@ registrations.post("/checkout", async (c) => {
   }
 });
 
+registrations.post("/cart-checkout", async (c) => {
+  const body = await c.req.json().catch(() => ({})) as {
+    domains?: unknown;
+    registrationYears?: unknown;
+    registrant?: unknown;
+    contactExtensions?: unknown;
+  };
+  const hostnames = cartDomainNames(body.domains, normalizeDomain);
+  if (hostnames.length === 0) return c.json({ error: "Choose at least one domain to buy." }, 400);
+  if (hostnames.length > MAX_CART_DOMAINS) {
+    return c.json({ error: `Buy up to ${MAX_CART_DOMAINS} domains at a time.` }, 400);
+  }
+  const db = createDbClient(c.env);
+  if (!(await accountRegistrant(db, c.get("userId")))) {
+    return c.json({ error: REGISTRANT_PROFILE_ERROR }, 422);
+  }
+  const years = Number(body.registrationYears);
+  const created: any[] = [];
+  try {
+    // Every domain is checked before anything is created, so a cart never
+    // charges for a name that cannot be registered.
+    const priced: Array<{
+      hostname: string;
+      quote: DomainSearchQuote;
+      termPrice: ReturnType<typeof quoteForRegistrationYears>;
+    }> = [];
+    for (const hostname of hostnames) {
+      const existingOrder = await getActiveOrRegisteredOrder(db, hostname);
+      if (existingOrder) {
+        return c.json({
+          error: existingOrder.user_id === c.get("userId") && existingOrder.status === "pending_payment"
+            ? `${hostname} is already waiting for payment. Finish that order before buying it again.`
+            : `A registration order for ${hostname} is already active. Try again after it is resolved.`,
+        }, 409);
+      }
+      const requirements = await getExtensionRequirements(c.env, hostname);
+      if (!requirements.supported) {
+        return c.json({ error: requirements.reason || `AfuCloud cannot safely register ${hostname} yet.` }, 422);
+      }
+      if (!Number.isInteger(years) || !requirements.allowedYears.includes(years)) {
+        return c.json({
+          error: `${hostname} cannot be registered for ${Number.isFinite(years) ? years : 1} year(s). Remove it from the cart and buy it on its own.`,
+        }, 400);
+      }
+      const contactExtensions = validateContactExtensions(
+        requirements.contactExtensionsSchema,
+        body.contactExtensions,
+      );
+      if (!contactExtensions.valid) {
+        return c.json({
+          error: `${hostname} needs extra contact details (${contactExtensions.error}). Remove it from the cart and buy it on its own to fill them in.`,
+        }, 400);
+      }
+      const quote = await checkDomain(c.env, hostname);
+      if (!quote.registrable || quote.tier === "premium") {
+        return c.json({ error: `${hostname} can no longer be registered through AfuCloud. Remove it from the cart and try again.` }, 409);
+      }
+      if (quote.currency !== "USD" || quote.registrarCost === null || quote.renewalRegistrarCost === null ||
+        quote.retailPrice === null || quote.renewalRetailPrice === null) {
+        return c.json({ error: "AfuCloud checkout currently supports domains priced in USD only." }, 422);
+      }
+      priced.push({
+        hostname,
+        quote,
+        termPrice: quoteForRegistrationYears(
+          quote.registrarCost,
+          quote.renewalRegistrarCost,
+          years,
+          quote.markupPercent,
+        ),
+      });
+    }
+
+    for (const item of priced) {
+      const order = await db.createDomainRegistrationOrder({
+        user_id: c.get("userId"),
+        hostname: item.hostname,
+        status: "creating_checkout",
+        registration_years: years,
+        currency: item.quote.currency,
+        registrar_cost: item.termPrice.registrarCost,
+        renewal_registrar_cost: item.termPrice.renewalRegistrarCost,
+        retail_price: item.termPrice.retailPrice,
+        renewal_retail_price: item.termPrice.renewalRetailPrice,
+      });
+      if (!order?.id) throw new ProviderError("Could not create the domain order.", 500);
+      created.push(order);
+    }
+
+    // The first order anchors the cart: it carries the Whop ids, every order
+    // shares the group id so payment and registration can find its siblings.
+    const groupId = created[0].id as string;
+    for (const order of created) {
+      await db.updateDomainRegistrationOrder(order.id, c.get("userId"), { checkout_group_id: groupId });
+    }
+
+    const total = cartTotal(priced.map(item => item.termPrice.retailPrice));
+    try {
+      const plan = await whopRequest(c.env, "/plans", "POST", {
+        account_id: c.env.WHOP_COMPANY_ID,
+        product_id: c.env.WHOP_PRODUCT_ID,
+        initial_price: total,
+        currency: "usd",
+        plan_type: "one_time",
+        title: cartPlanTitle(priced.length),
+        description: `One-time purchase for registering ${priced.map(item => item.hostname).join(", ")} for ${years} year${years === 1 ? "" : "s"} through AfuCloud.`,
+      });
+      const planId = plan?.id;
+      if (!planId) throw new ProviderError("Whop did not return a payment plan.");
+
+      const redirect = new URL(CHECKOUT_RETURN_URL);
+      redirect.searchParams.set("cart", groupId);
+      const checkout = await whopRequest(c.env, "/checkout_configurations", "POST", {
+        plan_id: planId,
+        redirect_url: redirect.toString(),
+        metadata: { afucloud_domain_cart_id: groupId },
+      });
+      if (!checkout?.id || !checkout?.purchase_url) {
+        throw new ProviderError("Whop did not return a hosted checkout link.");
+      }
+
+      const anchor = await db.updateDomainRegistrationOrder(groupId, c.get("userId"), {
+        status: "pending_payment",
+        whop_plan_id: planId,
+        whop_checkout_configuration_id: checkout.id,
+        whop_purchase_url: checkout.purchase_url,
+      });
+      if (!anchor) throw new ProviderError("Could not save the checkout link.", 500);
+      for (const order of created.slice(1)) {
+        await db.updateDomainRegistrationOrder(order.id, c.get("userId"), { status: "pending_payment" });
+      }
+
+      const orders = await db.getDomainRegistrationOrdersByCheckoutGroup(groupId, c.get("userId"));
+      return c.json({
+        groupId,
+        purchaseUrl: checkout.purchase_url,
+        total,
+        orders: orders.map(apiOrder),
+      }, 201);
+    } catch (error) {
+      for (const order of created) {
+        await db.updateDomainRegistrationOrder(order.id, c.get("userId"), {
+          status: "checkout_failed",
+          error_message: "Checkout could not be started. No domain registration was submitted.",
+        }).catch(() => null);
+      }
+      throw error;
+    }
+  } catch (error) {
+    const status = error instanceof ProviderError ? error.status : 502;
+    return c.json({ error: error instanceof Error ? error.message : "Could not start checkout." }, status as 400);
+  }
+});
+
+registrations.get("/cart/:groupId", async (c) => {
+  const db = createDbClient(c.env);
+  try {
+    const orders = await db.getDomainRegistrationOrdersByCheckoutGroup(c.req.param("groupId"), c.get("userId"));
+    if (orders.length === 0) return c.json({ error: "Domain cart not found." }, 404);
+    const refreshed: unknown[] = [];
+    for (const order of orders) {
+      let current = await refreshOrderPayment(c.env, db, order, c.get("userId"));
+      current = await refreshRegistrationStatus(c.env, db, current, c.get("userId"));
+      refreshed.push(apiOrder(current));
+    }
+    return c.json({ groupId: c.req.param("groupId"), orders: refreshed });
+  } catch (error) {
+    const status = error instanceof ProviderError ? error.status : 502;
+    return c.json({ error: error instanceof Error ? error.message : "Could not load the domain cart." }, status as 400);
+  }
+});
+
 registrations.get("/orders", async (c) => {
   try {
     const db = createDbClient(c.env);
@@ -648,12 +859,11 @@ registrations.get("/orders/:orderId", async (c) => {
 
 registrations.post("/orders/:orderId/register", async (c) => {
   const body = await c.req.json().catch(() => ({})) as { registrant?: unknown; contactExtensions?: unknown };
-  const registrant = normalizeRegistrant(body.registrant);
-  if (!registrant) {
-    return c.json({ error: "Enter valid legal contact details, including an email, phone, and postal address." }, 400);
-  }
-
   const db = createDbClient(c.env);
+  const registrant = await accountRegistrant(db, c.get("userId"));
+  if (!registrant) {
+    return c.json({ error: REGISTRANT_PROFILE_ERROR }, 422);
+  }
   let claimedOrderId: string | null = null;
   try {
     let order = await db.getDomainRegistrationOrder(c.req.param("orderId"), c.get("userId"));

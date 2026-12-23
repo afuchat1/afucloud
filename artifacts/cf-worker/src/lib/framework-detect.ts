@@ -1,0 +1,277 @@
+import {
+  listGitHubRepositoryDirectory,
+  readGitHubRepositoryFile,
+} from "@workspace/hosting-core";
+
+export type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs";
+
+export interface BuildPlan {
+  framework: Framework;
+  installCommand: string | null;
+  buildCommand: string | null;
+  outputDirectory: string | null;
+}
+
+/**
+ * Cloudflare Pages publishes the repository as-is when a project has no build
+ * command, which serves raw framework source instead of a built site. Fill in
+ * the standard commands for a detected framework when none were supplied.
+ */
+export const frameworkBuildDefaults: Record<string, { install: string; build: string; output?: string }> = {
+  vite: { install: "npm install", build: "npm run build", output: "dist" },
+  react: { install: "npm install", build: "npm run build", output: "build" },
+  vue: { install: "npm install", build: "npm run build", output: "dist" },
+  angular: { install: "npm install", build: "npm run build", output: "dist/browser" },
+  nextjs: { install: "npm install", build: "npm run build", output: "out" },
+};
+
+/** Workspace folders that hold deployable apps rather than shared libraries. */
+const APP_DIRECTORY_HINTS = ["artifacts", "apps", "app", "sites", "packages", "services"];
+
+const APP_NAME_PATTERN = /(app|site|web|client|frontend|ui|www|portal|dashboard)/i;
+
+/** How many workspace packages are inspected before giving up (bounds GitHub calls). */
+const MAX_CANDIDATES = 12;
+
+export function detectFramework(packageJsonText: string | null): Framework {
+  if (!packageJsonText) return "static";
+  try {
+    const packageJson = JSON.parse(packageJsonText) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
+    if (dependencies["@angular/core"]) return "angular";
+    if (dependencies.next) return "nextjs";
+    if (dependencies.vue) return "vue";
+    if (dependencies.vite && dependencies.react) return "vite";
+    if (dependencies.vite) return "vite";
+    if (dependencies.react) return "react";
+  } catch {
+    return "static";
+  }
+  return "static";
+}
+
+interface PackageManifest {
+  name?: unknown;
+  scripts?: Record<string, unknown>;
+  workspaces?: unknown;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+}
+
+function readPackageJson(packageJsonText: string | null): PackageManifest | null {
+  if (!packageJsonText) return null;
+  try {
+    const parsed = JSON.parse(packageJsonText) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed as PackageManifest;
+  } catch {
+    return null;
+  }
+}
+
+/** Workspace globs from pnpm-workspace.yaml, falling back to package.json "workspaces". */
+function workspacePatterns(pnpmWorkspaceYaml: string | null, rootPackageJson: ReturnType<typeof readPackageJson>): string[] {
+  if (pnpmWorkspaceYaml) {
+    const patterns: string[] = [];
+    let inPackages = false;
+    for (const rawLine of pnpmWorkspaceYaml.split("\n")) {
+      const line = rawLine.replace(/#.*$/, "").trimEnd();
+      if (!line.trim()) continue;
+      if (/^packages\s*:/.test(line)) {
+        inPackages = true;
+        continue;
+      }
+      if (!inPackages) continue;
+      const match = line.match(/^\s*-\s*['"]?([^'"]+?)['"]?\s*$/);
+      if (match) patterns.push(match[1]);
+      else if (/^\S/.test(line)) inPackages = false;
+    }
+    if (patterns.length) return patterns;
+  }
+  const workspaces = rootPackageJson?.workspaces;
+  if (Array.isArray(workspaces)) return workspaces.filter((item): item is string => typeof item === "string");
+  if (workspaces && typeof workspaces === "object" && Array.isArray((workspaces as { packages?: unknown }).packages)) {
+    return ((workspaces as { packages: unknown[] }).packages).filter((item): item is string => typeof item === "string");
+  }
+  return [];
+}
+
+function joinPath(base: string, child: string): string {
+  if (!base || base === ".") return child;
+  return `${base}/${child}`;
+}
+
+/** Expands workspace globs into the package directories that actually exist. */
+async function workspaceDirectories(
+  token: string,
+  repositoryFullName: string,
+  rootDirectory: string,
+  patterns: string[],
+): Promise<string[]> {
+  const directories = new Set<string>();
+  for (const pattern of patterns) {
+    const normalized = pattern.replace(/^\.\//, "").replace(/\/$/, "");
+    if (!normalized || normalized.startsWith("!")) continue;
+    if (normalized.endsWith("/*") || normalized.endsWith("/**")) {
+      const parent = normalized.replace(/\/\*\*?$/, "");
+      const listing = await listGitHubRepositoryDirectory(
+        token,
+        repositoryFullName,
+        joinPath(rootDirectory, parent),
+      ).catch(() => []);
+      for (const entry of listing) {
+        if (entry.type === "dir") directories.add(entry.path);
+      }
+      continue;
+    }
+    // A literal path: keep it when the folder holds a package.json.
+    const packageJson = await readGitHubRepositoryFile(
+      token,
+      repositoryFullName,
+      joinPath(joinPath(rootDirectory, normalized), "package.json"),
+    ).catch(() => null);
+    if (packageJson) directories.add(joinPath(rootDirectory, normalized));
+  }
+  return [...directories];
+}
+
+function preferenceScore(directory: string): number {
+  const segments = directory.split("/");
+  const name = segments[segments.length - 1] ?? directory;
+  let score = 0;
+  const hintIndex = APP_DIRECTORY_HINTS.indexOf(segments[segments.length - 2] ?? "");
+  if (hintIndex >= 0) score -= (APP_DIRECTORY_HINTS.length - hintIndex) * 10;
+  if (APP_NAME_PATTERN.test(name)) score -= 5;
+  return score;
+}
+
+async function detectPackageManager(
+  token: string,
+  repositoryFullName: string,
+  rootDirectory: string,
+): Promise<"pnpm" | "yarn" | "npm"> {
+  const lockfiles: Array<[string, "pnpm" | "yarn"]> = [
+    ["pnpm-lock.yaml", "pnpm"],
+    ["yarn.lock", "yarn"],
+  ];
+  for (const [lockfile, manager] of lockfiles) {
+    const found = await readGitHubRepositoryFile(token, repositoryFullName, joinPath(rootDirectory, lockfile))
+      .catch(() => null);
+    if (found) return manager;
+  }
+  return "npm";
+}
+
+function workspaceBuildPlan(
+  packageName: string | null,
+  directory: string,
+  output: string | undefined,
+  manager: "pnpm" | "yarn" | "npm",
+  rootHasWorkspaces: boolean,
+): BuildPlan {
+  const target = `${directory}/${output ?? "dist"}`;
+  if (manager === "pnpm" && packageName) {
+    return {
+      framework: "static",
+      installCommand: "pnpm install",
+      buildCommand: `pnpm --filter ${packageName} run build`,
+      outputDirectory: target,
+    };
+  }
+  if (manager === "yarn" && packageName && rootHasWorkspaces) {
+    return {
+      framework: "static",
+      installCommand: "yarn install",
+      buildCommand: `yarn workspace ${packageName} build`,
+      outputDirectory: target,
+    };
+  }
+  if (manager === "npm" && packageName && rootHasWorkspaces) {
+    return {
+      framework: "static",
+      installCommand: "npm install",
+      buildCommand: `npm run build --workspace ${packageName}`,
+      outputDirectory: target,
+    };
+  }
+  // No workspace tooling to lean on: build the app folder on its own.
+  return {
+    framework: "static",
+    installCommand: "npm install",
+    buildCommand: `cd ${directory} && npm install && npm run build`,
+    outputDirectory: target,
+  };
+}
+
+/**
+ * Chooses the build plan for a repository. A framework at the configured root
+ * wins; when the root is a monorepo shell (no framework dependencies of its
+ * own), the workspace app that has a build script is used instead, so Pages
+ * gets real install/build/output commands instead of publishing raw source.
+ */
+export async function resolveBuildPlan(
+  token: string,
+  repositoryFullName: string,
+  rootDirectory: string,
+): Promise<BuildPlan> {
+  const rootPackageText = await readGitHubRepositoryFile(
+    token,
+    repositoryFullName,
+    joinPath(rootDirectory, "package.json"),
+  ).catch(() => null);
+  const rootFramework = detectFramework(rootPackageText);
+  if (rootFramework !== "static") {
+    const defaults = frameworkBuildDefaults[rootFramework];
+    return {
+      framework: rootFramework,
+      installCommand: defaults?.install ?? null,
+      buildCommand: defaults?.build ?? null,
+      outputDirectory: defaults?.output ?? null,
+    };
+  }
+
+  const rootPackageJson = readPackageJson(rootPackageText);
+  const pnpmWorkspaceYaml = await readGitHubRepositoryFile(
+    token,
+    repositoryFullName,
+    joinPath(rootDirectory, "pnpm-workspace.yaml"),
+  ).catch(() => null);
+  const patterns = workspacePatterns(pnpmWorkspaceYaml, rootPackageJson);
+  if (!patterns.length) return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null };
+
+  const directories = (await workspaceDirectories(token, repositoryFullName, rootDirectory, patterns))
+    .sort((left, right) => preferenceScore(left) - preferenceScore(right) || left.localeCompare(right))
+    .slice(0, MAX_CANDIDATES);
+  if (!directories.length) return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null };
+
+  const manager = await detectPackageManager(token, repositoryFullName, rootDirectory);
+  const rootHasWorkspaces = Array.isArray(rootPackageJson?.workspaces) ||
+    Boolean(rootPackageJson?.workspaces && typeof rootPackageJson.workspaces === "object") ||
+    Boolean(pnpmWorkspaceYaml);
+
+  for (const directory of directories) {
+    const packageText = await readGitHubRepositoryFile(
+      token,
+      repositoryFullName,
+      `${directory}/package.json`,
+    ).catch(() => null);
+    const framework = detectFramework(packageText);
+    if (framework === "static") continue;
+    const packageJson = readPackageJson(packageText);
+    if (typeof packageJson?.scripts?.build !== "string") continue;
+    const defaults = frameworkBuildDefaults[framework];
+    const plan = workspaceBuildPlan(
+      typeof packageJson.name === "string" ? packageJson.name : null,
+      directory,
+      defaults?.output,
+      manager,
+      rootHasWorkspaces,
+    );
+    return { ...plan, framework };
+  }
+
+  return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null };
+}

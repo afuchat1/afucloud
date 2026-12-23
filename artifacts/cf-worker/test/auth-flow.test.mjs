@@ -250,3 +250,47 @@ test("a confirmed email match can claim only a still-unlinked profile", async ()
   });
   assert.equal(requests, 2);
 });
+
+test("a device is recognised by its user-agent, not the address it signs in from", async () => {
+  const urls = [];
+  await withMockFetch(async (input) => {
+    urls.push(new URL(String(input)));
+    return new Response(JSON.stringify([{ id: "login-ip-row" }]), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }, async () => {
+    const db = createDbClient({
+      SUPABASE_URL: "https://database-provider.invalid",
+      SUPABASE_SERVICE_KEY: "test-service-key",
+    });
+    assert.equal(await db.hasLoginDevice("test-user-id", "Firefox on Linux"), true);
+  });
+
+  assert.equal(urls.length, 1);
+  assert.equal(urls[0].pathname, "/rest/v1/login_ips");
+  assert.equal(urls[0].searchParams.get("user_id"), "eq.test-user-id");
+  assert.equal(urls[0].searchParams.get("user_agent"), "eq.Firefox on Linux");
+  assert.equal(urls[0].searchParams.get("limit"), "1");
+});
+
+test("a device that never signed in is unknown, and a missing user-agent is matched as null", async () => {
+  const urls = [];
+  await withMockFetch(async (input) => {
+    urls.push(new URL(String(input)));
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }, async () => {
+    const db = createDbClient({
+      SUPABASE_URL: "https://database-provider.invalid",
+      SUPABASE_SERVICE_KEY: "test-service-key",
+    });
+    assert.equal(await db.hasLoginDevice("test-user-id", "Firefox on Linux"), false);
+    assert.equal(await db.hasLoginDevice("test-user-id", null), false);
+  });
+
+  assert.equal(urls.length, 2);
+  assert.equal(urls[1].searchParams.get("user_agent"), "is.null");
+});

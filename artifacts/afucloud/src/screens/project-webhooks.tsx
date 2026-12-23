@@ -140,7 +140,6 @@ export default function ProjectWebhooksPage() {
       <PageHeader
         title="Webhooks"
         description="Send selected project events to your endpoint."
-        docsSection="webhooks"
         actions={
           <Button onClick={openCreate} className="gap-2">
             <Plus className="h-4 w-4" />

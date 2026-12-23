@@ -7,7 +7,7 @@ import { BillingError, getEntitlements } from "../lib/billing";
 
 const apikeys = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
-function toApiKey(k: any, secret?: string) {
+function toApiKey(k: any, secret?: string, requestCount?: number) {
   return {
     id: k.id,
     projectId: k.project_id,
@@ -17,7 +17,18 @@ function toApiKey(k: any, secret?: string) {
     scopes: k.scopes ?? [],
     lastUsedAt: k.last_used_at ?? null,
     createdAt: k.created_at,
+    ...(typeof requestCount === "number" ? { requestCount } : {}),
     ...(secret ? { secret } : {}),
+  };
+}
+
+function toApiRequest(row: any) {
+  return {
+    id: row.id,
+    method: row.method,
+    path: row.path,
+    status: row.status ?? null,
+    createdAt: row.created_at,
   };
 }
 
@@ -28,7 +39,8 @@ apikeys.get("/", requireAuth, requireAccountAuth, async (c) => {
   const project = await db.getProject(projectId, c.get("userId"));
   if (!project) return c.json({ error: "Project not found" }, 404);
   const keys = await db.getApiKeys(projectId);
-  return c.json(keys.map(k => toApiKey(k)));
+  const counts = await Promise.all(keys.map(k => db.countApiRequests(k.id).catch(() => 0)));
+  return c.json(keys.map((k, index) => toApiKey(k, undefined, counts[index])));
 });
 
 // POST /v1/projects/:projectId/api-keys
@@ -62,6 +74,30 @@ apikeys.post("/", requireAuth, requireAccountAuth, async (c) => {
   const key = await db.createApiKey({ project_id: projectId, name, environment, prefix, key_hash, scopes });
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "create", resource: "api_key", resource_id: key.id });
   return c.json(toApiKey(key, rawKey), 201);
+});
+
+// GET /v1/projects/:projectId/api-keys/:keyId/requests — recent authenticated
+// requests served by one key, newest first.
+apikeys.get("/:keyId/requests", requireAuth, requireAccountAuth, async (c) => {
+  const projectId = c.req.param("projectId")!;
+  const keyId = c.req.param("keyId")!;
+  const db = createDbClient(c.env);
+  const project = await db.getProject(projectId, c.get("userId"));
+  if (!project) return c.json({ error: "Project not found" }, 404);
+  const keys = await db.getApiKeys(projectId);
+  const key = keys.find((item: any) => item.id === keyId);
+  if (!key) return c.json({ error: "API key not found" }, 404);
+  const limitParam = Number(c.req.query("limit"));
+  const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(Math.floor(limitParam), 100) : 50;
+  try {
+    const [rows, total] = await Promise.all([
+      db.getApiRequests(keyId, limit),
+      db.countApiRequests(keyId).catch(() => 0),
+    ]);
+    return c.json({ total, requests: rows.map(toApiRequest) });
+  } catch {
+    return c.json({ error: "Could not load API requests" }, 502);
+  }
 });
 
 // DELETE /v1/projects/:projectId/api-keys/:keyId

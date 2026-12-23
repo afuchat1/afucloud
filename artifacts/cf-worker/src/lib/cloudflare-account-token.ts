@@ -11,6 +11,23 @@ import {
   type OAuthEnvironment,
 } from "@workspace/cloudflare-integration";
 
+/**
+ * The token and account AfuCloud hosts customer sites with. Every site is built
+ * and published inside AfuCloud's own provider account, so a customer only ever
+ * connects GitHub and never sees or picks a hosting account.
+ */
+export function getCloudflarePlatformAccessToken(env: Env): string {
+  const token = env.CLOUDFLARE_API_TOKEN;
+  if (!token) throw new CloudflareRequestError("AfuCloud hosting is not configured", 503);
+  return token;
+}
+
+export function cloudflarePlatformAccountId(env: Env): string {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID;
+  if (!accountId) throw new CloudflareRequestError("AfuCloud hosting is not configured", 503);
+  return accountId;
+}
+
 function oauthEnv(env: Env): OAuthEnvironment {
   return env;
 }

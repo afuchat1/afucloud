@@ -32,6 +32,14 @@ export const profilesTable = accountsSchema.table("profiles", {
   referralCode: text("referral_code"),
   referralCount: integer("referral_count").default(0),
   storeCount: integer("store_count").default(0),
+  // Legal contact details used as the domain registrant.
+  phone: text("phone"),
+  company: text("company"),
+  addressStreet: text("address_street"),
+  addressCity: text("address_city"),
+  addressState: text("address_state"),
+  addressPostalCode: text("address_postal_code"),
+  addressCountry: text("address_country"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

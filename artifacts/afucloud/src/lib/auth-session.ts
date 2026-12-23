@@ -7,6 +7,16 @@ export interface DashboardUser {
   avatar?: string | null;
   emailVerified: boolean;
   createdAt: string;
+  // Legal contact details, also used as the domain registrant.
+  phone?: string | null;
+  company?: string | null;
+  address?: {
+    street?: string | null;
+    city?: string | null;
+    state?: string | null;
+    postalCode?: string | null;
+    countryCode?: string | null;
+  } | null;
 }
 
 export type PaidPlanKey = "pro" | "business";

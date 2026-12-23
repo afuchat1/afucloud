@@ -1,6 +1,9 @@
 import { Hono } from "hono";
+import { buildDnsRecordPayload, cloudflareApi, CloudflareRequestError } from "@workspace/cloudflare-integration";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
+import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
+import { lookupNameservers, providerFromNameservers } from "../lib/domain-provider";
 import { enqueueDomainEmail } from "../lib/email-outbox";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 
@@ -38,6 +41,47 @@ function isRootDomain(domain: string): boolean {
 
 function normalizeDnsName(name: string): string {
   return name.trim().toLowerCase().replace(/\.+$/, "");
+}
+
+function normalizeTxt(value: string): string {
+  return value.replace(/"\s*"/g, "").replace(/^"|"$/g, "").replace(/\\"/g, '"');
+}
+
+type PlatformZone = { id: string; name: string };
+
+/**
+ * The AfuCloud-owned DNS zone for a domain. Zones in the platform account are
+ * the ones AfuCloud can configure without asking the customer for anything.
+ */
+async function findPlatformZone(env: Env, hostname: string): Promise<PlatformZone | null> {
+  const token = getCloudflarePlatformAccessToken(env);
+  const accountId = cloudflarePlatformAccountId(env);
+  const result = await cloudflareApi<PlatformZone[]>(
+    token,
+    `zones?name=${encodeURIComponent(hostname)}&account.id=${accountId}&per_page=50&page=1`,
+  );
+  return (result.result ?? []).find(zone => zone.name.toLowerCase() === hostname.toLowerCase()) ?? null;
+}
+
+async function createPlatformZone(token: string, accountId: string, hostname: string): Promise<PlatformZone> {
+  const created = await cloudflareApi<PlatformZone>(token, "zones", {
+    method: "POST",
+    body: JSON.stringify({ name: hostname, account: { id: accountId }, type: "full", jump_start: false }),
+  });
+  if (!created.result?.id) throw new CloudflareRequestError("AfuCloud could not create a DNS zone for this domain", 502);
+  return created.result;
+}
+
+/** True when AfuCloud registered the domain, so its DNS belongs to AfuCloud. */
+async function registeredThroughAfuCloud(db: ReturnType<typeof createDbClient>, userId: string, hostname: string) {
+  try {
+    const orders = await db.getDomainRegistrationOrders(userId);
+    return orders.some(order =>
+      String(order.hostname ?? "").toLowerCase() === hostname && order.status === "registered",
+    );
+  } catch {
+    return false;
+  }
 }
 
 function customHostnameTarget(env: Env): string {
@@ -195,6 +239,116 @@ domains.post("/:id/verify", requireAuth, async (c) => {
     }
   }
   return c.json(apiDomain(updated, await db.getHostnames(domain.id, c.get("userId")), c.env));
+});
+
+/**
+ * Where this domain's DNS lives, so the dashboard offers the right next step:
+ * one click inside AfuCloud, a Cloudflare authorization, or manual records.
+ */
+domains.get("/:id/provider", requireAuth, async (c) => {
+  const db = createDbClient(c.env);
+  const domain = await db.getDomain(c.req.param("id"), c.get("userId"));
+  if (!domain) return c.json({ error: "Domain not found" }, 404);
+  const hostname = String(domain.hostname).toLowerCase();
+
+  const purchased = await registeredThroughAfuCloud(db, c.get("userId"), hostname);
+  let zone: PlatformZone | null = null;
+  try {
+    zone = await findPlatformZone(c.env, hostname);
+  } catch {
+    zone = null;
+  }
+  if (purchased || zone) {
+    return c.json({
+      provider: "afucloud",
+      providerName: "AfuCloud DNS",
+      nameservers: [],
+      purchased,
+      managed: Boolean(zone),
+      canAutoConfigure: true,
+    });
+  }
+
+  let nameservers: string[] = [];
+  try {
+    nameservers = await lookupNameservers(hostname);
+  } catch {
+    nameservers = [];
+  }
+  const info = providerFromNameservers(nameservers);
+  return c.json({
+    provider: info.kind,
+    providerName: info.name,
+    nameservers: info.nameservers,
+    purchased,
+    managed: false,
+    canAutoConfigure: info.kind === "cloudflare",
+  });
+});
+
+/**
+ * One-click DNS for a domain AfuCloud holds: the ownership record is written in
+ * AfuCloud's own zone, so the customer never leaves the platform.
+ */
+domains.post("/:id/configure", requireAuth, async (c) => {
+  const db = createDbClient(c.env);
+  const userId = c.get("userId");
+  const domain = await db.getDomain(c.req.param("id"), userId);
+  if (!domain) return c.json({ error: "Domain not found" }, 404);
+  const hostname = String(domain.hostname).toLowerCase();
+
+  try {
+    const token = getCloudflarePlatformAccessToken(c.env);
+    const accountId = cloudflarePlatformAccountId(c.env);
+    const zone = (await findPlatformZone(c.env, hostname)) ?? (await createPlatformZone(token, accountId, hostname));
+
+    const recordName = `_afu-verification.${hostname}`;
+    const existing = await cloudflareApi<Array<{ id: string; content: string }>>(
+      token,
+      `zones/${zone.id}/dns_records?name=${encodeURIComponent(recordName)}&type=TXT&per_page=100`,
+    );
+    const configured = (existing.result ?? []).some(record => normalizeTxt(record.content) === domain.verification_token);
+    if (!configured) {
+      await cloudflareApi(token, `zones/${zone.id}/dns_records`, {
+        method: "POST",
+        body: JSON.stringify(buildDnsRecordPayload({
+          type: "TXT",
+          name: "_afu-verification",
+          content: domain.verification_token,
+          ttl: 1,
+          proxied: false,
+        }, zone.name)),
+      });
+    }
+
+    const updated = domain.verification_status === "verified" ? domain : await db.updateDomain(domain.id, userId, {
+      verification_status: "verified",
+      ssl_status: "pending",
+      dns_status: "configured",
+      verified_at: new Date().toISOString(),
+    });
+    if (updated && domain.verification_status !== "verified") {
+      try {
+        await enqueueDomainEmail(db, userId, domain.hostname, "domain_verified", `domain-verified:${domain.id}`);
+      } catch {
+        console.error("[AfuCloud Email] domain verification message could not be queued");
+      }
+    }
+
+    return c.json({
+      domain: await domainResponse(db, domain.id, userId, c.env),
+      zone: { id: zone.id, name: zone.name },
+      created: !configured,
+      message: configured
+        ? "AfuCloud already points this domain's DNS at your account."
+        : "AfuCloud configured this domain's DNS. No action is needed at your provider.",
+    });
+  } catch (error) {
+    const message = error instanceof CloudflareRequestError && error.status === 503
+      ? error.message
+      : "AfuCloud could not configure this domain's DNS. Add the record manually and check again.";
+    return c.json({ error: message }, 502);
+  }
 });
 
 domains.get("/:id", requireAuth, async (c) => {

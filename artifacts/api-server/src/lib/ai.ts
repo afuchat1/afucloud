@@ -57,16 +57,52 @@ export class AiUnavailableError extends Error {
   }
 }
 
+const AI_ATTEMPTS = 3;
+const AI_RETRY_DELAY_MS = 600;
+
+/** A provider hiccup the same request can recover from. The AI gateway sits
+ * behind Cloudflare, which answers 5xx (522/524) when the AI origin is
+ * briefly unreachable, so those are retried instead of failing the user. */
+export function isTransientAiError(error: unknown): boolean {
+  const status = Number((error as { status?: unknown } | null)?.status);
+  if (Number.isFinite(status) && (status >= 500 || status === 429)) return true;
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "timeout" || code === "network_error"
+    || code === "rate_limit_exceeded" || code === "service_unavailable";
+}
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** Runs the provider call, retrying transient failures before giving up. */
+export async function withAiRetry<T>(run: () => Promise<T>, sleep: (ms: number) => Promise<unknown> = wait): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= AI_ATTEMPTS; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      lastError = error;
+      if (attempt === AI_ATTEMPTS || !isTransientAiError(error)) break;
+      await sleep(AI_RETRY_DELAY_MS * attempt);
+    }
+  }
+  if (isTransientAiError(lastError)) {
+    throw new AiUnavailableError("The AI service is temporarily unavailable. Please try again in a moment.");
+  }
+  throw lastError;
+}
+
 /** Runs one chat completion and returns the assistant's text. */
 export async function runAi(messages: AiMessage[], model: AiModel = AI_MODELS.copilot): Promise<string> {
   const apiKey = process.env.ENGAGERA_API_KEY;
   if (!apiKey) throw new AiUnavailableError();
 
   const client = new Engagera({ apiKey });
-  const reply = await client.chat.create({ messages, model });
-  const text = reply.content ?? "";
-  if (!text.trim()) throw new Error("The AI model returned an empty answer.");
-  return text.trim();
+  return withAiRetry(async () => {
+    const reply = await client.chat.create({ messages, model });
+    const text = reply.content ?? "";
+    if (!text.trim()) throw new Error("The AI model returned an empty answer.");
+    return text.trim();
+  });
 }
 
 /** Reads the first JSON object in a model answer, so a chatty reply still parses. */
@@ -121,7 +157,7 @@ Rules:
 - Answer in at most 120 words, in short plain sentences or a compact list.
 - Format for a chat bubble: short paragraphs, "- " bullets, **bold** for key terms and \`code\` for commands, limits or paths.
 - Name a dashboard page by its route when you point the user to it, using only a route from the page list below; the app turns that route into a clickable page name.
-- You can act for the user, not only advise: create projects, storage containers and API keys, and list what they already have.
+- You can act for the user, not only advise: create projects, storage containers and API keys, list what they already have, list the devices signed in to the account and sign one out.
 - Stay on AfuCloud. Do not explain or promote other products.
 - Use only the account snapshot below for facts about this account. Never invent projects, numbers, URLs, prices or plan names.
 - If the snapshot does not hold the answer, say so and name the dashboard page that does.
@@ -138,6 +174,9 @@ When the user asks you to do one of these, answer with ONLY a JSON object and no
 - list_api_keys {"project":"..."} — lists a project's API key prefixes.
 - create_storage_container {"name":"...","description":"..."} — creates an object storage container.
 - list_storage_containers {} — lists the account's storage containers.
+- list_sessions {} — lists the devices signed in to the account, each with its name, place and whether it is the device in use.
+- end_session {"device":"..."} — signs out one device by the name list_sessions reported, or "all" for every device except the one in use.
+For any question about sessions or devices, call list_sessions first; never end a session without a device name from its result.
 Otherwise answer in plain text, never JSON. Use only these action names. After an action runs you get its result and then answer in plain text.
 Never write an API key, token or password yourself: the app shows a new key to the user directly.`;
 
@@ -169,6 +208,8 @@ const ACTION_NAMES = new Set([
   "list_api_keys",
   "create_storage_container",
   "list_storage_containers",
+  "list_sessions",
+  "end_session",
 ]);
 
 export type CopilotActionRequest = { action: string; args: Record<string, unknown> };

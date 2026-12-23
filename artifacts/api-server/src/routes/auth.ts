@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { authUsersTable, db, emailOutboxTable, loginIpsTable, profilesTable, refreshTokensTable } from "@workspace/db";
+import { authUsersTable, db, emailOutboxTable, loginIpsTable, passwordResetTokensTable, profilesTable, refreshTokensTable } from "@workspace/db";
 import {
   hashPassword,
   verifyPassword,
@@ -114,8 +114,8 @@ function isCurrentSessionRow(
 }
 
 /**
- * Records the sign-in address in AfuCloud's own history and, the first time an
- * address is seen for an account, queues an AfuCloud security email.
+ * Records the sign-in address in AfuCloud's own history and, the first time a
+ * device is seen for an account, queues an AfuCloud security email.
  *
  * The history lives in AfuCloud's schema, so a sign-in on another Afu product
  * neither suppresses an AfuCloud alert nor triggers one on AfuCloud's behalf.
@@ -130,6 +130,17 @@ async function recordAfuCloudSignIn(
   if (!ip) return;
   const userAgent = req.get("user-agent")?.slice(0, 255) ?? null;
   const location = await lookupIpLocation(ip);
+
+  // The alert follows the device, not the address: a phone on a mobile network
+  // gets a new address every few minutes, and alerting per address mailed the
+  // owner on every sign-in they made themselves.
+  const [knownDevice] = await db.select({ id: loginIpsTable.id })
+    .from(loginIpsTable)
+    .where(and(
+      eq(loginIpsTable.userId, authUser.id),
+      sql`${loginIpsTable.userAgent} IS NOT DISTINCT FROM ${userAgent}`,
+    ))
+    .limit(1);
 
   const [firstSeen] = await db.insert(loginIpsTable)
     .values({
@@ -151,15 +162,17 @@ async function recordAfuCloudSignIn(
         eq(loginIpsTable.ip, ip),
         sql`${loginIpsTable.userAgent} IS NOT DISTINCT FROM ${userAgent}`,
       ));
-    return;
   }
+
+  // A device that signed in before only refreshes the history.
+  if (knownDevice) return;
 
   const recipientEmail = (profile.email ?? authUser.email ?? "").trim().toLowerCase();
   if (!options.notify || !profile.emailVerified || !recipientEmail) return;
 
-  const ipKey = crypto.createHash("sha256").update(ip).digest("hex").slice(0, 24);
+  const deviceKey = crypto.createHash("sha256").update(userAgent ?? ip).digest("hex").slice(0, 24);
   await db.insert(emailOutboxTable).values({
-    eventKey: `new-login-ip:${authUser.id}:${ipKey}`,
+    eventKey: `new-login-device:${authUser.id}:${deviceKey}`,
     userId: authUser.id,
     recipientEmail,
     recipientName: profile.name ?? profile.fullName ?? null,
@@ -295,6 +308,16 @@ function toApiUser(
     avatar: profile.avatar ?? profile.avatarUrl,
     emailVerified: Boolean(authUser.emailConfirmedAt),
     createdAt: authUser.createdAt,
+    // Legal contact details used as the domain registrant.
+    phone: profile.phone ?? null,
+    company: profile.company ?? null,
+    address: {
+      street: profile.addressStreet ?? null,
+      city: profile.addressCity ?? null,
+      state: profile.addressState ?? null,
+      postalCode: profile.addressPostalCode ?? null,
+      countryCode: profile.addressCountry ?? null,
+    },
   };
 }
 
@@ -533,10 +556,35 @@ router.delete("/v1/dashboard/session/sign-ins/:id", requireDashboardSession, asy
 
 // PATCH /v1/auth/me/update
 router.patch("/v1/dashboard/session/me/update", requireDashboardSession, async (req: AuthRequest, res): Promise<void> => {
-  const { name, avatar } = req.body ?? {};
+  const body = (req.body ?? {}) as Record<string, any>;
   const updates: Record<string, unknown> = {};
-  if (name != null) updates.name = name;
-  if (avatar !== undefined) updates.avatar = avatar;
+  if (body.name != null) updates.name = body.name;
+  if (body.avatar !== undefined) updates.avatar = body.avatar;
+  // Legal contact details used as the domain registrant.
+  for (const field of ["phone", "company"] as const) {
+    const value = body[field];
+    if (value === undefined) continue;
+    updates[field] = typeof value === "string" && value.trim() ? value.trim() : null;
+  }
+  const address = body.address && typeof body.address === "object" && !Array.isArray(body.address)
+    ? body.address as Record<string, unknown>
+    : null;
+  if (address) {
+    const columns = {
+      street: "addressStreet",
+      city: "addressCity",
+      state: "addressState",
+      postalCode: "addressPostalCode",
+      countryCode: "addressCountry",
+    } as const;
+    for (const [field, column] of Object.entries(columns)) {
+      const value = address[field];
+      if (value === undefined) continue;
+      const text = typeof value === "string" ? value.trim() : "";
+      updates[column] = field === "countryCode" && text ? text.toUpperCase() : (text || null);
+    }
+  }
+  if (Object.keys(updates).length === 0) { res.status(400).json({ error: "Nothing to update" }); return; }
   const [profile] = await db.update(profilesTable).set(updates).where(eq(profilesTable.userId, req.userId!)).returning();
   const [authUser] = await db.select().from(authUsersTable).where(eq(authUsersTable.id, req.userId!)).limit(1);
   if (!profile || !authUser) { res.status(404).json({ error: "User not found" }); return; }
@@ -566,6 +614,117 @@ router.patch("/v1/dashboard/session/me/password", requireDashboardSession, async
     .set({ encryptedPassword, updatedAt: new Date() })
     .where(eq(authUsersTable.id, req.userId!));
   res.json({ message: "Password updated successfully" });
+});
+
+const DEFAULT_PUBLIC_SITE_URL = "https://cloud.afuchat.com";
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * AfuCloud mints and emails its own reset links instead of calling Supabase's
+ * recovery endpoint, so AfuChat's password-reset mailer and templates stay
+ * untouched. Only a hash of the token is stored, in AfuCloud's own schema.
+ */
+function passwordResetUrl(token: string): string {
+  let siteUrl = DEFAULT_PUBLIC_SITE_URL;
+  try {
+    const configured = new URL(process.env.PUBLIC_SITE_URL ?? DEFAULT_PUBLIC_SITE_URL);
+    if (configured.protocol === "https:" && configured.hostname === "cloud.afuchat.com") {
+      siteUrl = configured.origin;
+    }
+  } catch {}
+  const url = new URL("/reset-password", siteUrl);
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
+// POST /v1/dashboard/session/forgot-password
+router.post("/v1/dashboard/session/forgot-password", rejectDeveloperCredential, requireCsrf, async (req, res): Promise<void> => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: "Enter a valid email address." });
+    return;
+  }
+  if (!(await requireHumanVerification(res, req.body?.turnstileToken, "afu_reset", req.ip))) return;
+
+  // The same answer either way, so the endpoint cannot be used to discover accounts.
+  const response = { message: "If an AfuCloud account uses that address, a reset link is on its way." };
+
+  try {
+    const authUser = await findSharedAuthUser(email);
+    if (!authUser || !authUser.emailConfirmedAt) {
+      res.status(202).json(response);
+      return;
+    }
+    const [profile] = await db.select().from(profilesTable).where(eq(profilesTable.userId, authUser.id)).limit(1);
+    const rawToken = generateSecureToken();
+    await db.delete(passwordResetTokensTable).where(and(
+      eq(passwordResetTokensTable.userId, authUser.id),
+      isNull(passwordResetTokensTable.usedAt),
+    ));
+    const [created] = await db.insert(passwordResetTokensTable).values({
+      userId: authUser.id,
+      tokenHash: hashToken(rawToken),
+      expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      requestedIp: normalizeIp(req.ip),
+    }).returning({ id: passwordResetTokensTable.id });
+    if (!created) {
+      res.status(202).json(response);
+      return;
+    }
+    await db.insert(emailOutboxTable).values({
+      eventKey: `password-reset:${created.id}`,
+      userId: authUser.id,
+      recipientEmail: email,
+      recipientName: profile?.name ?? profile?.fullName ?? null,
+      templateKey: "password_reset",
+      payload: { resetUrl: passwordResetUrl(rawToken) },
+    }).onConflictDoNothing();
+  } catch (error) {
+    authUnavailable(res, "auth.forgot_password", error);
+    return;
+  }
+
+  res.status(202).json(response);
+});
+
+// POST /v1/dashboard/session/reset-password
+router.post("/v1/dashboard/session/reset-password", rejectDeveloperCredential, requireCsrf, async (req, res): Promise<void> => {
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!token || token.length > 512) {
+    res.status(400).json({ error: "This reset link is not valid. Request a new one." });
+    return;
+  }
+  if (password.length < 8) {
+    res.status(400).json({ error: "Password must be at least 8 characters" });
+    return;
+  }
+
+  try {
+    const [record] = await db.select()
+      .from(passwordResetTokensTable)
+      .where(eq(passwordResetTokensTable.tokenHash, hashToken(token)))
+      .limit(1);
+    if (!record || record.usedAt || record.expiresAt.getTime() < Date.now()) {
+      res.status(400).json({ error: "This reset link has expired or was already used. Request a new one." });
+      return;
+    }
+
+    const encryptedPassword = await hashPassword(password);
+    await db.update(authUsersTable)
+      .set({ encryptedPassword, updatedAt: new Date() })
+      .where(eq(authUsersTable.id, record.userId));
+    await db.update(passwordResetTokensTable)
+      .set({ usedAt: new Date() })
+      .where(eq(passwordResetTokensTable.id, record.id));
+    // A reset ends every existing session: the old password may be in someone else's hands.
+    await db.delete(refreshTokensTable).where(eq(refreshTokensTable.userId, record.userId));
+  } catch (error) {
+    authUnavailable(res, "auth.reset_password", error);
+    return;
+  }
+
+  res.json({ message: "Password updated. Sign in with your new password." });
 });
 
 export default router;

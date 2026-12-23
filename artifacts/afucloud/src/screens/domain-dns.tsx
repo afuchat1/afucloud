@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@/lib/navigation';
 import {
+  useAutoConfigureDomainVerification,
   useCreateDomainDnsRecord,
   useAutoConfigureCdnHostnames,
   useDeleteDomainDnsRecord,
   useGetCloudflareConnection,
-  useListCloudflareZones,
   useListDomainDnsRecords,
   useUpdateDomainDnsRecord,
   useVerifyDomainDnsRecord,
@@ -43,6 +43,15 @@ type Domain = {
   dnsStatus: string;
   hostnames: DomainHostname[];
 };
+/** Where a domain's DNS lives, so the screen explains what AfuCloud can do. */
+type ProviderInfo = {
+  provider: 'afucloud' | 'cloudflare' | 'other';
+  providerName: string;
+  nameservers: string[];
+  purchased: boolean;
+  managed: boolean;
+  canAutoConfigure: boolean;
+};
 const recordTypes = ['A', 'AAAA', 'CAA', 'CERT', 'CNAME', 'DNSKEY', 'DS', 'HTTPS', 'LOC', 'MX', 'NAPTR', 'NS', 'PTR', 'SMIMEA', 'SRV', 'SSHFP', 'SVCB', 'TLSA', 'TXT', 'URI'];
 const headers = { 'Content-Type': 'application/json' };
 
@@ -70,14 +79,25 @@ export default function DomainDnsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const connection = useGetCloudflareConnection();
-  const zones = useListCloudflareZones({
-    query: { enabled: !!connection.data?.connected, queryKey: ['/api/v1/cloudflare/zones'] },
-  });
   const domains = useQuery({ queryKey: ['domains'], queryFn: getDomains });
   const domain = domains.data?.find(item => item.id === domainId);
+  // The API picks the zone that holds this domain: AfuCloud's own zone for the
+  // domains AfuCloud manages, otherwise the connected Cloudflare account.
   const recordsQuery = useListDomainDnsRecords(domainId, undefined, {
-    query: { enabled: !!domainId && !!connection.data?.connected, queryKey: ['/api/v1/domains', domainId, 'dns-records'] },
+    query: { enabled: !!domainId, retry: false, queryKey: ['/api/v1/domains', domainId, 'dns-records'] },
   });
+  const provider = useQuery<ProviderInfo>({
+    queryKey: ['domain-provider', domainId],
+    enabled: !!domainId,
+    queryFn: async () => {
+      const response = await customFetchResponse(`${API_BASE}/v1/domains/${domainId}/provider`, { headers });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
+      return body as ProviderInfo;
+    },
+  });
+  const autoConfigureOwnership = useAutoConfigureDomainVerification();
+  const autoConfigured = useRef(false);
   const createRecord = useCreateDomainDnsRecord();
   const autoConfigureHostnames = useAutoConfigureCdnHostnames();
   const updateRecord = useUpdateDomainDnsRecord();
@@ -99,11 +119,26 @@ export default function DomainDnsPage() {
     (typeFilter === 'all' || record.type === typeFilter) &&
     (!filter || `${record.name} ${record.content} ${record.comment ?? ''}`.toLowerCase().includes(filter.toLowerCase()))
   ), [recordList, typeFilter, filter]);
-  const matchedZone = zones.data?.find(zone => zone.name.toLowerCase() === domain?.hostname.toLowerCase());
+  const matchedZone = recordsQuery.data?.zone;
 
   const reloadRecords = async () => {
     await queryClient.invalidateQueries({ queryKey: recordsQuery.queryKey });
   };
+
+  // Returning from Cloudflare authorization finishes the job in one step.
+  useEffect(() => {
+    if (autoConfigured.current) return;
+    if (!domain || domain.verificationStatus === 'verified') return;
+    if (!connection.data?.connected) return;
+    if (new URLSearchParams(window.location.search).get('cloudflare') !== 'connected') return;
+    autoConfigured.current = true;
+    autoConfigureOwnership.mutateAsync({ domainId })
+      .then(async () => {
+        await Promise.all([queryClient.invalidateQueries({ queryKey: ['domains'] }), recordsQuery.refetch()]);
+        toast({ title: 'DNS configured', description: 'AfuCloud wrote the verification record in your Cloudflare zone.' });
+      })
+      .catch(error => toast({ title: 'Could not configure DNS automatically', description: error instanceof Error ? error.message : 'Please try again', variant: 'destructive' }));
+  }, [domain?.id, domain?.verificationStatus, connection.data?.connected]);
   const configureCdnDns = async () => {
     if (!domain || cdnHostnames.length === 0) return;
     try {
@@ -200,8 +235,7 @@ export default function DomainDnsPage() {
     <PageHeader
       title={domain?.hostname ?? (domains.isLoading ? 'Loading domain…' : 'Domain DNS')}
       description="Manage DNS records for this domain."
-      docsSection="domains"
-      actions={<Button onClick={openCreate} disabled={!connection.data?.connected || !matchedZone} data-testid="add-dns-record"><Plus className="mr-2 h-4 w-4" />Add record</Button>}
+      actions={<Button onClick={openCreate} disabled={!matchedZone} data-testid="add-dns-record"><Plus className="mr-2 h-4 w-4" />Add record</Button>}
     />
 
     {domains.isLoading && <div className="h-24 animate-pulse rounded-xl border border-card-border bg-card" data-testid="domain-loading" />}
@@ -217,14 +251,11 @@ export default function DomainDnsPage() {
 
     {domain && <>
       <section className="grid gap-3 sm:grid-cols-2" aria-label="DNS configuration and propagation status">
-        <div className="rounded-xl border border-card-border bg-card p-4" data-testid="cloudflare-zone-status">
+        <div className="rounded-xl border border-card-border bg-card p-4" data-testid="dns-zone-status">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Cloud className="h-4 w-4 text-primary" />DNS configuration</div>
-          {connection.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking connection…</p>
-            : !connection.data?.connected ? <div className="mt-3"><Badge good={false}>Not connected</Badge><p className="mt-2 text-xs text-muted-foreground">Connect Cloudflare from the <Link href="/domains" className="text-primary underline">domains page</Link> to manage records.</p></div>
-            : zones.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking available zones…</p>
-            : zones.isError ? <div className="mt-3 flex items-center gap-2 text-sm text-destructive">Zone lookup failed<button className="underline" onClick={() => zones.refetch()}>Retry</button></div>
-            : matchedZone ? <div className="mt-3 flex items-center justify-between"><div><Badge good={matchedZone.status === 'active'}>{matchedZone.status}</Badge><p className="mt-2 font-mono text-sm">{matchedZone.name}</p></div><span className="text-xs text-muted-foreground">Authoritative zone</span></div>
-            : <div className="mt-3"><Badge good={false}>Zone unavailable</Badge><p className="mt-2 text-xs text-muted-foreground">No accessible DNS zone exactly matches this registered domain. Check the connection or zone access.</p></div>}
+          {provider.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking where this domain's DNS lives…</p>
+            : matchedZone ? <div className="mt-3 flex items-center justify-between"><div><Badge good={matchedZone.status === 'active'}>{matchedZone.status}</Badge><p className="mt-2 font-mono text-sm">{matchedZone.name}</p></div><span className="text-xs text-muted-foreground">{provider.data?.provider === 'afucloud' ? 'Managed by AfuCloud' : 'Authoritative zone'}</span></div>
+            : <div className="mt-3"><Badge good={false}>{provider.data?.providerName ?? 'Not managed by AfuCloud'}</Badge><p className="mt-2 text-xs text-muted-foreground">{provider.data?.provider === 'cloudflare' ? 'Connect Cloudflare from the domains page to manage these records here.' : "This domain's DNS is managed at your provider, so records are changed there."}</p></div>}
         </div>
         <div className="rounded-xl border border-card-border bg-card p-4" data-testid="public-dns-status">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Globe2 className="h-4 w-4 text-primary" />Public DNS propagation</div>
@@ -233,16 +264,16 @@ export default function DomainDnsPage() {
         </div>
       </section>
 
-      {!connection.isLoading && connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && !matchedZone &&
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100" data-testid="zone-missing-notice">DNS management is unavailable because no accessible DNS zone matches <strong>{domain.hostname}</strong>.</div>}
+      {!recordsQuery.isLoading && !recordsQuery.isError && !matchedZone &&
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100" data-testid="zone-missing-notice">AfuCloud does not hold a DNS zone for <strong>{domain.hostname}</strong>. Add the record at {provider.data?.providerName ?? 'your DNS provider'}, then check the status from the domain page.</div>}
 
       <section className="overflow-hidden rounded-xl border border-card-border bg-card">
         <div className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div><h2 className="font-semibold">DNS records</h2><p className="mt-0.5 text-xs text-muted-foreground">{recordsQuery.data?.total ?? 0} records · changes are written to your DNS account</p>
+          <div><h2 className="font-semibold">DNS records</h2><p className="mt-0.5 text-xs text-muted-foreground">{recordsQuery.data?.total ?? 0} records · changes are written to the zone that holds this domain</p>
             {cdnHostnames.length > 0 && <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">Configure missing DNS-only CNAMEs for {cdnHostnames.length} CDN hostname{cdnHostnames.length === 1 ? '' : 's'} in one action. They point to <code>{cdnHostnames[0].dnsRecord.value}</code>; conflicting records are left untouched, and TLS setup is separate.</p>}
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            {cdnHostnames.length > 0 && <Button variant="outline" onClick={configureCdnDns} disabled={!connection.data?.connected || !matchedZone || domain?.verificationStatus !== 'verified' || autoConfigureHostnames.isPending} data-testid="configure-cdn-hostnames">
+            {cdnHostnames.length > 0 && <Button variant="outline" onClick={configureCdnDns} disabled={!matchedZone || domain?.verificationStatus !== 'verified' || autoConfigureHostnames.isPending} data-testid="configure-cdn-hostnames">
               <Cloud className="mr-2 h-4 w-4" />{autoConfigureHostnames.isPending ? 'Configuring…' : 'Configure CDN hostnames'}
             </Button>}
             <div className="flex min-w-0 gap-2">
@@ -254,24 +285,19 @@ export default function DomainDnsPage() {
             </div>
           </div>
         </div>
-        {!connection.isLoading && !connection.data?.connected && <div className="p-10 text-center" data-testid="dns-disconnected">
-          <Cloud className="mx-auto h-8 w-8 text-muted-foreground/50" /><h3 className="mt-3 font-semibold">Connect Cloudflare to view DNS</h3>
-          <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">AfuCloud only reads and changes records in zones authorized by your Cloudflare account.</p>
-          <Link href="/domains" className="mt-4 inline-flex text-sm font-semibold text-primary">Connect Cloudflare</Link>
-        </div>}
-        {connection.data?.connected && recordsQuery.isLoading && <div className="space-y-3 p-5" data-testid="dns-records-loading">{[1, 2, 3].map(index => <div key={index} className="h-16 animate-pulse rounded-lg bg-muted" />)}</div>}
-        {connection.data?.connected && recordsQuery.isError && <div className="p-10 text-center" data-testid="dns-records-error">
+        {recordsQuery.isLoading && <div className="space-y-3 p-5" data-testid="dns-records-loading">{[1, 2, 3].map(index => <div key={index} className="h-16 animate-pulse rounded-lg bg-muted" />)}</div>}
+        {recordsQuery.isError && <div className="p-10 text-center" data-testid="dns-records-error">
           <CircleAlert className="mx-auto h-8 w-8 text-destructive" /><h3 className="mt-3 font-semibold">Records could not be loaded</h3>
-          <p className="mt-1 text-sm text-muted-foreground">AfuCloud could not load the DNS records for this domain.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{recordsQuery.error instanceof Error ? recordsQuery.error.message : 'AfuCloud could not load the DNS records for this domain.'}</p>
           <Button className="mt-4" variant="outline" onClick={() => recordsQuery.refetch()}>Retry records</Button>
         </div>}
-        {connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && recordList.length === 0 && <div className="p-10 text-center" data-testid="dns-records-empty">
+        {!recordsQuery.isLoading && !recordsQuery.isError && recordList.length === 0 && <div className="p-10 text-center" data-testid="dns-records-empty">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary"><ShieldCheck className="h-5 w-5" /></div>
           <h3 className="mt-3 font-semibold">No DNS records yet</h3><p className="mt-1 text-sm text-muted-foreground">Add a record to start configuring this DNS zone.</p>
           <Button className="mt-4" onClick={openCreate} disabled={!matchedZone}><Plus className="mr-2 h-4 w-4" />Add first record</Button>
         </div>}
-        {connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && recordList.length > 0 && filtered.length === 0 && <div className="p-10 text-center text-sm text-muted-foreground" data-testid="dns-records-no-matches">No records match these filters. <button className="text-primary underline" onClick={() => { setFilter(''); setTypeFilter('all'); }}>Clear filters</button></div>}
-        {connection.data?.connected && !recordsQuery.isLoading && !recordsQuery.isError && filtered.length > 0 && <div className="divide-y divide-border" data-testid="dns-record-list">
+        {!recordsQuery.isLoading && !recordsQuery.isError && recordList.length > 0 && filtered.length === 0 && <div className="p-10 text-center text-sm text-muted-foreground" data-testid="dns-records-no-matches">No records match these filters. <button className="text-primary underline" onClick={() => { setFilter(''); setTypeFilter('all'); }}>Clear filters</button></div>}
+        {!recordsQuery.isLoading && !recordsQuery.isError && filtered.length > 0 && <div className="divide-y divide-border" data-testid="dns-record-list">
           {filtered.map(record => {
             const check = verification[record.id];
             return <article key={record.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(130px,0.85fr)_minmax(0,2fr)_auto] sm:items-center sm:px-5" data-testid={`dns-record-${record.id}`}>
@@ -299,7 +325,7 @@ export default function DomainDnsPage() {
           })}
         </div>}
       </section>
-      <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Records shown here are configured in your DNS account. A record can be configured successfully and still not yet be returned by public DNS resolvers.</p>
+      <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />Records shown here are configured in the zone that holds this domain. A record can be configured successfully and still not yet be returned by public DNS resolvers.</p>
     </>}
 
     <Dialog open={editorOpen} onOpenChange={setEditorOpen}>

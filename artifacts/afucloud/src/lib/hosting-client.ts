@@ -24,8 +24,8 @@ export const statusStyles: Record<string, string> = {
   running: 'border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400',
   queued: 'border-transparent bg-muted text-muted-foreground',
   canceled: 'border-transparent bg-muted text-muted-foreground',
-  failed: 'border-transparent bg-destructive/15 text-destructive',
-  failure: 'border-transparent bg-destructive/15 text-destructive',
+  failed: 'border-transparent bg-[#FF3B30]/15 text-[#FF8A82]',
+  failure: 'border-transparent bg-[#FF3B30]/15 text-[#FF8A82]',
 };
 
 const statusLabels: Record<string, string> = {
@@ -58,6 +58,11 @@ export function platformSiteUrl(providerProjectName: string): string {
   const name = providerProjectName.trim().toLowerCase();
   const label = name.replace(/^afu-/, '') || name;
   return `https://preview-${label}.${AFUCLOUD_SITE_DOMAIN}`;
+}
+
+/** Public hostname of a site, e.g. `preview-afunews.afuchat.com`. */
+export function siteHostFor(providerProjectName: string): string {
+  return platformSiteUrl(providerProjectName).replace(/^https?:\/\//, '');
 }
 
 export function siteUrlFor(providerProjectName: string | null | undefined, hasReadyDeployment: boolean): string | null {

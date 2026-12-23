@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { AppProps } from 'next/app';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from 'next-themes';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from '@/components/ui/toaster';
 import { setBaseUrl } from '@workspace/api-client-react';
 import { clearLegacyAuthTokens } from '@/lib/auth-session';
+import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { SeoHead } from '@/components/seo-head';
 import '@/index.css';
 
@@ -14,19 +15,41 @@ const configuredApiBase =
 setBaseUrl(process.env.NODE_ENV === 'production' ? configuredApiBase : null);
 if (typeof window !== 'undefined') clearLegacyAuthTokens();
 
-export default function AfuCloudApp({ Component, pageProps }: AppProps) {
-  const [queryClient] = useState(() => new QueryClient({
+/**
+ * Everything the dashboard shows stays live: each query polls on the house
+ * interval, and any action that succeeds invalidates the whole cache so its
+ * effect appears on every open screen at once instead of after a reload.
+ */
+function createDashboardQueryClient(): QueryClient {
+  let client: QueryClient;
+  const mutationCache = new MutationCache({
+    onSuccess: () => {
+      void client.invalidateQueries();
+    },
+  });
+  client = new QueryClient({
+    mutationCache,
     defaultOptions: {
       queries: {
         retry: 1,
-        staleTime: 30_000,
+        staleTime: 0,
+        refetchOnMount: 'always',
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
+        refetchInterval: LIVE_REFETCH_MS,
+        refetchIntervalInBackground: false,
       },
     },
-  }));
+  });
+  return client;
+}
+
+export default function AfuCloudApp({ Component, pageProps }: AppProps) {
+  const [queryClient] = useState(createDashboardQueryClient);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+      <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
         <TooltipProvider>
           <SeoHead siteUrl={(pageProps as { siteUrl?: string | null }).siteUrl} />
           <Component {...pageProps} />

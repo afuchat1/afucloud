@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { apiKeysTable, db, personalTokensTable, projectsTable, refreshTokensTable } from "@workspace/db";
+import { apiKeysTable, apiRequestsTable, db, personalTokensTable, projectsTable, refreshTokensTable } from "@workspace/db";
 import { hashToken, verifyAccessToken } from "../lib/auth";
 
 export const DASHBOARD_ACCESS_COOKIE = "afucloud_dashboard_access";
@@ -100,6 +100,18 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       req.projectId = apiKey.projectId;
       req.scopes = apiKey.scopes ?? [];
       await db.update(apiKeysTable).set({ lastUsedAt: new Date() }).where(eq(apiKeysTable.id, apiKey.id));
+      // Count the request for the dashboard once the response is known. The
+      // write is best-effort and never blocks or fails the request.
+      res.on("finish", () => {
+        void db.insert(apiRequestsTable).values({
+          userId: apiKey.userId,
+          projectId: apiKey.projectId,
+          apiKeyId: apiKey.id,
+          method: req.method,
+          path: req.originalUrl.split("?")[0],
+          status: res.statusCode,
+        }).catch(() => {});
+      });
       next();
       return;
     } catch {

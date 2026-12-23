@@ -8,7 +8,8 @@ export type EmailTemplateKey =
   | "domain_registration_refunded"
   | "domain_expiry_reminder"
   | "domain_expired"
-  | "new_login_ip";
+  | "new_login_ip"
+  | "password_reset";
 
 export interface EmailOutboxMessage {
   id: string;
@@ -153,6 +154,25 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
         action: { label: "Review domain details", url: `${SITE_URL}/domains` },
       };
     }
+    case "password_reset": {
+      // Only AfuCloud's own reset page is ever linked, so a tampered payload
+      // cannot turn this email into an open redirect.
+      const candidate = typeof payload.resetUrl === "string" ? payload.resetUrl : "";
+      const resetUrl = candidate.startsWith(`${SITE_URL}/reset-password?`)
+        ? candidate
+        : `${SITE_URL}/forgot-password`;
+      return {
+        subject: "Reset your AfuCloud password",
+        preheader: "Use this link to choose a new AfuCloud password.",
+        title: "Reset your password",
+        paragraphs: [
+          `Hi ${name}, we received a request to reset the password for your AfuCloud account.`,
+          "This link can be used once and expires in 60 minutes.",
+          "If you did not ask for this, you can ignore this email — your password stays the same.",
+        ],
+        action: { label: "Choose a new password", url: resetUrl },
+      };
+    }
     case "new_login_ip": {
       const ip = escapeHtml(cleanText(payload.ip, "an unknown address", 45));
       const device = escapeHtml(cleanText(payload.userAgent, "an unrecognised device", 180));
@@ -161,16 +181,15 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
       const details = [
         location ? `Location: ${escapeHtml(location)}` : null,
         `Device: ${device}`,
+        `Address: ${ip}`,
         `Time: ${when}`,
       ].filter(Boolean).join(" · ");
       return {
-        subject: "New sign-in to your AfuCloud account",
-        preheader: location
-          ? `AfuCloud saw a sign-in from a new IP address near ${escapeHtml(location)}.`
-          : "AfuCloud saw a sign-in from a new IP address.",
-        title: "New sign-in to AfuCloud",
+        subject: "New device signed in to your AfuCloud account",
+        preheader: "AfuCloud saw a sign-in from a device it has not seen on your account before.",
+        title: "New device signed in",
         paragraphs: [
-          `Your AfuCloud account was signed in to from a new IP address: ${ip}.`,
+          `Your AfuCloud account was signed in to from a device we have not seen before${location ? `, near ${escapeHtml(location)}` : ""}.`,
           `${details}.`,
           "If this was you, no action is needed. If it was not, change your password in Account settings right away.",
         ],
