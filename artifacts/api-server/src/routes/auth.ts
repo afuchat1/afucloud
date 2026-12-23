@@ -21,6 +21,7 @@ import {
 } from "../middlewares/requireAuth";
 import { logger } from "../lib/logger";
 import { getTurnstileSiteKey, verifyTurnstileToken } from "../lib/turnstile";
+import { generatePlatformUsername, normalizeUsername, usernameError } from "../lib/username";
 import crypto from "crypto";
 
 const router: IRouter = Router();
@@ -211,6 +212,41 @@ async function requireHumanVerification(
   return false;
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  const cause = error instanceof Error && "cause" in error ? (error as Error & { cause?: unknown }).cause : undefined;
+  const code = (error as { code?: unknown })?.code ?? (cause as { code?: unknown })?.code;
+  return code === "23505";
+}
+
+/**
+ * Issues the AfuCloud identifier to an account created on the AfuCloud
+ * dashboard, and only while it has no username. It runs at registration alone:
+ * a login never assigns or changes a handle, so one a person set (or that
+ * another Afu product set for them) always stands. A collision on the random
+ * number draws another one.
+ */
+async function assignPlatformUsername(userId: string): Promise<string | null> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      const [assigned] = await db.update(profilesTable)
+        .set({ username: generatePlatformUsername() })
+        .where(and(eq(profilesTable.userId, userId), isNull(profilesTable.username)))
+        .returning({ username: profilesTable.username });
+      if (assigned) return assigned.username;
+    } catch (error) {
+      if (isUniqueViolation(error)) continue;
+      throw error;
+    }
+    // The profile already owns a username (set concurrently); use that one.
+    const [current] = await db.select({ username: profilesTable.username })
+      .from(profilesTable)
+      .where(eq(profilesTable.userId, userId))
+      .limit(1);
+    return current?.username ?? null;
+  }
+  return null;
+}
+
 async function ensureAfuCloudProfile(authUser: typeof authUsersTable.$inferSelect) {
   const [existing] = await db.select().from(profilesTable).where(eq(profilesTable.userId, authUser.id)).limit(1);
   const email = authUser.email?.trim().toLowerCase();
@@ -305,6 +341,8 @@ function toApiUser(
     id: authUser.id,
     email: authUser.email ?? profile.email,
     name: profile.name ?? profile.fullName ?? authUser.email?.split("@")[0] ?? "User",
+    // The shared Afu handle: the same one in AfuChat and every other Afu product.
+    username: profile.username ?? null,
     avatar: profile.avatar ?? profile.avatarUrl,
     emailVerified: Boolean(authUser.emailConfirmedAt),
     createdAt: authUser.createdAt,
@@ -371,7 +409,11 @@ router.post("/v1/dashboard/session/register", rejectDeveloperCredential, require
     updatedAt: now,
     rawUserMetaData: { name },
   }).returning();
-  const user = await ensureAfuCloudProfile(authUser);
+  const profile = await ensureAfuCloudProfile(authUser);
+  // Registration on the AfuCloud dashboard is the only place an account is
+  // issued the AfuCloud identifier. Signing in never assigns or changes one.
+  const username = await assignPlatformUsername(authUser.id);
+  const user = username ? { ...profile, username } : profile;
   // A brand-new account's first address is recorded silently: the owner does not
   // need an alert about the sign-up they just made.
   try {
@@ -560,6 +602,20 @@ router.patch("/v1/dashboard/session/me/update", requireDashboardSession, async (
   const updates: Record<string, unknown> = {};
   if (body.name != null) updates.name = body.name;
   if (body.avatar !== undefined) updates.avatar = body.avatar;
+  if (body.username !== undefined) {
+    const username = normalizeUsername(body.username);
+    if (!username) { res.status(400).json({ error: "Enter a username." }); return; }
+    // The current handle is accepted unchanged, including a platform-issued one.
+    const [current] = await db.select({ username: profilesTable.username })
+      .from(profilesTable)
+      .where(eq(profilesTable.userId, req.userId!))
+      .limit(1);
+    if (username !== current?.username) {
+      const invalid = usernameError(username);
+      if (invalid) { res.status(400).json({ error: invalid }); return; }
+      updates.username = username;
+    }
+  }
   // Legal contact details used as the domain registrant.
   for (const field of ["phone", "company"] as const) {
     const value = body[field];
@@ -585,7 +641,16 @@ router.patch("/v1/dashboard/session/me/update", requireDashboardSession, async (
     }
   }
   if (Object.keys(updates).length === 0) { res.status(400).json({ error: "Nothing to update" }); return; }
-  const [profile] = await db.update(profilesTable).set(updates).where(eq(profilesTable.userId, req.userId!)).returning();
+  let profile: typeof profilesTable.$inferSelect | undefined;
+  try {
+    [profile] = await db.update(profilesTable).set(updates).where(eq(profilesTable.userId, req.userId!)).returning();
+  } catch (error) {
+    if (updates.username && isUniqueViolation(error)) {
+      res.status(409).json({ error: "That username is already taken." });
+      return;
+    }
+    throw error;
+  }
   const [authUser] = await db.select().from(authUsersTable).where(eq(authUsersTable.id, req.userId!)).limit(1);
   if (!profile || !authUser) { res.status(404).json({ error: "User not found" }); return; }
   res.json(toApiUser(authUser, profile));

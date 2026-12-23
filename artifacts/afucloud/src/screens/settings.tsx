@@ -253,7 +253,7 @@ export default function SettingsPage() {
     checkoutMutation.mutate(offerPlanKey);
   };
   const updateMutation = useMutation({
-    mutationFn: (data: { name: string }) => dashboardSessionRequest<DashboardUser>('me/update', {
+    mutationFn: (data: { name: string; username: string }) => dashboardSessionRequest<DashboardUser>('me/update', {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
@@ -282,11 +282,13 @@ export default function SettingsPage() {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
 
   // Pre-fill when data loads
   if (user && name === '' && email === '') {
     setName(user.name || '');
     setEmail(user.email || '');
+    setUsername(user.username || '');
   }
 
   // Password change state
@@ -297,7 +299,7 @@ export default function SettingsPage() {
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    updateMutation.mutate({ name });
+    updateMutation.mutate({ name, username });
   };
 
   const handleLogout = () => {
@@ -575,6 +577,22 @@ export default function SettingsPage() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="username">Username</Label>
+                <Input
+                  id="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.toLowerCase())}
+                  disabled={isLoading}
+                  placeholder="your_username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Your Afu handle, the same in AfuChat and every other Afu product. New accounts start with a cloud_user_ identifier.
+                </p>
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
                 <Input id="email" value={email} disabled type="email" className="opacity-60 cursor-not-allowed" />
                 <p className="text-xs text-muted-foreground">Email cannot be changed at this time.</p>
@@ -719,6 +737,9 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <p className="text-sm font-medium text-foreground">{user?.name || '—'}</p>
+                  {user?.username ? (
+                    <p className="text-xs font-medium text-primary">@{user.username}</p>
+                  ) : null}
                   <p className="text-xs text-muted-foreground">{user?.email || '—'}</p>
                 </div>
               </div>

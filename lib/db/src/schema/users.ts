@@ -1,4 +1,5 @@
-import { boolean, bigint, integer, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, bigint, integer, pgSchema, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { authUsersTable } from "./auth-users";
@@ -28,6 +29,11 @@ export const profilesTable = accountsSchema.table("profiles", {
   suspended: boolean("suspended").notNull().default(false),
   name: text("name"),
   avatar: text("avatar"),
+  // The shared Afu handle, unique across every Afu product. A handle created
+  // automatically carries the prefix of the platform that signed the account up
+  // (cloud_user_011 for AfuCloud). Uniqueness is case-insensitive, so it is a
+  // functional index rather than a plain unique column.
+  username: text("username"),
   coins: integer("coins").default(0),
   referralCode: text("referral_code"),
   referralCount: integer("referral_count").default(0),
@@ -42,7 +48,9 @@ export const profilesTable = accountsSchema.table("profiles", {
   addressCountry: text("address_country"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
-});
+}, (table) => [
+  uniqueIndex("profiles_username_lower_unique").on(sql`lower(${table.username})`),
+]);
 
 export const insertProfileSchema = createInsertSchema(profilesTable).omit({
   id: true,

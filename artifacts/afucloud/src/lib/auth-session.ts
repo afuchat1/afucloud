@@ -4,6 +4,8 @@ export interface DashboardUser {
   id: string;
   email: string;
   name: string;
+  /** The shared Afu handle, e.g. cloud_user_011, used by every Afu product. */
+  username?: string | null;
   avatar?: string | null;
   emailVerified: boolean;
   createdAt: string;

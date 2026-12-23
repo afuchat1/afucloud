@@ -21,6 +21,7 @@ import {
   hashToken,
   refreshTokenExpiresAt,
 } from "../lib/auth";
+import { generatePlatformUsername, normalizeUsername, usernameError } from "../lib/username";
 import {
   DASHBOARD_ACCESS_COOKIE,
   DASHBOARD_CSRF_COOKIE,
@@ -223,6 +224,7 @@ function responseUser(user: {
   email: string;
   name: string;
   avatar: string | null;
+  username?: string | null;
   email_verified: boolean;
   created_at: string;
   phone?: string | null;
@@ -237,6 +239,8 @@ function responseUser(user: {
     id: user.user_id,
     email: user.email,
     name: user.name,
+    // The shared Afu handle: the same one in AfuChat and every other Afu product.
+    username: user.username ?? null,
     avatar: user.avatar,
     emailVerified: user.email_verified,
     createdAt: user.created_at,
@@ -290,6 +294,25 @@ function getAuthName(email: string, metadata: unknown): string {
   const values = metadata && typeof metadata === "object" ? metadata as Record<string, unknown> : {};
   const name = values.name ?? values.full_name ?? values.display_name;
   return typeof name === "string" && name.trim() ? name.trim() : email.split("@")[0];
+}
+
+/**
+ * Issues the AfuCloud identifier to an account created on the AfuCloud
+ * dashboard, and only while it has no username. It runs at registration alone:
+ * a login never assigns or changes a handle, so one a person set (or that
+ * another Afu product set for them) always stands. A collision on the random
+ * number draws another one.
+ */
+async function assignPlatformUsername(
+  db: ReturnType<typeof createDbClient>,
+  userId: string,
+): Promise<string | null> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const result = await db.assignUsernameIfMissing(userId, generatePlatformUsername());
+    if (result.row?.username) return result.row.username as string;
+    if (!result.conflict) return null;
+  }
+  return null;
 }
 
 async function ensureAfuCloudProfile(
@@ -406,7 +429,11 @@ auth.post("/register", rejectDeveloperCredential, requireCsrf, async (c) => {
   const confirmationRequired = !authUser.email_confirmed_at;
   let user;
   try {
-    user = await ensureAfuCloudProfile(db, authUser);
+    const profile = await ensureAfuCloudProfile(db, authUser);
+    // Registration on the AfuCloud dashboard is the only place an account is
+    // issued the AfuCloud identifier. Signing in never assigns or changes one.
+    const username = await assignPlatformUsername(db, authUser.id);
+    user = username ? { ...profile, username } : profile;
   } catch {
     console.error("[AfuCloud Auth] shared profile setup deferred after signup");
     if (confirmationRequired) return c.json({ confirmationRequired: true, email }, 202);
@@ -770,13 +797,32 @@ auth.get("/me", requireDashboardSession, async (c) => {
 
 auth.patch("/me/update", requireDashboardSession, async (c) => {
   const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+  const db = createDbClient(c.env);
   const updates: Record<string, unknown> = { ...profileContactUpdates(body) };
   if (body.name != null) updates.name = body.name;
   if (body.avatar !== undefined) updates.avatar = body.avatar;
+  if (body.username !== undefined) {
+    const username = normalizeUsername(body.username);
+    if (!username) return c.json({ error: "Enter a username." }, 400);
+    // The current handle is accepted unchanged, including a platform-issued one.
+    const current = await db.getUserById(c.get("userId"));
+    if (!current) return c.json({ error: "User not found" }, 404);
+    if (username !== current.username) {
+      const invalid = usernameError(username);
+      if (invalid) return c.json({ error: invalid }, 400);
+      updates.username = username;
+    }
+  }
   if (Object.keys(updates).length === 0) return c.json({ error: "Nothing to update" }, 400);
-  const db = createDbClient(c.env);
-  const user = await db.updateUser(c.get("userId"), updates);
-  return c.json(responseUser(user));
+  try {
+    const user = await db.updateUser(c.get("userId"), updates);
+    return c.json(responseUser(user));
+  } catch (error) {
+    if (updates.username && error instanceof Error && error.message.includes("HTTP 409")) {
+      return c.json({ error: "That username is already taken." }, 409);
+    }
+    throw error;
+  }
 });
 
 auth.patch("/me/password", requireDashboardSession, async (c) => {
