@@ -155,6 +155,26 @@ export function createDbClient(env: Env) {
       return { row: rows[0] ?? null };
     },
 
+    /**
+     * AfuChat shows the handle on its own profile row, which its signup trigger
+     * fills with `user_` plus the first characters of the account id. Replacing
+     * that generated handle with the shared identifier makes the same name show
+     * in AfuChat; a handle the person already chose never matches and is left
+     * alone.
+     */
+    async assignPublicHandle(id: string, handle: string) {
+      const generated = `user_${id.slice(0, 8)}`;
+      const r = await request(
+        `/profiles?id=eq.${encodeURIComponent(id)}&handle=eq.${encodeURIComponent(generated)}`,
+        "PATCH",
+        { handle },
+        undefined,
+        "public",
+      );
+      if (!r.ok && r.status !== 409) throw new Error(`AfuChat profile handle update failed: HTTP ${r.status}`);
+      return r.ok;
+    },
+
     // ── Refresh Tokens ──────────────────────────────────────────────────────
     async getRefreshToken(tokenHash: string) {
       const r = await request(`/refresh_tokens?token_hash=eq.${encodeURIComponent(tokenHash)}&limit=1`);

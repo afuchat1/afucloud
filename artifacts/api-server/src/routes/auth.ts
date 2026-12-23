@@ -228,21 +228,35 @@ function isUniqueViolation(error: unknown): boolean {
 async function assignPlatformUsername(userId: string): Promise<string | null> {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     try {
-      const [assigned] = await db.update(profilesTable)
-        .set({ username: generatePlatformUsername() })
-        .where(and(eq(profilesTable.userId, userId), isNull(profilesTable.username)))
-        .returning({ username: profilesTable.username });
-      if (assigned) return assigned.username;
+      return await db.transaction(async (tx) => {
+        const [assigned] = await tx.update(profilesTable)
+          .set({ username: generatePlatformUsername() })
+          .where(and(eq(profilesTable.userId, userId), isNull(profilesTable.username)))
+          .returning({ username: profilesTable.username });
+        if (!assigned) {
+          // The profile already owns a username (set concurrently); use that one.
+          const [current] = await tx.select({ username: profilesTable.username })
+            .from(profilesTable)
+            .where(eq(profilesTable.userId, userId))
+            .limit(1);
+          return current?.username ?? null;
+        }
+        // AfuChat shows the handle on its own profile row, which its signup
+        // trigger fills with `user_` plus the first characters of the account
+        // id. The identifier replaces that generated handle so the same name
+        // shows in AfuChat and everywhere else; a handle the person already
+        // chose is left alone.
+        await tx.execute(sql`
+          UPDATE public.profiles
+          SET handle = ${assigned.username}
+          WHERE id = ${userId} AND handle = 'user_' || left(id::text, 8)
+        `);
+        return assigned.username;
+      });
     } catch (error) {
       if (isUniqueViolation(error)) continue;
       throw error;
     }
-    // The profile already owns a username (set concurrently); use that one.
-    const [current] = await db.select({ username: profilesTable.username })
-      .from(profilesTable)
-      .where(eq(profilesTable.userId, userId))
-      .limit(1);
-    return current?.username ?? null;
   }
   return null;
 }
