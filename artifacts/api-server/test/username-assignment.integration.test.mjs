@@ -157,6 +157,11 @@ describe("cloud_user identifier assignment", { skip: SKIP }, () => {
     const { status, body } = await client.register(uniqueEmail("signup"));
     assert.equal(status, 201);
     assert.match(String(body.user.username), /^cloud_user_\d{3,6}$/);
+
+    // AfuChat lists the handle on its own profile row, so the identifier has to
+    // be there too — that is the name people see in AfuChat.
+    const afuChat = await database.query("SELECT handle FROM public.profiles WHERE id = $1", [body.user.id]);
+    assert.equal(afuChat.rows[0]?.handle, body.user.username);
   });
 
   test("signing in again keeps the issued identifier", async () => {

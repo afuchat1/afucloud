@@ -309,7 +309,17 @@ async function assignPlatformUsername(
 ): Promise<string | null> {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const result = await db.assignUsernameIfMissing(userId, generatePlatformUsername());
-    if (result.row?.username) return result.row.username as string;
+    if (result.row?.username) {
+      // AfuChat keeps its own profile row per account and shows that row's
+      // handle, so the identifier must replace the generated `user_<id>` handle
+      // there too. A handle the person already chose is never matched.
+      try {
+        await db.assignPublicHandle(userId, result.row.username as string);
+      } catch {
+        console.error("[AfuCloud Auth] AfuChat profile handle could not be updated");
+      }
+      return result.row.username as string;
+    }
     if (!result.conflict) return null;
   }
   return null;
