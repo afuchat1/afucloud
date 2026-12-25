@@ -113,8 +113,18 @@ export const requireAuth = createMiddleware<{
 
   const apiKey = await db.getApiKeyByHash(tokenHash);
   if (!apiKey) return c.json({ error: "Invalid or expired token" }, 401);
-  const ownerId = await db.getProjectOwnerId(apiKey.project_id);
-  if (!ownerId) return c.json({ error: "The API key project no longer exists" }, 401);
+  const project = await db.getProjectAccess(apiKey.project_id);
+  if (!project?.user_id) return c.json({ error: "The API key project no longer exists" }, 401);
+  // A paused project answers nothing: the plan that allowed it lapsed, the
+  // account is over its allowance, or the owner paused it by hand.
+  if (project.paused_at) {
+    return c.json({
+      error: "This project is paused, so it does not answer API requests. Resume it from the dashboard to keep serving.",
+      projectPaused: true,
+      pauseReason: project.pause_reason ?? null,
+    }, 402);
+  }
+  const ownerId = project.user_id;
   c.set("userId", ownerId);
   c.set("email", "");
   c.set("authKind", "project_key");

@@ -326,6 +326,20 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as Array<{ user_id?: string }>;
       return rows[0]?.user_id ?? null;
     },
+    /** Owner plus pause state, so an API-key request can be refused when paused. */
+    async getProjectAccess(id: string) {
+      const r = await request(
+        `/projects?id=eq.${encodeURIComponent(id)}&select=user_id,paused_at,pause_reason&limit=1`,
+      );
+      const rows = await r.json() as Array<{ user_id?: string; paused_at?: string | null; pause_reason?: string | null }>;
+      return rows[0] ?? null;
+    },
+    /** Every project with its owner, for the daily plan sweep. */
+    async getProjectsForPlanSweep() {
+      return fetchAllRows<{ id: string; user_id: string; created_at: string | null; paused_at: string | null }>(
+        "/projects?select=id,user_id,created_at,paused_at&order=created_at.desc",
+      );
+    },
     async createProject(data: { name: string; slug: string; description?: string; user_id: string }) {
       const r = await request("/projects", "POST", data, { Prefer: "return=representation" });
       const rows = await r.json() as any[];

@@ -9,7 +9,7 @@
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
-    "test:integration": "node --experimental-strip-types --test test/username-assignment.integration.test.mjs"
+    "test:integration": "node --experimental-strip-types --test test/*.integration.test.mjs"
   },
   "dependencies": {
     "@afuchat1/engagera": "^0.3.1",

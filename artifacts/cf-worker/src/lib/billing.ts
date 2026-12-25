@@ -81,6 +81,20 @@ export function hasPaidAccess(status: unknown): boolean {
   return typeof status === "string" && PAID_ACCESS_STATUSES.has(status.toLowerCase());
 }
 
+/**
+ * True when a subscription the account used to pay for has lapsed. A checkout
+ * that was never finished is not an expired plan: that account is simply on the
+ * free plan.
+ */
+export function planHasExpired(subscription: any | null): boolean {
+  if (!subscription) return false;
+  const status = String(subscription.status ?? "").toLowerCase();
+  if (status === "pending_payment" || status === "creating_checkout") return false;
+  if (!hasPaidAccess(status)) return true;
+  const periodEnd = subscription.current_period_end ? Date.parse(subscription.current_period_end) : NaN;
+  return Number.isFinite(periodEnd) && periodEnd <= Date.now();
+}
+
 function whopConfigured(env: Env): boolean {
   return Boolean(
     env.WHOP_API_KEY &&
