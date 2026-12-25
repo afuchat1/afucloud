@@ -425,11 +425,33 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
  * customer is offered. The deployment only becomes ready once the address
  * answers, so nobody is handed a link that does not load yet.
  */
+/**
+ * A freshly attached hostname needs a moment before it answers, so the first
+ * check after a build often finds the site still starting. Retrying here keeps
+ * the common case finishing seconds after the build instead of waiting for the
+ * scheduled pass, which runs every five minutes and not at all in local dev.
+ */
+const FINALIZE_RETRY_DELAYS_MS = [3_000, 6_000];
+
+async function verifyPreviewUntilSettled(
+  input: Parameters<typeof verifyPreview>[0],
+  retryDelaysMs: number[],
+): Promise<Awaited<ReturnType<typeof verifyPreview>>> {
+  let verdict = await verifyPreview(input);
+  for (const delay of retryDelaysMs) {
+    if (verdict !== "waiting") break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    verdict = await verifyPreview(input);
+  }
+  return verdict;
+}
+
 export async function finalizeRunnerDeployment(
   env: Env,
   db: DbClient,
   deploymentId: string,
   organizationId: string,
+  options: { retryDelaysMs?: number[] } = {},
 ): Promise<void> {
   const deployment = await db.getHostingDeployment(deploymentId, organizationId);
   if (!deployment || deployment.status !== "deploying") return;
@@ -467,12 +489,15 @@ export async function finalizeRunnerDeployment(
     // is assigned, so a failure here is retried by the next scheduled pass.
   }
 
-  const verdict = await verifyPreview({
-    deploymentUrl: deployment.deployment_url ?? null,
-    platformUrl,
-    isProduction: deployment.environment === "production",
-    readyAt: deploymentReadyAt({}, deployment),
-  });
+  const verdict = await verifyPreviewUntilSettled(
+    {
+      deploymentUrl: deployment.deployment_url ?? null,
+      platformUrl,
+      isProduction: deployment.environment === "production",
+      readyAt: deploymentReadyAt({}, deployment),
+    },
+    options.retryDelaysMs ?? FINALIZE_RETRY_DELAYS_MS,
+  );
   // A hostname needs a moment to answer after Cloudflare assigns it, so the
   // deployment stays in flight and is checked again.
   if (verdict === "waiting") return;
