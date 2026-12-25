@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
@@ -86,10 +86,19 @@ function firstYearDiscount(result: SearchResult) {
   return percent > 0 ? percent : null;
 }
 
+/**
+ * The most popular extensions AfuCloud sells, shown under the search bar so the
+ * person can see what is on offer without searching first.
+ */
+const POPULAR_EXTENSIONS = [
+  'com', 'net', 'org', 'io', 'co', 'dev', 'app', 'site', 'online', 'store',
+] as const;
+
 export default function DomainsPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [term, setTerm] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -137,9 +146,8 @@ export default function DomainsPage() {
     });
   }, [profileQuery.data]);
 
-  const search = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const query = term.trim();
+  const runSearch = async (rawQuery: string) => {
+    const query = rawQuery.trim();
     if (!query) return;
     setBusy(true);
     setError('');
@@ -156,6 +164,24 @@ export default function DomainsPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const search = (event: React.FormEvent) => {
+    event.preventDefault();
+    void runSearch(term);
+  };
+
+  // The extension chips double as a shortcut: a typed name is searched with that
+  // extension straight away, otherwise the field is just focused to start typing.
+  const pickExtension = (extension: string) => {
+    const keyword = term.trim().toLowerCase().replace(/\.[a-z0-9-]+$/, '');
+    if (!keyword) {
+      searchInputRef.current?.focus();
+      return;
+    }
+    const next = `${keyword}.${extension}`;
+    setTerm(next);
+    void runSearch(next);
   };
 
   const inCart = (domainName: string) => cart.some(item => item.domainName === domainName);
@@ -323,6 +349,7 @@ export default function DomainsPage() {
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-0">
           <Search className="h-5 w-5 shrink-0 text-muted-foreground" />
           <Input
+            ref={searchInputRef}
             value={term}
             onChange={event => setTerm(event.target.value)}
             placeholder="Search for a domain name…"
@@ -342,6 +369,25 @@ export default function DomainsPage() {
           Search
         </Button>
       </form>
+
+      <div
+        className="-mt-3 flex flex-wrap items-center gap-2"
+        data-testid="list-popular-extensions"
+      >
+        <span className="text-xs font-medium text-muted-foreground">Extensions we offer</span>
+        {POPULAR_EXTENSIONS.map(extension => (
+          <button
+            key={extension}
+            type="button"
+            onClick={() => pickExtension(extension)}
+            disabled={busy}
+            data-testid={`button-extension-${extension}`}
+            className="inline-flex h-8 items-center rounded-full border border-border bg-card px-3 text-xs font-semibold text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+          >
+            .{extension}
+          </button>
+        ))}
+      </div>
 
       {error && (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
