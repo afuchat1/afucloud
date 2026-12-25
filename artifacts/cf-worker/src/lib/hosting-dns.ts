@@ -1,6 +1,14 @@
 import { buildDnsRecordPayload, cloudflareApi } from "@workspace/cloudflare-integration";
 import { AFUCLOUD_SITE_DOMAIN, platformSiteHostname } from "@workspace/hosting-core";
 import { addPagesDomain, listPagesDomains } from "./cloudflare-pages";
+import {
+  hasApexWwwRedirect,
+  REDIRECT_PHASE,
+  type RedirectRule,
+  type RedirectRuleset,
+  withApexWwwRedirect,
+  withoutApexWwwRedirect,
+} from "./hosting-redirect-rules";
 
 export interface HostingDnsOutcome {
   configured: boolean;
@@ -20,6 +28,8 @@ interface DnsRecordRow {
   type: string;
   content: string;
 }
+
+
 
 function domainSuffixes(hostname: string): string[] {
   const labels = hostname.toLowerCase().replace(/\.$/, "").split(".");
@@ -242,4 +252,64 @@ export async function pointHostingDomainAtSite(
     configured: true,
     message: `AfuCloud connected ${hostname} automatically. A secure certificate is issued once DNS resolves.`,
   };
+}
+
+async function redirectRules(accessToken: string, zoneId: string): Promise<RedirectRule[]> {
+  try {
+    const result = await cloudflareApi<RedirectRuleset>(
+      accessToken,
+      `zones/${zoneId}/rulesets/phases/${REDIRECT_PHASE}/entrypoint`,
+    );
+    return result.result?.rules ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Sends visitors of a root domain to its www host, so the site has one address
+ * instead of two. Only the zone holding the domain can carry the rule; a domain
+ * living elsewhere gets the manual instruction instead.
+ */
+export async function forwardApexToWww(accessToken: string, hostname: string): Promise<HostingDnsOutcome> {
+  const manual = `Add a redirect from ${hostname} to www.${hostname} at your DNS provider.`;
+  let zone: DnsZone | null;
+  try {
+    zone = await findZone(accessToken, hostname);
+  } catch {
+    return { configured: false, message: manual };
+  }
+  if (!zone) return { configured: false, message: manual };
+
+  try {
+    const rules = await redirectRules(accessToken, zone.id);
+    if (!hasApexWwwRedirect(rules, hostname)) {
+      await cloudflareApi(accessToken, `zones/${zone.id}/rulesets/phases/${REDIRECT_PHASE}/entrypoint`, {
+        method: "PUT",
+        body: JSON.stringify({ rules: withApexWwwRedirect(rules, hostname) }),
+      });
+    }
+    return { configured: true, message: `${hostname} forwards to www.${hostname}.` };
+  } catch {
+    return { configured: false, message: manual };
+  }
+}
+
+/** Drops the root-to-www redirect of a hostname, best effort, when it is removed. */
+export async function removeApexWwwRedirect(accessToken: string, hostname: string): Promise<void> {
+  try {
+    const zone = await findZone(accessToken, hostname);
+    if (!zone) return;
+    const rules = await redirectRules(accessToken, zone.id);
+    if (!hasApexWwwRedirect(rules, hostname)) return;
+    const remaining = withoutApexWwwRedirect(rules, hostname);
+    const path = `zones/${zone.id}/rulesets/phases/${REDIRECT_PHASE}/entrypoint`;
+    if (remaining.length) {
+      await cloudflareApi(accessToken, path, { method: "PUT", body: JSON.stringify({ rules: remaining }) });
+    } else {
+      await cloudflareApi(accessToken, path, { method: "DELETE" });
+    }
+  } catch {
+    // A leftover redirect is harmless once the domain no longer serves the site.
+  }
 }

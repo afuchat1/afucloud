@@ -5,9 +5,11 @@ import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
 import {
   ensurePlatformHostingTarget,
+  forwardApexToWww,
   hostingDnsRecord,
   isApexHostname,
   pointHostingDomainAtSite,
+  removeApexWwwRedirect,
   resolvePlatformAddresses,
   type HostingDnsRecord,
 } from "../lib/hosting-dns";
@@ -1449,9 +1451,18 @@ hosting.get("/projects/:projectId/domains", requireAuth, requireAccountAuth, asy
     const target = await hostingTargetForProject(db, c.env, organizationId, project);
     const addresses = await resolvePlatformAddresses(target);
     return c.json(await Promise.all(
-      domains.map(async domain =>
-        publicDomain(domain, await dnsForHostname(domain.hostname, target, addresses)),
-      ),
+      domains.map(async domain => {
+        const dns = await dnsForHostname(domain.hostname, target, addresses);
+        // A root domain carries its www host, so every record the site needs is
+        // shown and copied together instead of one value at a time.
+        const www = dns.apex
+          ? domains.find(item => item.hostname === `www.${domain.hostname}`) ?? null
+          : null;
+        return {
+          ...publicDomain(domain, dns),
+          www: www ? publicDomain(www, { apex: false, record: hostingDnsRecord(false, target, addresses) }) : null,
+        };
+      }),
     ));
   } catch {
     return c.json({ error: "Hosting domains could not be loaded." }, 502);
@@ -1506,17 +1517,25 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
     // Hosting and DNS are one product: when the domain lives in the connected
     // account, adding it here also points it at the site.
     const dns = await pointHostingDomainAtSite(token, hostname, target, { apex, addresses });
-    // A root domain and its www host belong together. Serving both by default
-    // stops one of them being left half-configured and dropping the site.
-    const www = apex
+    // A root domain and its www host belong together by default, so the root
+    // forwards to www instead of one of them being left half-configured. The
+    // choice is explicit: skipping it keeps www free for another site.
+    const forwardWww = apex && input?.forwardWww !== false;
+    const www = forwardWww
       ? await attachWwwHostname(db, token, project, organizationId, userId, hostname, target, addresses)
       : null;
+    const wwwRedirect = forwardWww
+      ? www
+        ? await forwardApexToWww(token, hostname)
+        : null
+      : { configured: false, message: `www.${hostname} was left free for another site.` };
     return c.json({
       ...publicDomain(domain, { apex, record: hostingDnsRecord(apex, target, addresses) }),
       dns,
       www: www
         ? publicDomain(www, { apex: false, record: hostingDnsRecord(false, target, addresses) })
         : null,
+      wwwRedirect,
     }, 201);
   } catch (error) {
     const result = requestError(error);
@@ -1573,6 +1592,9 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
     const token = cloudflareTokenForProject(c.env);
     await deletePagesDomain(token, project.provider_account_id, project.provider_project_name, domain.hostname);
     await db.deleteHostingDomain(domain.id, organizationId);
+    // A removed root domain must not keep forwarding to a www host that no
+    // longer serves this site.
+    await removeApexWwwRedirect(token, domain.hostname);
     return c.json({ message: "Custom domain removed from this Pages project." });
   } catch (error) {
     const result = requestError(error);

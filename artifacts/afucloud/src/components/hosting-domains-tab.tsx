@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
@@ -17,11 +18,22 @@ export type HostingDomain = {
   dnsRecord: { type: string; name: string; value: string; values?: string[] };
   dns?: { configured: boolean; message: string };
   www?: HostingDomain | null;
+  wwwRedirect?: { configured: boolean; message: string } | null;
 };
 
 /** Every address a hostname must point at, so an A record is never half-shown. */
 function recordValues(domain: HostingDomain): string[] {
   return domain.dnsRecord.values?.length ? domain.dnsRecord.values : [domain.dnsRecord.value];
+}
+
+/** Every record the site needs, so the whole configuration copies in one go. */
+function configurationText(domain: HostingDomain): string {
+  return [domain, ...(domain.www ? [domain.www] : [])]
+    .map(
+      item =>
+        `${item.dnsRecord.type} ${item.apex ? '@' : item.dnsRecord.name} ${recordValues(item).join(', ')}`,
+    )
+    .join('\n');
 }
 
 type Props = {
@@ -32,6 +44,7 @@ export function HostingDomainsTab({ projectId }: Props) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [hostname, setHostname] = useState('');
+  const [forwardWww, setForwardWww] = useState(true);
   const [managedId, setManagedId] = useState<string | null>(null);
 
   const domainsQuery = useQuery({
@@ -47,7 +60,7 @@ export function HostingDomainsTab({ projectId }: Props) {
     mutationFn: () =>
       hostingFetch<HostingDomain>(`/v1/hosting/projects/${projectId}/domains`, {
         method: 'POST',
-        body: JSON.stringify({ hostname }),
+        body: JSON.stringify({ hostname, forwardWww }),
       }),
     onSuccess: (domain) => {
       setHostname('');
@@ -58,6 +71,7 @@ export function HostingDomainsTab({ projectId }: Props) {
           domain.dns?.message ??
             `Point ${domain.dnsRecord.type === 'A' ? 'an' : 'a'} ${domain.dnsRecord.type} record for ${domain.hostname} at ${recordValues(domain).join(' and ')}, then check the status.`,
           domain.www ? `www.${domain.hostname} was added too.` : '',
+          domain.wwwRedirect?.message ?? '',
         ]
           .filter(Boolean)
           .join(' '),
@@ -138,9 +152,28 @@ export function HostingDomainsTab({ projectId }: Props) {
             {addMutation.isPending ? 'Adding…' : 'Add domain'}
           </Button>
         </div>
+        <label
+          htmlFor="forward-www"
+          className="flex items-start gap-2 text-xs text-white/80"
+          data-testid="label-forward-www"
+        >
+          <Checkbox
+            id="forward-www"
+            checked={forwardWww}
+            onCheckedChange={(checked) => setForwardWww(checked === true)}
+            className="mt-0.5"
+            data-testid="checkbox-forward-www"
+          />
+          <span>
+            Serve www too and forward the root domain to it.
+            <span className="block text-white/60">
+              Uncheck to keep www free, for another site or a separate domain of this one.
+            </span>
+          </span>
+        </label>
         <p className="text-xs text-white/80">
           Add a root domain such as example.com, or a subdomain such as www.example.com. A root domain uses an A
-          record and subdomains use a CNAME, so neither one breaks. Adding a root domain also serves its www.
+          record and subdomains use a CNAME, so neither one breaks.
         </p>
         {addMutation.error && <p className="text-xs text-[#FF8A82]">{(addMutation.error as Error).message}</p>}
       </form>
@@ -217,9 +250,18 @@ export function HostingDomainsTab({ projectId }: Props) {
                           <span className="text-white/80">{domain.apex ? '@' : domain.dnsRecord.name}</span>{' '}
                           → {recordValues(domain).join(', ')}
                         </p>
+                        {domain.www && (
+                          <p>
+                            {domain.www.dnsRecord.type}{' '}
+                            <span className="text-white/80">{domain.www.dnsRecord.name}</span>{' '}
+                            → {recordValues(domain.www).join(', ')}
+                          </p>
+                        )}
                         <p className="mt-1 font-sans text-[11px] text-white/70">
                           {domain.apex
-                            ? 'Root domain: an A record points the bare domain at AfuCloud.'
+                            ? domain.www
+                              ? 'Root domain: an A record points the bare domain at AfuCloud, and www has its own CNAME.'
+                              : 'Root domain: an A record points the bare domain at AfuCloud.'
                             : 'Subdomain: a CNAME points this name at AfuCloud.'}
                         </p>
                       </div>
@@ -231,6 +273,15 @@ export function HostingDomainsTab({ projectId }: Props) {
                         >
                           <Copy className="h-3 w-3" />
                           Copy target
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                          onClick={() => copy(configurationText(domain))}
+                          data-testid={`button-copy-all-${domain.id}`}
+                        >
+                          <Copy className="h-3 w-3" />
+                          Copy all records
                         </button>
                         {domain.sslStatus && (
                           <span className="text-xs text-white/80">SSL {domain.sslStatus}</span>
