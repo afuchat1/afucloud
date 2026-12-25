@@ -151,6 +151,16 @@ export function loadCartItems(): CartItem[] {
   }
 }
 
+/**
+ * Drops the domains a person just discarded, so a released reservation does not
+ * stay in the cart and get offered for checkout again.
+ */
+export function withoutCartDomains(items: CartItem[], domainNames: Iterable<string>): CartItem[] {
+  const removed = new Set(domainNames);
+  if (removed.size === 0) return items;
+  return items.filter(item => !removed.has(item.domainName));
+}
+
 export function saveCartItems(items: CartItem[]): void {
   if (typeof window === 'undefined') return;
   try {

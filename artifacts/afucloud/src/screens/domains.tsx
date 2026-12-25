@@ -17,7 +17,7 @@ import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session'
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import {
   emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
-  saveCartItems, saveCartRegistrant,
+  saveCartItems, saveCartRegistrant, withoutCartDomains,
   type CartItem, type CartRegistrant,
 } from '@/lib/domain-cart';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
@@ -180,10 +180,21 @@ export default function DomainsPage() {
     setCart(current => current.filter(item => item.domainName !== domainName));
   };
 
+  const orders = ordersQuery.data ?? [];
+  // Unpaid checkouts are reservations, so they get their own list with a payment
+  // link instead of being buried among completed orders.
+  const reservedOrders = orders.filter(
+    order => order.status === 'pending_payment' || order.status === 'creating_checkout',
+  );
+  const pastOrders = orders.filter(
+    order => order.status !== 'pending_payment' && order.status !== 'creating_checkout',
+  );
+
   // Discarding releases the domain, so the person can clear a reservation they
   // no longer want instead of waiting for it to expire.
   const discardReservations = async (orderId?: string) => {
     setDiscarding(true);
+    const discarded = orderId ? orders.filter(order => order.id === orderId) : reservedOrders;
     try {
       await jsonFetch(
         orderId
@@ -192,6 +203,9 @@ export default function DomainsPage() {
         { method: 'DELETE' },
       );
       await queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
+      // The abandoned domain leaves the cart with its reservation, so the person
+      // is not offered a checkout for a name they just released.
+      setCart(current => withoutCartDomains(current, discarded.map(order => order.domainName)));
       toast({
         title: orderId ? 'Reservation discarded' : 'Reservations discarded',
         description: 'The domain is available to anyone again.',
@@ -212,15 +226,6 @@ export default function DomainsPage() {
   }, [cart]);
 
   const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
-  const orders = ordersQuery.data ?? [];
-  // Unpaid checkouts are reservations, so they get their own list with a payment
-  // link instead of being buried among completed orders.
-  const reservedOrders = orders.filter(
-    order => order.status === 'pending_payment' || order.status === 'creating_checkout',
-  );
-  const pastOrders = orders.filter(
-    order => order.status !== 'pending_payment' && order.status !== 'creating_checkout',
-  );
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
