@@ -406,9 +406,9 @@ export default function DomainsPage() {
                     <>
                       <StatusBadge result={result} />
                       <span className="text-muted-foreground">
-                        {result.reason || (result.availabilityStatus === 'taken'
-                          ? 'Already registered'
-                          : 'Not available through AfuCloud')}
+                        {result.availabilityStatus === 'taken'
+                          ? 'Already registered — search another name'
+                          : result.reason || 'Not available through AfuCloud'}
                       </span>
                     </>
                   )}

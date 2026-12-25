@@ -11,7 +11,9 @@ import {
 import {
   buildDomainSearchResults,
   domainSearchCandidateNames,
+  keywordExtensionCandidates,
   parseDomainSearchInput,
+  SEARCH_EXTENSIONS,
   type DomainSearchQuote,
 } from "../lib/domain-search";
 import { cartDomainNames, cartPlanTitle, cartTotal, MAX_CART_DOMAINS } from "../lib/domain-cart";
@@ -465,7 +467,14 @@ registrations.get("/search", async (c) => {
       searchError = error;
     }
 
-    const candidateNames = domainSearchCandidateNames(parsed.keyword, suggestions, parsed.exactDomain);
+    // The fixed extension list is always checked alongside the registrar's own
+    // suggestions, so taken names show up as taken instead of vanishing. The
+    // registrar checks at most 20 names at a time, so the familiar extensions
+    // come first and the remaining suggestions fill whatever room is left.
+    const candidateNames = [...new Set([
+      ...keywordExtensionCandidates(parsed.keyword),
+      ...domainSearchCandidateNames(parsed.keyword, suggestions, parsed.exactDomain),
+    ])].slice(0, 20);
     let quotes: DomainSearchQuote[] = [];
     let availabilityCheckFailed = false;
     if (candidateNames.length > 0) {
@@ -485,10 +494,7 @@ registrations.get("/search", async (c) => {
     ]);
     const activeOrders = [...prefixOrders, ...exactOrders];
 
-    if (searchError && suggestions.length === 0 && !parsed.exactDomain && activeOrders.length === 0) {
-      throw searchError;
-    }
-    if (searchError && candidateNames.length === 0 && activeOrders.length === 0) {
+    if (searchError && quotes.length === 0 && activeOrders.length === 0) {
       throw searchError;
     }
 
@@ -501,6 +507,7 @@ registrations.get("/search", async (c) => {
         activeOrders,
         markupPercent: markupPercent(c.env),
         availabilityCheckFailed,
+        extensionOrder: SEARCH_EXTENSIONS,
       }),
     });
   } catch (error) {
