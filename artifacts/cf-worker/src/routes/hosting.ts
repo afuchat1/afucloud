@@ -11,6 +11,7 @@ import {
   hostingDnsRecord,
   isApexHostname,
   pointHostingDomainAtSite,
+  releasePlatformHostnameFromPages,
   removeApexWwwRedirect,
   resolvePlatformAddresses,
   type HostingDnsRecord,
@@ -1834,8 +1835,19 @@ hosting.post("/builds/callback", async c => {
         !project.provider_account_id ||
         !project.provider_project_name
       ) return;
+      const accessToken = getCloudflarePlatformAccessToken(c.env);
+      // A site switched from a static site to a Worker still has its platform
+      // hostname attached to the old Pages project, and Cloudflare refuses to
+      // attach a hostname that is already taken. Release it first so the
+      // Worker can serve the address the dashboard links to.
+      await releasePlatformHostnameFromPages(
+        accessToken,
+        c.env,
+        project.provider_account_id,
+        project.provider_project_name,
+      ).catch(() => {});
       await ensureWorkerPlatformHostname(
-        getCloudflarePlatformAccessToken(c.env),
+        accessToken,
         c.env,
         project.provider_account_id,
         project.provider_project_name,
@@ -1858,9 +1870,17 @@ hosting.post("/builds/callback", async c => {
             }
           }
         }
+        // The deployment already logged its first line at sequence 0, and log
+        // rows ignore duplicates on (deployment, sequence), so the build
+        // transcript has to take the next free slot or it would be dropped.
+        const existing = await db.getHostingDeploymentLogs(deploymentId).catch(() => [] as any[]);
+        const nextSequence = existing.reduce(
+          (max: number, item: any) => Math.max(max, Number(item.sequence) || 0),
+          -1,
+        ) + 1;
         await db.insertHostingDeploymentLogs([{
           deployment_id: deploymentId,
-          sequence: 0,
+          sequence: nextSequence,
           level: "info",
           stage: "build",
           message: redactSecretValues(logText, secrets),
