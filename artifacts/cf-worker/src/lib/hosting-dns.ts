@@ -371,4 +371,8 @@ export async function detachHostedSiteDomains(
     await removeHostingDomainRecords(accessToken, hostname, targets);
     await removeApexWwwRedirect(accessToken, hostname);
   }
+  // The platform hostname is cleared even when it is no longer attached as a
+  // custom domain, so no record is left pointing at the deleted site.
+  await removeHostingDomainRecords(accessToken, platformHost, [providerHost, ...addresses]);
+  await removeApexWwwRedirect(accessToken, platformHost);
 }
