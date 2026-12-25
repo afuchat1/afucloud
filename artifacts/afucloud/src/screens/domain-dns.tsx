@@ -255,7 +255,11 @@ export default function DomainDnsPage() {
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Cloud className="h-4 w-4 text-primary" />DNS configuration</div>
           {provider.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking where this domain's DNS lives…</p>
             : matchedZone ? <div className="mt-3 flex items-center justify-between"><div><Badge good={matchedZone.status === 'active'}>{matchedZone.status}</Badge><p className="mt-2 font-mono text-sm">{matchedZone.name}</p></div><span className="text-xs text-muted-foreground">{provider.data?.provider === 'afucloud' ? 'Managed by AfuCloud' : 'Authoritative zone'}</span></div>
-            : <div className="mt-3"><Badge good={false}>{provider.data?.providerName ?? 'Not managed by AfuCloud'}</Badge><p className="mt-2 text-xs text-muted-foreground">{provider.data?.provider === 'cloudflare' ? 'Connect Cloudflare from the domains page to manage these records here.' : "This domain's DNS is managed at your provider, so records are changed there."}</p></div>}
+            : <div className="mt-3"><Badge good={false}>{provider.data?.providerName ?? 'Not managed by AfuCloud'}</Badge><p className="mt-2 text-xs text-muted-foreground">{provider.data?.provider === 'cloudflare'
+              ? connection.data?.needsReconnect
+                ? 'Your Cloudflare authorization expired. Reconnect Cloudflare from the domains page to manage these records here.'
+                : 'Connect Cloudflare from the domains page to manage these records here.'
+              : "This domain's DNS is managed at your provider, so records are changed there."}</p></div>}
         </div>
         <div className="rounded-xl border border-card-border bg-card p-4" data-testid="public-dns-status">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Globe2 className="h-4 w-4 text-primary" />Public DNS propagation</div>

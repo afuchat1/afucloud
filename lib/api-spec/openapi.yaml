@@ -1657,10 +1657,13 @@ components:
 
     CloudflareConnectionStatus:
       type: object
-      required: [connected]
+      required: [connected, needsReconnect]
       properties:
         connected:
           type: boolean
+        needsReconnect:
+          type: boolean
+          description: True when the stored authorization can no longer be renewed, so the user has to reconnect Cloudflare.
         expiresAt:
           type: ["string", "null"]
         scopes:
