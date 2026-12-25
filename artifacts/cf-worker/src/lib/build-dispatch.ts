@@ -89,9 +89,14 @@ export async function dispatchSiteBuild(
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
-    throw new Error(
-      `The AfuCloud build runner could not be reached: ${error instanceof Error ? error.message : "request failed"}`,
+    // An unreachable build service is temporary infrastructure trouble, so the
+    // deployment is retried rather than failed as a provider rejection.
+    const unreachable = new Error(
+      "AfuCloud's build service could not be reached for this deployment. AfuCloud will retry it automatically.",
     );
+    (unreachable as { retryable?: boolean }).retryable = true;
+    (unreachable as { cause?: unknown }).cause = error;
+    throw unreachable;
   }
   if (!response.ok) {
     const rejected = new Error(`The AfuCloud build runner rejected the build request`);

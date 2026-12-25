@@ -64,11 +64,38 @@ test("a finished build is not published while its site address is still being as
   // hostname is attached.
   const stub = stubFetch({ [DEPLOYMENT_URL]: 200, [PLATFORM_URL]: 522 });
   try {
-    await finalizeRunnerDeployment(env, fakeDb(updates), "dep-123", "org-456");
+    await finalizeRunnerDeployment(env, fakeDb(updates), "dep-123", "org-456", { retryDelaysMs: [] });
   } finally {
     stub.restore();
   }
   assert.equal(updates.length, 0, "the deployment must stay in flight, with no ready preview");
+});
+
+test("a site address that answers after the first check still publishes the deployment", async () => {
+  const updates = [];
+  let platformChecks = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url) === PLATFORM_URL) {
+      platformChecks += 1;
+      // The hostname answers only on the second look, as a freshly attached one does.
+      return new Response(null, { status: platformChecks === 1 ? 522 : 200 });
+    }
+    if (String(url) === DEPLOYMENT_URL) return new Response(null, { status: 200 });
+    return new Response(JSON.stringify({ success: true, result: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    await finalizeRunnerDeployment(env, fakeDb(updates), "dep-123", "org-456", { retryDelaysMs: [0] });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(platformChecks, 2, "the address is checked again before the deployment settles");
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].status, "ready");
+  assert.equal(updates[0].deployment_url, PLATFORM_URL);
 });
 
 test("the deployment is published once the site address answers", async () => {
