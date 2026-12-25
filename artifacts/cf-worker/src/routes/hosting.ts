@@ -483,6 +483,7 @@ function asGitHubRepository(value: GitHubRepository) {
     name: value.name,
     private: value.private,
     defaultBranch: value.default_branch,
+    pushedAt: value.pushed_at ?? null,
     owner: { login: value.owner.login, id: value.owner.id == null ? null : String(value.owner.id) },
   };
 }

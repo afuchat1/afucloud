@@ -28,6 +28,7 @@ import {
 } from '@/components/hosting-project-panel';
 import { isDeploymentActive } from '@/lib/hosting-client';
 import { OrganizationBar } from '@/components/organization-bar';
+import { RepositoryPicker } from '@/components/repository-picker';
 import {
   ConsoleEmpty,
   DeploymentRows,
@@ -76,6 +77,7 @@ type Repository = {
   name: string;
   private: boolean;
   defaultBranch: string;
+  pushedAt?: string | null;
 };
 
 const consoleTabs: { key: ConsoleTab; label: string }[] = [
@@ -302,6 +304,9 @@ export default function HostingPage() {
 
   const handleCreate = (event: React.FormEvent) => {
     event.preventDefault();
+    // The repository is chosen through the custom picker, so it no longer has
+    // native form validation to block an empty submit.
+    if (!repositoryId) return;
     createMutation.mutate();
   };
 
@@ -522,33 +527,17 @@ export default function HostingPage() {
 
             <div className="space-y-2">
               <Label htmlFor="site-repository">Repository</Label>
-              <select
-                id="site-repository"
+              <RepositoryPicker
+                repositories={repositoriesQuery.data ?? []}
                 value={repositoryId}
-                onChange={(event) => {
-                  const repo = (repositoriesQuery.data ?? []).find((item) => item.id === event.target.value);
-                  setRepositoryId(event.target.value);
-                  setBranch(repo?.defaultBranch ?? '');
+                loading={repositoriesQuery.isLoading}
+                disabled={(repositoriesQuery.data ?? []).length === 0}
+                onChange={(repo) => {
+                  setRepositoryId(repo.id);
+                  setBranch(repo.defaultBranch ?? '');
                   setSettingsRoot(rootDirectory.trim() || '.');
                 }}
-                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                required
-                disabled={repositoriesQuery.isLoading || (repositoriesQuery.data ?? []).length === 0}
-                data-testid="select-site-repository"
-              >
-                <option value="">
-                  {repositoriesQuery.isLoading
-                    ? 'Loading repositories…'
-                    : (repositoriesQuery.data ?? []).length === 0
-                      ? 'No repositories available'
-                      : 'Select a repository'}
-                </option>
-                {(repositoriesQuery.data ?? []).map((repo) => (
-                  <option key={repo.id} value={repo.id}>
-                    {repo.fullName}
-                  </option>
-                ))}
-              </select>
+              />
               {repositoriesQuery.error && (
                 <p className="text-xs text-destructive">{(repositoriesQuery.error as Error).message}</p>
               )}
