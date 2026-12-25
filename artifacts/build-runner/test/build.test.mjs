@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   buildSite,
   deployWorker,
+  ensurePackageManager,
   findWorkerConfig,
   parseWorkerUrl,
   resolveOutputPath,
@@ -64,6 +65,32 @@ test("resolveOutputPath keeps output inside the workspace", async () => {
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+test("a bun site gets bun installed when the runner image does not carry it", async () => {
+  const calls = [];
+  const manager = await ensurePackageManager("bun install", {
+    hasCommand: () => false,
+    run: async (command, cwd) => {
+      calls.push({ command, cwd });
+      return "";
+    },
+  });
+  assert.equal(manager, "bun");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].command, /npm install --global --prefix/);
+  assert.match(calls[0].command, /bun@/);
+});
+
+test("a command whose package manager is already available installs nothing", async () => {
+  const calls = [];
+  const record = async () => {
+    calls.push("ran");
+    return "";
+  };
+  assert.equal(await ensurePackageManager("bun run build", { hasCommand: () => true, run: record }), null);
+  assert.equal(await ensurePackageManager("npm install", { hasCommand: () => false, run: record }), null);
+  assert.equal(calls.length, 0);
 });
 
 test("buildSite clones, builds and uploads the resolved output", async () => {

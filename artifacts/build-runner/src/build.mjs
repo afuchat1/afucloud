@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,6 +30,43 @@ export function redactSecrets(text, job) {
 
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * Package managers a site's commands can ask for that a plain runner image does
+ * not carry. A repository with a bun lockfile installs with `bun install`, so
+ * the runner fetches bun itself the first time a build needs it instead of
+ * failing on an image that only ships Node.
+ */
+const PROVISIONED_MANAGERS = {
+  bun: "bun@1.2.23",
+};
+
+function hasCommand(name) {
+  try {
+    execFileSync("sh", ["-c", `command -v ${name}`], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Installs the package manager a build command asks for when the runner does not
+ * have it yet, and puts it on this process's PATH so the install and build
+ * commands find it. Returns the manager it installed, or null.
+ */
+export async function ensurePackageManager(command, deps = {}) {
+  const manager = String(command ?? "").trim().split(/\s+/)[0] ?? "";
+  const packageSpec = PROVISIONED_MANAGERS[manager];
+  if (!packageSpec) return null;
+  const probe = deps.hasCommand ?? hasCommand;
+  if (probe(manager)) return null;
+  const runCommand = deps.run ?? run;
+  const prefix = path.join(tmpdir(), "afu-tools");
+  await runCommand(`npm install --global --prefix ${shellQuote(prefix)} ${packageSpec}`, tmpdir());
+  process.env.PATH = `${path.join(prefix, "bin")}${path.delimiter}${process.env.PATH ?? ""}`;
+  return manager;
 }
 
 function spawnCommand(command, { cwd, env }) {
@@ -204,6 +241,11 @@ export async function buildSite(job, deps = {}) {
     await clone(job, workspaceDir);
 
     const rootDir = path.resolve(workspaceDir, job.rootDirectory || ".");
+
+    for (const command of [job.installCommand, job.buildCommand]) {
+      const manager = await ensurePackageManager(command, { run: runCommand });
+      if (manager) append(`Installed ${manager} for this build`);
+    }
 
     if (job.installCommand) {
       append(`Installing dependencies: ${job.installCommand}`);

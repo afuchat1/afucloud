@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useToast } from '@/hooks/use-toast';
 import { formatDateTime } from '@/lib/utils';
 import { hostingFetch, deploymentStatusLabel, isDeploymentActive, siteHostFor, statusStyles } from '@/lib/hosting-client';
 import type { HostingDeployment } from '@/components/hosting-project-panel';
 import { diagnoseDeployment, type DeployDiagnosis } from '@/lib/ai-client';
 import { LIVE_REFETCH_MS } from '@/lib/live-query';
-import { AlertCircle, Check, Loader2, RefreshCw, Sparkles, Terminal } from 'lucide-react';
+import { AlertCircle, Check, Loader2, RefreshCw, RotateCcw, Sparkles, Terminal } from 'lucide-react';
 
 type DeploymentLog = {
   sequence: number;
@@ -33,12 +34,20 @@ function buildSteps(deployment: HostingDeployment, providerProjectName: string |
   const active = isDeploymentActive(status);
   const building = status === 'deploying' || status === 'building' || status === 'running';
   const ready = status === 'ready' || status === 'success';
+  // The build runner reports its URL before Cloudflare has assigned the site's
+  // address, so from then on the deploy step is the one still working.
+  const waitingForAddress = building && Boolean(deployment.deploymentUrl);
 
   return [
     {
       key: 'queued',
       label: 'Queued',
-      detail: deployment.trigger === 'redeploy' ? 'Redeploy requested' : 'Deployment requested',
+      detail:
+        deployment.trigger === 'redeploy'
+          ? 'Redeploy requested'
+          : deployment.trigger === 'rollback'
+            ? 'Rollback requested'
+            : 'Deployment requested',
       at: deployment.createdAt,
       state: 'done',
     },
@@ -47,14 +56,16 @@ function buildSteps(deployment: HostingDeployment, providerProjectName: string |
       label: 'Build',
       detail: 'AfuCloud clones the repository and runs the build command',
       at: deployment.startedAt ?? null,
-      state: failed ? 'failed' : building ? 'active' : ready ? 'done' : active ? 'pending' : 'pending',
+      state: failed ? 'failed' : waitingForAddress || ready ? 'done' : building ? 'active' : 'pending',
     },
     {
       key: 'deploy',
       label: 'Deploy',
-      detail: 'Uploading the built assets to the AfuCloud edge',
+      detail: waitingForAddress
+        ? 'Waiting for Cloudflare to assign the site address, then the preview opens'
+        : 'Uploading the built assets to the AfuCloud edge',
       at: ready ? deployment.completedAt ?? null : null,
-      state: failed ? 'pending' : ready ? 'done' : 'pending',
+      state: failed ? 'pending' : ready ? 'done' : waitingForAddress ? 'active' : 'pending',
     },
     {
       key: 'live',
@@ -110,6 +121,49 @@ export function HostingBuildsTab({
   const [diagnosis, setDiagnosis] = useState<DeployDiagnosis | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
   const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+
+  // Production traffic follows the newest successful build, so that one is what
+  // the site is serving and an older ready deployment is what a rollback restores.
+  const lastReady =
+    deployments.find(
+      (item) => item.environment === 'production' && (item.status === 'ready' || item.status === 'success'),
+    ) ?? null;
+  const newest = deployments[0] ?? null;
+  const newestFailed = newest?.status === 'failed' || newest?.status === 'failure';
+  const selectedIsOlderReady = Boolean(
+    selected &&
+      lastReady &&
+      selected.id !== lastReady.id &&
+      selected.environment === 'production' &&
+      (selected.status === 'ready' || selected.status === 'success'),
+  );
+
+  const actionMutation = useMutation({
+    mutationFn: ({ deploymentId, action }: { deploymentId: string; action: 'redeploy' | 'rollback' }) =>
+      hostingFetch<HostingDeployment>(
+        `/v1/hosting/projects/${projectId}/deployments/${deploymentId}/${action}`,
+        { method: 'POST' },
+      ),
+    onSuccess: (deployment, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'deployments', projectId] });
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
+      if (deployment?.id) onSelect(deployment.id);
+      toast({
+        title: variables.action === 'rollback' ? 'Rollback started' : 'Redeploy started',
+        description: 'Follow the new deployment in the build steps.',
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Could not start the deployment', description: error.message, variant: 'destructive' });
+    },
+  });
+
+  const startAction = (deploymentId: string, action: 'redeploy' | 'rollback') => {
+    if (actionMutation.isPending) return;
+    actionMutation.mutate({ deploymentId, action });
+  };
 
   // A diagnosis belongs to one deployment; switching deployments clears it.
   useEffect(() => {
@@ -157,6 +211,34 @@ export function HostingBuildsTab({
 
   return (
     <div className="space-y-4">
+      {newestFailed && lastReady && (
+        <div
+          className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3"
+          data-testid="stable-build-banner"
+        >
+          <p className="text-sm font-medium text-foreground">The latest deployment failed.</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            {providerProjectName ? `${siteHostFor(providerProjectName)} is still serving` : 'The site is still serving'}{' '}
+            the last successful build
+            {lastReady.commitSha ? ` (${lastReady.commitSha.slice(0, 7)})` : ''} from{' '}
+            {formatDateTime(lastReady.completedAt ?? lastReady.createdAt)}. Fix the cause and redeploy.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-1.5"
+              onClick={() => startAction(newest!.id, 'redeploy')}
+              disabled={actionMutation.isPending || deploying}
+              data-testid="button-redeploy-latest"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Redeploy
+            </Button>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
@@ -254,9 +336,54 @@ export function HostingBuildsTab({
                   ))}
                 </ol>
                 {selected.errorMessage && (
-                  <p className="rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
-                    {selected.errorMessage}
-                  </p>
+                  <div className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5">
+                    <p className="text-xs text-destructive">{selected.errorMessage}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5"
+                        onClick={() => startAction(selected.id, 'redeploy')}
+                        disabled={actionMutation.isPending || deploying}
+                        data-testid="button-redeploy"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Redeploy this build
+                      </Button>
+                      {lastReady && lastReady.id !== selected.id && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5"
+                          onClick={() => startAction(lastReady.id, 'rollback')}
+                          disabled={actionMutation.isPending || deploying}
+                          data-testid="button-rollback"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Roll back to {lastReady.commitSha ? lastReady.commitSha.slice(0, 7) : 'stable build'}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {selectedIsOlderReady && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted px-3 py-2">
+                    <p className="text-xs text-muted-foreground">
+                      A newer build is live. Roll back to this one to serve it again.
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5"
+                      onClick={() => startAction(selected.id, 'rollback')}
+                      disabled={actionMutation.isPending || deploying}
+                      data-testid="button-rollback-to-build"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Roll back to this build
+                    </Button>
+                  </div>
                 )}
 
                 {canDiagnose && (

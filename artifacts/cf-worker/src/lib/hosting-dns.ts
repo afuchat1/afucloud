@@ -376,3 +376,29 @@ export async function detachHostedSiteDomains(
   await removeHostingDomainRecords(accessToken, platformHost, [providerHost, ...addresses]);
   await removeApexWwwRedirect(accessToken, platformHost);
 }
+
+/**
+ * Frees a site's platform hostname from a Pages project it used to be published
+ * by, so the same hostname can be attached to the site's Worker. Only the
+ * platform hostname is released: a customer's own domains are left where they
+ * are, and a site that never had a Pages project is a no-op.
+ */
+export async function releasePlatformHostnameFromPages(
+  accessToken: string,
+  env: { AFU_HOSTING_CNAME_DOMAIN?: string },
+  accountId: string,
+  providerProjectName: string,
+): Promise<void> {
+  const providerHost = normalizeTarget(`${providerProjectName}.pages.dev`);
+  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName));
+  let domains: Array<{ name: string }>;
+  try {
+    domains = await listPagesDomains(accessToken, accountId, providerProjectName);
+  } catch {
+    return;
+  }
+  if (!domains.some(domain => normalizeTarget(domain.name ?? "") === platformHost)) return;
+  const addresses = await resolvePlatformAddresses(platformHost).catch(() => []);
+  await deletePagesDomain(accessToken, accountId, providerProjectName, platformHost).catch(() => {});
+  await removeHostingDomainRecords(accessToken, platformHost, [providerHost, ...addresses]);
+}

@@ -62,7 +62,11 @@ import {
 } from "../lib/cloudflare-workers";
 import { frameworkCommands, resolveBuildPlan } from "../lib/framework-detect";
 import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
-import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
+import {
+  finalizeRunnerDeployment,
+  processHostingDeploymentById,
+  synchronizeProviderDeployment,
+} from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
@@ -395,7 +399,7 @@ async function createDeploymentRow(
   project: any,
   input: {
     environment: DeploymentEnvironment;
-    trigger: "manual" | "push" | "pull_request" | "redeploy";
+    trigger: "manual" | "push" | "pull_request" | "redeploy" | "rollback";
     branch: string;
     commitSha: string;
     commitMessage?: string | null;
@@ -1394,10 +1398,36 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id || source.environment !== "production" ||
-      source.status !== "ready" || !source.provider_deployment_id) {
+      source.status !== "ready") {
     return c.json({ error: "Choose a successful production deployment to roll back to." }, 409);
   }
   try {
+    // A Worker site has no provider-side rollback: its previous commit is built
+    // and deployed again, and the current version keeps serving until that
+    // build succeeds.
+    if (project.runtime === "worker") {
+      const deployment = await createDeploymentRow(db, project, {
+        environment: "production",
+        trigger: "rollback",
+        branch: source.branch,
+        commitSha: source.commit_sha,
+        commitMessage: `Rollback to ${source.commit_sha.slice(0, 7)}`,
+        sourceDeploymentId: source.id,
+      });
+      if (!deployment) throw new Error("Rollback could not be queued.");
+      scheduleDeployment(c, c.env, db, deployment);
+      await db.logActivity({
+        user_id: userId,
+        action: "rollback",
+        resource: "hosting_deployment",
+        resource_id: deployment.id,
+        metadata: { projectId: project.id, sourceDeploymentId: source.id },
+      });
+      return c.json(publicDeployment(deployment), 202);
+    }
+    if (!source.provider_deployment_id) {
+      return c.json({ error: "This deployment has no provider build to restore." }, 409);
+    }
     const token = cloudflareTokenForProject(c.env);
     const providerDeployment = await rollbackPagesDeployment(
       token,
@@ -1775,10 +1805,14 @@ hosting.post("/builds/callback", async c => {
   const now = new Date().toISOString();
   const update: Record<string, unknown> = ok
     ? {
-        status: "ready",
+        // The build finished, but Cloudflare still has to assign the site's
+        // AfuCloud address, and that address is the preview the customer is
+        // offered. The deployment stays in flight until the address answers.
+        status: "deploying",
         deployment_url: typeof body.deploymentUrl === "string" && body.deploymentUrl ? body.deploymentUrl : null,
         error_code: null,
         error_message: null,
+        completed_at: null,
       }
     : {
         status: "failed",
@@ -1787,34 +1821,19 @@ hosting.post("/builds/callback", async c => {
           ? body.errorMessage
           : "AfuCloud could not build this site. Check the build settings and try again.",
       };
-  update.completed_at = now;
+  if (!ok) update.completed_at = now;
   update.locked_at = null;
   update.lease_token_hash = null;
   update.updated_at = now;
   await db.updateHostingDeployment(deploymentId, organizationId, update);
 
   if (ok) {
-    // A Worker site's platform hostname can only be attached once the Worker
-    // exists, which is right after its first successful deployment. Best-effort:
-    // the workers.dev address keeps the site reachable if it cannot be attached.
-    c.executionCtx.waitUntil((async () => {
-      const deployment = await db.getHostingDeployment(deploymentId, organizationId);
-      const project = deployment
-        ? await db.getHostingProject(deployment.project_id, organizationId)
-        : null;
-      if (
-        !project ||
-        project.runtime !== "worker" ||
-        !project.provider_account_id ||
-        !project.provider_project_name
-      ) return;
-      await ensureWorkerPlatformHostname(
-        getCloudflarePlatformAccessToken(c.env),
-        c.env,
-        project.provider_account_id,
-        project.provider_project_name,
-      );
-    })().catch(() => {}));
+    // Attach the site's address and publish the deployment only once that
+    // address answers, so the dashboard never offers a preview that is still
+    // being assigned by Cloudflare.
+    c.executionCtx.waitUntil(
+      finalizeRunnerDeployment(c.env, db, deploymentId, organizationId).catch(() => {}),
+    );
   }
 
   if (typeof body.log === "string" && body.log) {
@@ -1832,9 +1851,17 @@ hosting.post("/builds/callback", async c => {
             }
           }
         }
+        // The deployment already logged its first line at sequence 0, and log
+        // rows ignore duplicates on (deployment, sequence), so the build
+        // transcript has to take the next free slot or it would be dropped.
+        const existing = await db.getHostingDeploymentLogs(deploymentId).catch(() => [] as any[]);
+        const nextSequence = existing.reduce(
+          (max: number, item: any) => Math.max(max, Number(item.sequence) || 0),
+          -1,
+        ) + 1;
         await db.insertHostingDeploymentLogs([{
           deployment_id: deploymentId,
-          sequence: 0,
+          sequence: nextSequence,
           level: "info",
           stage: "build",
           message: redactSecretValues(logText, secrets),
