@@ -17,7 +17,7 @@ import activityRoutes from "./routes/activity";
 import storageRoutes from "./routes/storage";
 import domainRoutes from "./routes/domains";
 import storageContainerRoutes from "./routes/storage-containers";
-import domainRegistrationRoutes from "./routes/domain-registrations";
+import domainRegistrationRoutes, { runDomainPaymentSweep } from "./routes/domain-registrations";
 import billingRoutes from "./routes/billing";
 import hostingRoutes from "./routes/hosting";
 import organizationRoutes from "./routes/organizations";
@@ -154,14 +154,20 @@ export default {
   fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     const db = createDbClient(env);
-    ctx.waitUntil(Promise.allSettled([
+    // Reservations are reminded about and released once a day, not every five
+    // minutes: the payment window is measured in days.
+    const daily = controller.cron === "0 6 * * *";
+    const jobs: Array<Promise<unknown>> = [
       runScheduledEmailJobs(controller.cron, env, db, sendTransactionalEmail),
       runScheduledHostingJobs(env, db),
       runCloudflareTokenKeepAlive(env, db),
-    ]).then((results) => {
+    ];
+    if (daily) jobs.push(runDomainPaymentSweep(env, db));
+    ctx.waitUntil(Promise.allSettled(jobs).then((results) => {
       if (results[0].status === "rejected") console.error("[AfuCloud Email] scheduled email work failed");
       if (results[1].status === "rejected") console.error("[AfuCloud Hosting] scheduled deployment work failed");
       if (results[2].status === "rejected") console.error("[AfuCloud Cloudflare] token keep-alive failed");
+      if (results[3]?.status === "rejected") console.error("[AfuCloud Domains] reservation sweep failed");
     }));
   },
 };

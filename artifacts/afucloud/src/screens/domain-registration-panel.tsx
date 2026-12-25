@@ -187,6 +187,7 @@ function statusLabel(status: string) {
   return ({
     creating_checkout: 'Starting checkout',
     pending_payment: 'Awaiting payment',
+    cancelled: 'Reservation cancelled',
     paid: 'Payment confirmed',
     registering: 'Submitting registration',
     processing: 'Registration processing',

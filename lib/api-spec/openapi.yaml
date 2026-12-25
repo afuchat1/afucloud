@@ -2007,7 +2007,7 @@ components:
           type: string
         status:
           type: string
-          enum: [creating_checkout, pending_payment, paid, registering, processing, registered, registration_failed, checkout_failed, refunded, manual_review]
+          enum: [creating_checkout, pending_payment, paid, registering, processing, registered, registration_failed, checkout_failed, refunded, manual_review, cancelled]
         registrationYears:
           type: number
           multipleOf: 1

@@ -66,10 +66,18 @@ export type BillingSummaryUsage = {
   storageBytes: number;
 };
 
-export type EcosystemProduct = {
+export type BillingSummaryLimits = {
+  projects: number;
+  storageContainers: number;
+  apiKeys: number;
+  maxFileSizeBytes: number;
+  storageBytes: number;
+};
+
+export interface EcosystemProduct {
   key: string;
   name: string;
-};
+}
 
 export type EcosystemPlanKey = typeof EcosystemPlanKey[keyof typeof EcosystemPlanKey];
 
@@ -80,7 +88,15 @@ export const EcosystemPlanKey = {
   platinum: 'platinum',
 } as const;
 
-export type EcosystemPlan = {
+export type EcosystemPlanLimits = {
+  projects: number;
+  storageContainers: number;
+  apiKeys: number;
+  maxFileSizeBytes: number;
+  storageBytes: number;
+};
+
+export interface EcosystemPlan {
   key: EcosystemPlanKey;
   /** @nullable */
   tier: string | null;
@@ -91,9 +107,9 @@ export type EcosystemPlan = {
   afuchatFeatures: string[];
   afucloudFeatures: string[];
   features: string[];
-  limits: BillingPlanLimits;
+  limits: EcosystemPlanLimits;
   products: string[];
-};
+}
 
 export type EcosystemSubscriptionPlanKey = typeof EcosystemSubscriptionPlanKey[keyof typeof EcosystemSubscriptionPlanKey];
 
@@ -104,7 +120,7 @@ export const EcosystemSubscriptionPlanKey = {
   platinum: 'platinum',
 } as const;
 
-export type EcosystemSubscription = {
+export interface EcosystemSubscription {
   planKey: EcosystemSubscriptionPlanKey;
   name: string;
   /** @nullable */
@@ -116,23 +132,23 @@ export type EcosystemSubscription = {
   expiresAt: string | null;
   source: string;
   covers: string[];
-};
+}
 
-export type EcosystemSummary = {
+export interface EcosystemSummary {
   products: EcosystemProduct[];
   plans: EcosystemPlan[];
   subscription: EcosystemSubscription | null;
   upgradeUrl: string;
-};
+}
 
 export interface BillingSummary {
   currentTier: BillingSummaryCurrentTier;
   subscription: BillingSubscription | null;
   checkoutConfigured: boolean;
   usage: BillingSummaryUsage;
-  limits: BillingPlanLimits;
+  limits?: BillingSummaryLimits;
   plans: BillingPlan[];
-  ecosystem: EcosystemSummary | null;
+  ecosystem?: EcosystemSummary | null;
 }
 
 export type BillingCheckoutInputPlanKey = typeof BillingCheckoutInputPlanKey[keyof typeof BillingCheckoutInputPlanKey];
@@ -623,6 +639,7 @@ export const DomainRegistrationOrderStatus = {
   checkout_failed: 'checkout_failed',
   refunded: 'refunded',
   manual_review: 'manual_review',
+  cancelled: 'cancelled',
 } as const;
 
 export interface DomainRegistrationOrder {

@@ -6,6 +6,8 @@ export type EmailTemplateKey =
   | "domain_registered"
   | "domain_registration_review"
   | "domain_registration_refunded"
+  | "domain_payment_reminder"
+  | "domain_payment_expired"
   | "domain_expiry_reminder"
   | "domain_expired"
   | "new_login_ip"
@@ -64,6 +66,32 @@ function formatDate(value: unknown): string | null {
     day: "numeric",
     timeZone: "UTC",
   }).format(date);
+}
+
+/** Domains named in a reservation email, always read back as plain text. */
+function payloadDomains(payload: Record<string, unknown>): string[] {
+  const list = Array.isArray(payload.domains) ? payload.domains : [];
+  const domains = list
+    .map(value => cleanText(value, "", 253))
+    .filter(Boolean)
+    .slice(0, 10);
+  if (domains.length) return domains;
+  const single = cleanText(payload.domain, "", 253);
+  return single ? [single] : [];
+}
+
+/**
+ * The hosted checkout the reservation was created with. Anything that is not an
+ * https URL falls back to the dashboard, so a tampered payload cannot redirect.
+ */
+function checkoutUrl(payload: Record<string, unknown>): string {
+  const candidate = typeof payload.purchaseUrl === "string" ? payload.purchaseUrl : "";
+  try {
+    if (new URL(candidate).protocol === "https:") return candidate;
+  } catch {
+    // Fall through to the dashboard.
+  }
+  return `${SITE_URL}/domains`;
 }
 
 function formatDateTime(value: unknown): string {
@@ -141,6 +169,41 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
         ],
         action: { label: "Review domain orders", url: `${SITE_URL}/domains` },
       };
+    case "domain_payment_reminder": {
+      const domains = payloadDomains(payload);
+      const names = escapeHtml(domains.join(", ")) || "your reserved domains";
+      const rawDaysLeft = Number(payload.daysLeft);
+      const daysLeft = Number.isFinite(rawDaysLeft) ? Math.max(1, Math.floor(rawDaysLeft)) : 3;
+      const single = domains.length === 1;
+      return {
+        subject: single
+          ? `Complete payment to keep ${cleanText(domains[0], "your domain", 180)}`
+          : `Complete payment to keep your ${domains.length} reserved domains`,
+        preheader: "Your AfuCloud domain reservation is still waiting for payment.",
+        title: "Complete your domain payment",
+        paragraphs: [
+          `${names} ${single ? "is" : "are"} reserved on AfuCloud and still waiting for payment.`,
+          `The reservation is released after 7 days, so ${daysLeft === 1 ? "one day" : `${daysLeft} days`} remain before ${single ? "it becomes" : "they become"} available to others.`,
+          "Open AfuCloud to finish the payment, or use the button below.",
+        ],
+        action: { label: "Complete payment", url: checkoutUrl(payload) },
+      };
+    }
+    case "domain_payment_expired": {
+      const domains = payloadDomains(payload);
+      const names = escapeHtml(domains.join(", ")) || "your reserved domains";
+      const single = domains.length === 1;
+      return {
+        subject: "Your domain reservation was cancelled",
+        preheader: "The unpaid reservation was released.",
+        title: "Reservation cancelled",
+        paragraphs: [
+          `The reservation for ${names} was cancelled because the payment was not completed within 7 days.`,
+          `${single ? "The domain is" : "The domains are"} available to anyone again. Search for ${single ? "it" : "them"} in AfuCloud if you still want to buy ${single ? "it" : "them"}.`,
+        ],
+        action: { label: "Search domains", url: `${SITE_URL}/domains` },
+      };
+    }
     case "domain_expiry_reminder": {
       const duration = days === 1 ? "one day" : `${Math.max(1, days)} days`;
       return {
