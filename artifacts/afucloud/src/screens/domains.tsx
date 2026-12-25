@@ -102,6 +102,7 @@ export default function DomainsPage() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  const [discarding, setDiscarding] = useState(false);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -177,6 +178,33 @@ export default function DomainsPage() {
 
   const removeFromCart = (domainName: string) => {
     setCart(current => current.filter(item => item.domainName !== domainName));
+  };
+
+  // Discarding releases the domain, so the person can clear a reservation they
+  // no longer want instead of waiting for it to expire.
+  const discardReservations = async (orderId?: string) => {
+    setDiscarding(true);
+    try {
+      await jsonFetch(
+        orderId
+          ? `/v1/domains/registrations/orders/${orderId}`
+          : '/v1/domains/registrations/orders',
+        { method: 'DELETE' },
+      );
+      await queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
+      toast({
+        title: orderId ? 'Reservation discarded' : 'Reservations discarded',
+        description: 'The domain is available to anyone again.',
+      });
+    } catch (caught) {
+      toast({
+        title: 'Could not discard the reservation',
+        description: caught instanceof Error ? caught.message : 'Try again in a moment.',
+        variant: 'destructive',
+      });
+    } finally {
+      setDiscarding(false);
+    }
   };
 
   useEffect(() => {
@@ -316,7 +344,12 @@ export default function DomainsPage() {
         </p>
       )}
 
-      <DomainReservedPanel orders={reservedOrders} />
+      <DomainReservedPanel
+        orders={reservedOrders}
+        onDiscard={orderId => discardReservations(orderId)}
+        onDiscardAll={() => discardReservations()}
+        busy={discarding}
+      />
 
       <section className="overflow-hidden rounded-2xl border border-card-border bg-card">
         {results.length === 0 && (

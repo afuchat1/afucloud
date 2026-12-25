@@ -1,4 +1,4 @@
-import { ArrowRight, Clock } from 'lucide-react';
+import { ArrowRight, Clock, LoaderCircle, Trash2 } from 'lucide-react';
 import { formatMoney, PAYMENT_WINDOW_DAYS, paymentDeadline } from '@/lib/domain-cart';
 import { formatDate } from '@/lib/utils';
 
@@ -11,11 +11,24 @@ export type ReservedDomain = {
   createdAt: string;
 };
 
+type DomainReservedPanelProps = {
+  orders: ReservedDomain[];
+  /** Clears one reservation and releases the domain. */
+  onDiscard: (orderId: string) => void;
+  /** Clears every reservation at once. */
+  onDiscardAll: () => void;
+  /** True while a discard is in flight, so the buttons cannot be double-fired. */
+  busy?: boolean;
+};
+
 /**
  * Domains picked in an earlier visit whose payment never completed. Each one
- * links straight back to its checkout, so the payment can be finished here.
+ * links straight back to its checkout, so the payment can be finished here, and
+ * can be discarded when the person no longer wants it.
  */
-export function DomainReservedPanel({ orders }: { orders: ReservedDomain[] }) {
+export function DomainReservedPanel({
+  orders, onDiscard, onDiscardAll, busy = false,
+}: DomainReservedPanelProps) {
   if (orders.length === 0) return null;
   return (
     <section
@@ -28,6 +41,17 @@ export function DomainReservedPanel({ orders }: { orders: ReservedDomain[] }) {
         <span className="ml-auto shrink-0 text-xs text-muted-foreground">
           {orders.length} awaiting payment
         </span>
+        {orders.length > 1 && (
+          <button
+            type="button"
+            onClick={onDiscardAll}
+            disabled={busy}
+            data-testid="button-discard-all-reservations"
+            className="shrink-0 rounded-full px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+          >
+            Discard all
+          </button>
+        )}
       </div>
 
       <ul className="divide-y divide-border">
@@ -42,16 +66,30 @@ export function DomainReservedPanel({ orders }: { orders: ReservedDomain[] }) {
                   {deadline ? ` · held until ${formatDate(deadline)}` : ''}
                 </p>
               </div>
-              {order.purchaseUrl && (
-                <a
-                  href={order.purchaseUrl}
-                  data-testid={`link-complete-payment-${order.domainName}`}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+              <div className="flex shrink-0 items-center gap-1.5">
+                {order.purchaseUrl && (
+                  <a
+                    href={order.purchaseUrl}
+                    data-testid={`link-complete-payment-${order.domainName}`}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    Complete payment
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDiscard(order.id)}
+                  disabled={busy}
+                  data-testid={`button-discard-reservation-${order.domainName}`}
+                  aria-label={`Discard the reservation for ${order.domainName}`}
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
                 >
-                  Complete payment
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </a>
-              )}
+                  {busy
+                    ? <LoaderCircle className="h-4 w-4 animate-spin" />
+                    : <Trash2 className="h-4 w-4" />}
+                </button>
+              </div>
             </li>
           );
         })}
