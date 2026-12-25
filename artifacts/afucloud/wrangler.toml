@@ -4,6 +4,13 @@ main = ".open-next/worker.js"
 compatibility_date = "2026-10-02"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
+
+# ── Worker Previews (Workers Builds preview builds) ───────────────────────────
+# Preview builds for non-production branches run `wrangler preview`, which
+# requires a `previews` block and reports its Preview URL through `preview_urls`.
+previews = { }
+preview_urls = true
+
 routes = [
   { pattern = "cloud.afuchat.com/*", zone_name = "afuchat.com" }
 ]
