@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
+import { rememberedCountryCode } from '@/lib/domain-cart';
 import { Link } from '@/lib/navigation';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
@@ -261,7 +262,8 @@ export function DomainRegistrationPanel({
       postalCode: profile.address?.postalCode || '',
       // The profile stores the country as typed, so a full name is reduced to
       // the two-letter code the registrar requires.
-      countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase(),
+      countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+        rememberedCountryCode(),
     };
     setRegistrant(current => {
       let changed = false;

@@ -18,6 +18,7 @@ import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibili
 import { DomainTermSelect } from '@/components/domain-term-select';
 import {
   cartTermTotal, emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
+  rememberCountryCode, rememberedCountryCode,
   saveCartItems, saveCartRegistrant, withoutCartDomains,
   type CartItem, type CartRegistrant,
 } from '@/lib/domain-cart';
@@ -143,7 +144,11 @@ export default function DomainsPage() {
         city: profile.address?.city || '',
         state: profile.address?.state || '',
         postalCode: profile.address?.postalCode || '',
-        countryCode: profile.address?.countryCode || '',
+        // A profile can hold the country as a name ("UGANDA"), which is reduced
+        // to the two-letter code the registrar wants; otherwise the code used on
+        // the last purchase is reused.
+        countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+          rememberedCountryCode(),
       };
     });
   }, [profileQuery.data]);
@@ -263,7 +268,9 @@ export default function DomainsPage() {
   const contactComplete = registrantMissing.length === 0;
 
   const setContact = (key: keyof CartRegistrant, value: string) => {
-    setRegistrant(current => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase() : value }));
+    const next = key === 'countryCode' ? value.toUpperCase() : value;
+    if (key === 'countryCode') rememberCountryCode(next);
+    setRegistrant(current => ({ ...current, [key]: next }));
   };
 
   /** Keeps the profile in step with the registrant form. Never blocks checkout. */

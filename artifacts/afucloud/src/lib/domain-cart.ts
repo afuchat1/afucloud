@@ -192,6 +192,32 @@ export function saveCartItems(items: CartItem[]): void {
   }
 }
 
+const COUNTRY_CODE_KEY = 'afucloud:domain-cart:country-code';
+
+/**
+ * The country code last entered at checkout. A profile that stores the country
+ * as a name leaves the field empty, so the code is kept here instead of being
+ * typed again for every purchase.
+ */
+export function rememberedCountryCode(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const saved = window.localStorage.getItem(COUNTRY_CODE_KEY) || '';
+    return /^[A-Za-z]{2}$/.test(saved) ? saved.toUpperCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function rememberCountryCode(code: string): void {
+  if (typeof window === 'undefined' || !/^[A-Za-z]{2}$/.test(code)) return;
+  try {
+    window.localStorage.setItem(COUNTRY_CODE_KEY, code.toUpperCase());
+  } catch {
+    // Remembering is a convenience; checkout still works without it.
+  }
+}
+
 const CART_REGISTRANT_PREFIX = 'afucloud:domain-cart:';
 const CART_REGISTRANT_TTL_MS = 30 * 60 * 1000;
 
