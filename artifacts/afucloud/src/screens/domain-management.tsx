@@ -82,6 +82,7 @@ export default function DomainManagementPage() {
   const [hostnameService, setHostnameService] = useState('cdn');
   const [busy, setBusy] = useState<string | null>(null);
   const connection = useGetCloudflareConnection();
+  const cloudflareNeedsReconnect = connection.data?.needsReconnect === true;
   const autoConfigure = useAutoConfigureDomainVerification();
 
   const { data: domains = [], isLoading } = useQuery<Domain[]>({
@@ -216,6 +217,17 @@ export default function DomainManagementPage() {
         actions={<Button className="gap-2" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" />Add domain</Button>}
       />
 
+      {cloudflareNeedsReconnect && (
+        <section
+          className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
+          data-testid="cloudflare-reconnect-notice"
+        >
+          <p>
+            <strong>Cloudflare needs to be reconnected.</strong> The saved authorization expired and could not be renewed, so automatic DNS and ownership setup stay paused until you reconnect from a domain below.
+          </p>
+        </section>
+      )}
+
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <Link href="/domains" className="font-medium text-primary hover:underline">Buy a new domain</Link>
         <span className="text-muted-foreground">·</span>
@@ -305,7 +317,7 @@ export default function DomainManagementPage() {
                       </div>
                       <div className="flex shrink-0 flex-wrap gap-2">
                         {providers[selected.id]?.provider === 'afucloud' && <Button size="sm" onClick={() => configureInAfuCloud(selected)} disabled={busy === `configure-${selected.id}`} className="gap-1.5" data-testid="auto-configure-ownership"><Sparkles className="h-3.5 w-3.5" />{busy === `configure-${selected.id}` ? 'Configuring…' : 'Configure DNS'}</Button>}
-                        {providers[selected.id]?.provider === 'cloudflare' && <Button size="sm" onClick={() => configureInCloudflare(selected)} disabled={autoConfigure.isPending} className="gap-1.5" data-testid="auto-configure-ownership"><SiCloudflare className="h-3.5 w-3.5" aria-hidden="true" />{connection.data?.connected ? 'Auto-configure DNS' : 'Connect Cloudflare'}</Button>}
+                        {providers[selected.id]?.provider === 'cloudflare' && <Button size="sm" onClick={() => configureInCloudflare(selected)} disabled={autoConfigure.isPending} className="gap-1.5" data-testid="auto-configure-ownership"><SiCloudflare className="h-3.5 w-3.5" aria-hidden="true" />{connection.data?.connected ? 'Auto-configure DNS' : cloudflareNeedsReconnect ? 'Reconnect Cloudflare' : 'Connect Cloudflare'}</Button>}
                         <Button size="sm" variant="outline" onClick={() => verifyDomain(selected)} disabled={busy === `verify-${selected.id}`} className="gap-1.5" data-testid="verify-domain"><RefreshCw className="h-3.5 w-3.5" />{busy === `verify-${selected.id}` ? 'Checking…' : 'Check DNS'}</Button>
                       </div>
                     </div>

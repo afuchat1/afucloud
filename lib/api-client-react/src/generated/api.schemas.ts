@@ -360,6 +360,8 @@ export interface WebhookUpdate {
 
 export interface CloudflareConnectionStatus {
   connected: boolean;
+  /** True when the stored authorization can no longer be renewed, so the user has to reconnect Cloudflare. */
+  needsReconnect: boolean;
   /** @nullable */
   expiresAt?: string | null;
   scopes?: string[];

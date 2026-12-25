@@ -100,6 +100,44 @@ export async function getCloudflareOrganizationAccessToken(
   return decryptToken(connection.encrypted_access_token, oauthEnv(env));
 }
 
+/**
+ * What the dashboard renders for a personal Cloudflare connection. A stored row
+ * alone does not mean the connection works, so the report is built from a token
+ * that was actually resolved.
+ */
+export type CloudflareConnectionReport = {
+  connected: boolean;
+  needsReconnect: boolean;
+  expiresAt: string | null;
+  scopes: string[];
+};
+
+/**
+ * Reports what actually works, not just whether a row exists. A connection
+ * whose token can no longer be renewed is reported as needing a reconnect, so
+ * the dashboard never shows a dead connection as connected.
+ */
+export async function describeCloudflareConnection(
+  db: DbClient,
+  userId: string,
+  env: Env,
+): Promise<CloudflareConnectionReport> {
+  const connection = await db.getCloudflareConnection(userId);
+  if (!connection) {
+    return { connected: false, needsReconnect: false, expiresAt: null, scopes: [] };
+  }
+  const details = {
+    expiresAt: connection.access_expires_at ?? null,
+    scopes: connection.scopes ?? [],
+  };
+  try {
+    await getCloudflareUserAccessToken(db, userId, env);
+    return { connected: true, needsReconnect: false, ...details };
+  } catch {
+    return { connected: false, needsReconnect: true, ...details };
+  }
+}
+
 export async function getCloudflareUserAccessToken(
   db: DbClient,
   userId: string,
