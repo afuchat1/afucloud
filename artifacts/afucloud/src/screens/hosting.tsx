@@ -498,14 +498,14 @@ export default function HostingPage() {
                   </ul>
                   <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
                     Your plan keeps a limited number of sites active. A paused site stops building and deploying
-                    until you resume it — pause another site to swap the active slot, or upgrade. Hosting plans
-                    start at $3/month, paid by card.
+                    until you resume it — pause another site to swap the active slot, or upgrade. One plan covers
+                    cloud and hosting, paid by card.
                   </p>
                   <a
                     href="/#pricing"
                     className="mt-2 inline-flex items-center rounded-md border border-input px-2.5 py-1.5 text-[12px] font-semibold text-foreground transition-colors hover:bg-muted"
                   >
-                    View hosting plans
+                    View plans
                   </a>
                 </div>
               )}
