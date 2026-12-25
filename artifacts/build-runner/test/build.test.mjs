@@ -11,6 +11,7 @@ import {
   findWorkerConfig,
   parseWorkerUrl,
   resolveOutputPath,
+  resolveWorkerDeployConfig,
 } from "../src/build.mjs";
 
 const passingBuild = `
@@ -175,6 +176,47 @@ test("deployWorker explains a repository with no Workers build configuration", a
         return true;
       },
     );
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a Worker config the build's plugin wrote is deployed instead of refused", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-plugin-config-"));
+  try {
+    // The framework plugin writes its deploy config, so a plain `wrangler
+    // deploy` finds the Worker even when the repository ships no config.
+    await mkdir(path.join(rootDir, ".wrangler", "deploy"), { recursive: true });
+    await writeFile(
+      path.join(rootDir, ".wrangler", "deploy", "config.json"),
+      JSON.stringify({ configPath: "../../dist/server/wrangler.json" }),
+    );
+    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, found: true });
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a Worker config only the build wrote is passed to Wrangler explicitly", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-built-config-"));
+  try {
+    await mkdir(path.join(rootDir, "dist", "server"), { recursive: true });
+    await writeFile(
+      path.join(rootDir, "dist", "server", "wrangler.json"),
+      JSON.stringify({ name: "acme-site", main: "index.js" }),
+    );
+    const resolved = await resolveWorkerDeployConfig(rootDir);
+    assert.equal(resolved.found, true);
+    assert.equal(resolved.configPath, path.join(rootDir, "dist", "server", "wrangler.json"));
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a build with no Worker config at all is not deployable", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-no-config-"));
+  try {
+    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, found: false });
   } finally {
     await rm(rootDir, { recursive: true, force: true });
   }
