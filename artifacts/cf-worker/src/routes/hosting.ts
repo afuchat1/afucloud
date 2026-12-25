@@ -395,7 +395,7 @@ async function createDeploymentRow(
   project: any,
   input: {
     environment: DeploymentEnvironment;
-    trigger: "manual" | "push" | "pull_request" | "redeploy";
+    trigger: "manual" | "push" | "pull_request" | "redeploy" | "rollback";
     branch: string;
     commitSha: string;
     commitMessage?: string | null;
@@ -1394,10 +1394,36 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id || source.environment !== "production" ||
-      source.status !== "ready" || !source.provider_deployment_id) {
+      source.status !== "ready") {
     return c.json({ error: "Choose a successful production deployment to roll back to." }, 409);
   }
   try {
+    // A Worker site has no provider-side rollback: its previous commit is built
+    // and deployed again, and the current version keeps serving until that
+    // build succeeds.
+    if (project.runtime === "worker") {
+      const deployment = await createDeploymentRow(db, project, {
+        environment: "production",
+        trigger: "rollback",
+        branch: source.branch,
+        commitSha: source.commit_sha,
+        commitMessage: `Rollback to ${source.commit_sha.slice(0, 7)}`,
+        sourceDeploymentId: source.id,
+      });
+      if (!deployment) throw new Error("Rollback could not be queued.");
+      scheduleDeployment(c, c.env, db, deployment);
+      await db.logActivity({
+        user_id: userId,
+        action: "rollback",
+        resource: "hosting_deployment",
+        resource_id: deployment.id,
+        metadata: { projectId: project.id, sourceDeploymentId: source.id },
+      });
+      return c.json(publicDeployment(deployment), 202);
+    }
+    if (!source.provider_deployment_id) {
+      return c.json({ error: "This deployment has no provider build to restore." }, 409);
+    }
     const token = cloudflareTokenForProject(c.env);
     const providerDeployment = await rollbackPagesDeployment(
       token,
