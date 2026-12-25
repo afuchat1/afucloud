@@ -352,13 +352,13 @@ export default function HostingPage() {
         />
       )}
 
-      <section className="overflow-hidden rounded-xl bg-[#333939] text-white shadow-[0_18px_48px_rgba(0,0,0,0.35)] ring-1 ring-white/15">
-        <div className="flex items-center gap-1.5 border-b border-white/10 px-4 py-2.5 text-[11px] font-medium text-white/85">
+      <section className="overflow-hidden rounded-xl bg-card text-foreground shadow-lg ring-1 ring-border">
+        <div className="flex items-center gap-1.5 border-b border-border px-4 py-2.5 text-[11px] font-medium text-muted-foreground">
           <span>All projects</span>
           <span aria-hidden="true">/</span>
           <span>Projects</span>
           <span aria-hidden="true">/</span>
-          <span className="font-semibold text-white">Hosting</span>
+          <span className="font-semibold text-foreground">Hosting</span>
           <span className="ml-auto inline-flex items-center gap-1.5">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0EA85F]" aria-hidden="true" />
             {projects.length === 0 ? 'No sites yet' : `${projects.length} ${projects.length === 1 ? 'site' : 'sites'}`}
@@ -367,12 +367,12 @@ export default function HostingPage() {
 
         <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h1 className="text-[28px] font-bold leading-tight tracking-tight text-white">Hosting</h1>
-            <p className="mt-1.5 text-[13px] font-medium leading-relaxed text-white/85">
+            <h1 className="text-[28px] font-bold leading-tight tracking-tight text-foreground">Hosting</h1>
+            <p className="mt-1.5 text-[13px] font-medium leading-relaxed text-muted-foreground">
               {installations.length > 0 ? (
                 <>
                   Connected to GitHub as{' '}
-                  <span className="font-semibold text-[#3FDB9C]">{installations.map((item) => `@${item.accountLogin}`).join(', ')}</span>
+                  <span className="font-semibold text-primary">{installations.map((item) => `@${item.accountLogin}`).join(', ')}</span>
                 </>
               ) : (
                 'Deploy a GitHub repository and follow every build.'
@@ -386,7 +386,7 @@ export default function HostingPage() {
               disabled={connectMutation.isPending || !canManage}
               title={canManage ? undefined : 'Only organization owners and admins can connect GitHub'}
               data-testid="button-connect-github"
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/25 px-2.5 py-1.5 text-[13px] font-semibold text-white transition-colors hover:bg-white/10 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50"
             >
               <Github className="h-3.5 w-3.5" aria-hidden="true" />
               {installations.length > 0 ? 'Reconnect GitHub' : 'Connect GitHub'}
@@ -405,7 +405,7 @@ export default function HostingPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4 border-b border-white/5 px-4" role="tablist" aria-label="Hosting views">
+        <div className="flex items-center gap-4 border-b border-border px-4" role="tablist" aria-label="Hosting views">
           {consoleTabs.map((tab) => (
             <button
               key={tab.key}
@@ -416,8 +416,8 @@ export default function HostingPage() {
               className={cn(
                 '-mb-px border-b-2 py-2.5 text-[14px] font-semibold transition-colors',
                 consoleTab === tab.key
-                  ? 'border-[#0EA85F] text-white'
-                  : 'border-transparent text-white/80 hover:text-white',
+                  ? 'border-primary text-foreground'
+                  : 'border-transparent text-muted-foreground hover:text-foreground',
               )}
             >
               {tab.label}
@@ -427,7 +427,7 @@ export default function HostingPage() {
 
         <div className="px-4 py-4">
           {!configured && (
-            <div className="mb-3 rounded-md border border-[#FF3B30]/40 bg-[#FF3B30]/10 px-3 py-2 text-[12px] text-[#FF8A82]">
+            <div className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
               GitHub hosting is not configured on the API. Add the GitHub App settings before connecting an account.
             </div>
           )}
@@ -435,7 +435,7 @@ export default function HostingPage() {
           {installationsQuery.isLoading || projectsQuery.isLoading ? (
             <div className="space-y-2">
               {[...Array(3)].map((_, index) => (
-                <div key={index} className="h-14 animate-pulse rounded-md bg-white/[0.04]" />
+                <div key={index} className="h-14 animate-pulse rounded-md bg-muted" />
               ))}
             </div>
           ) : installations.length === 0 ? (

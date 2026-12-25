@@ -71,12 +71,12 @@ export function HostingSettingsTab({ project, onSaved }: Props) {
           saveMutation.mutate();
         }}
       >
-        <div className="rounded-md border border-white/15 bg-white/[0.04] px-3 py-2.5">
-          <p className="text-[12px] font-medium text-white/85">
-            Framework <span className="font-semibold text-white">{project.framework ?? 'static'}</span> · root{' '}
-            <span className="font-mono text-[11px] text-white">{project.rootDirectory ?? '.'}</span>
+        <div className="rounded-md border border-border bg-muted px-3 py-2.5">
+          <p className="text-[12px] font-medium text-muted-foreground">
+            Framework <span className="font-semibold text-foreground">{project.framework ?? 'static'}</span> · root{' '}
+            <span className="font-mono text-[11px] text-foreground">{project.rootDirectory ?? '.'}</span>
           </p>
-          <p className="mt-1 text-[12px] font-medium leading-snug text-white/85">
+          <p className="mt-1 text-[12px] font-medium leading-snug text-muted-foreground">
             AfuCloud fills these in from the repository. Change them when the build picks the wrong app or
             command — for example a workspace at artifacts/my-app — then redeploy.
           </p>
@@ -116,14 +116,14 @@ export function HostingSettingsTab({ project, onSaved }: Props) {
             autoComplete="off"
             data-testid="input-project-output-directory"
           />
-          <p className="text-xs text-white/80">
+          <p className="text-xs text-muted-foreground">
             Leave a field empty to let AfuCloud detect it. The output directory is the folder Cloudflare
             publishes, relative to the repository root.
           </p>
         </div>
 
         {saveMutation.error && (
-          <p className="text-xs text-[#FF8A82]">{(saveMutation.error as Error).message}</p>
+          <p className="text-xs text-destructive">{(saveMutation.error as Error).message}</p>
         )}
 
         <div className="flex justify-end">

@@ -2,6 +2,7 @@ import { Link, useLocation } from '@/lib/navigation';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { Button } from '@/components/ui/button';
 import { PublicMobileMenu, type PublicNavLink } from '@/components/public-mobile-menu';
+import { ThemeToggle } from '@/components/theme-toggle';
 import { useDashboardSessionVisibility } from '@/hooks/use-dashboard-session-visibility';
 
 const publicNavigation: PublicNavLink[] = [
@@ -31,6 +32,7 @@ export function PublicHeader() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <ThemeToggle className="text-muted-foreground hover:bg-muted hover:text-foreground" />
           {session === 'unauthenticated' && (
             <>
               <Button asChild variant="ghost" size="sm" data-testid="button-sign-in"><Link href="/login">Sign in</Link></Button>

@@ -140,7 +140,7 @@ export function HostingDomainsTab({ projectId }: Props) {
         </div>
         <label
           htmlFor="forward-www"
-          className="flex items-start gap-2 text-xs text-white/80"
+          className="flex items-start gap-2 text-xs text-muted-foreground"
           data-testid="label-forward-www"
         >
           <Checkbox
@@ -152,25 +152,25 @@ export function HostingDomainsTab({ projectId }: Props) {
           />
           <span>
             Serve www too and forward the root domain to it.
-            <span className="block text-[11px] leading-relaxed text-white/75">
+            <span className="block text-[11px] leading-relaxed text-foreground/75">
               Uncheck to keep www free for another site.
             </span>
           </span>
         </label>
-        <p className="text-[11px] leading-relaxed text-white/75">
+        <p className="text-[11px] leading-relaxed text-foreground/75">
           A root domain needs an A record; subdomains need a CNAME.
         </p>
-        {addMutation.error && <p className="text-xs text-[#FF8A82]">{(addMutation.error as Error).message}</p>}
+        {addMutation.error && <p className="text-xs text-destructive">{(addMutation.error as Error).message}</p>}
       </form>
 
       <div className="space-y-2">
         <h4 className="text-sm font-medium">Domains on this site</h4>
         {domainsQuery.isLoading ? (
-          <div className="h-16 animate-pulse rounded-md border border-white/15 bg-white/[0.05]" />
+          <div className="h-16 animate-pulse rounded-md border border-border bg-muted" />
         ) : domainsQuery.error ? (
-          <p className="text-xs text-[#FF8A82]">{(domainsQuery.error as Error).message}</p>
+          <p className="text-xs text-destructive">{(domainsQuery.error as Error).message}</p>
         ) : domains.length === 0 ? (
-          <p className="text-sm text-white/80">No custom domains yet.</p>
+          <p className="text-sm text-muted-foreground">No custom domains yet.</p>
         ) : (
           <ul className="space-y-2">
             {domains.map((domain) => {
@@ -183,25 +183,25 @@ export function HostingDomainsTab({ projectId }: Props) {
               return (
                 <li
                   key={domain.id}
-                  className="rounded-md border border-white/15 p-3"
+                  className="rounded-md border border-border p-3"
                   data-testid={`domain-${domain.id}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <Globe className="h-4 w-4 shrink-0 text-white/80" />
+                      <Globe className="h-4 w-4 shrink-0 text-muted-foreground" />
                       {verified ? (
                         <a
                           href={`https://${domain.hostname}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-white underline-offset-4 hover:underline"
+                          className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-foreground underline-offset-4 hover:underline"
                           data-testid={`link-domain-${domain.id}`}
                         >
                           <span className="truncate">{domain.hostname}</span>
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                         </a>
                       ) : (
-                        <span className="truncate text-sm font-medium text-white">{domain.hostname}</span>
+                        <span className="truncate text-sm font-medium text-foreground">{domain.hostname}</span>
                       )}
                       <Badge
                         className={
@@ -229,12 +229,12 @@ export function HostingDomainsTab({ projectId }: Props) {
 
                   {showConfiguration && (
                     <>
-                      <div className="mt-2 space-y-1 rounded-md bg-white/[0.05] p-2">
+                      <div className="mt-2 space-y-1 rounded-md bg-muted p-2">
                         {dnsRecords(domain).map((record) => (
                           <div key={record.hostname} className="flex items-start justify-between gap-2">
-                            <p className="min-w-0 break-all font-mono text-xs text-white">
+                            <p className="min-w-0 break-all font-mono text-xs text-foreground">
                               {record.dnsRecord.type}{' '}
-                              <span className="text-white/80">{dnsRecordName(record)}</span>{' '}
+                              <span className="text-muted-foreground">{dnsRecordName(record)}</span>{' '}
                               → {dnsRecordValues(record).join(', ')}
                             </p>
                             <button
@@ -248,7 +248,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                             </button>
                           </div>
                         ))}
-                        <p className="font-sans text-[11px] leading-relaxed text-white/75">
+                        <p className="font-sans text-[11px] leading-relaxed text-foreground/75">
                           {domain.apex
                             ? domain.www
                               ? 'Root: an A record for the bare domain, a CNAME for www.'
@@ -258,7 +258,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-3">
                         {domain.sslStatus && (
-                          <span className="text-xs text-white/80">SSL {domain.sslStatus}</span>
+                          <span className="text-xs text-muted-foreground">SSL {domain.sslStatus}</span>
                         )}
                         <Button
                           size="sm"
@@ -274,7 +274,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="h-8 gap-1.5 text-[#FF8A82] hover:text-[#FF8A82]"
+                          className="h-8 gap-1.5 text-destructive hover:text-destructive"
                           onClick={() => removeMutation.mutate(domain.id)}
                           disabled={removing}
                           data-testid={`button-remove-${domain.id}`}
