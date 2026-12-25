@@ -3,7 +3,17 @@ import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
-import { ensurePlatformHostingTarget, pointHostingDomainAtSite } from "../lib/hosting-dns";
+import {
+  detachHostedSiteDomains,
+  ensurePlatformHostingTarget,
+  forwardApexToWww,
+  hostingDnsRecord,
+  isApexHostname,
+  pointHostingDomainAtSite,
+  removeApexWwwRedirect,
+  resolvePlatformAddresses,
+  type HostingDnsRecord,
+} from "../lib/hosting-dns";
 import { requestError } from "../lib/hosting-errors";
 import {
   addPagesDomain,
@@ -40,7 +50,8 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { detectFramework, frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
@@ -110,7 +121,7 @@ function publicDeployment(deployment: any) {
   };
 }
 
-function publicDomain(domain: any, pagesTarget: string) {
+function publicDomain(domain: any, dns: { apex: boolean; record: HostingDnsRecord }) {
   return {
     id: domain.id,
     projectId: domain.project_id,
@@ -118,10 +129,72 @@ function publicDomain(domain: any, pagesTarget: string) {
     verificationStatus: domain.verification_status,
     sslStatus: domain.ssl_status,
     providerDomainId: domain.provider_domain_id,
-    dnsRecord: { type: "CNAME", name: domain.hostname, value: pagesTarget },
+    // A root domain needs an A record and a subdomain a CNAME, so the record is
+    // decided per hostname instead of assuming a CNAME for everything.
+    apex: dns.apex,
+    dnsRecord: {
+      type: dns.record.type,
+      name: domain.hostname,
+      value: dns.record.values[0],
+      values: dns.record.values,
+    },
     createdAt: domain.created_at,
     updatedAt: domain.updated_at,
   };
+}
+
+/** The DNS record a hostname needs, so the dashboard never asks for an invalid one. */
+async function dnsForHostname(
+  hostname: string,
+  target: string,
+  addresses: string[],
+): Promise<{ apex: boolean; record: HostingDnsRecord }> {
+  const apex = await isApexHostname(hostname);
+  return { apex, record: hostingDnsRecord(apex, target, addresses) };
+}
+
+/**
+ * Attaches `www.<root>` to the same site, best effort. The name already
+ * belonging to another site must never fail the root domain add.
+ */
+async function attachWwwHostname(
+  db: DbClient,
+  token: string,
+  project: any,
+  organizationId: string,
+  userId: string,
+  rootHostname: string,
+  target: string,
+  addresses: string[],
+) {
+  const hostname = `www.${rootHostname}`;
+  try {
+    const existing = (await db.getHostingDomains(project.id, organizationId))
+      .find(item => item.hostname === hostname);
+    if (existing) return existing;
+    const providerDomain = await addPagesDomain(
+      token,
+      project.provider_account_id,
+      project.provider_project_name,
+      hostname,
+    );
+    const state = mapPagesDomain(providerDomain);
+    const created = await db.createHostingDomain({
+      user_id: userId,
+      organization_id: organizationId,
+      project_id: project.id,
+      hostname,
+      verification_token: null,
+      verification_status: state.verificationStatus,
+      ssl_status: state.sslStatus,
+      provider_domain_id: providerDomain.id ?? hostname,
+    });
+    if (!created) return null;
+    await pointHostingDomainAtSite(token, hostname, target, { apex: false, addresses });
+    return created;
+  } catch {
+    return null;
+  }
 }
 
 function githubConfigured(env: Env): boolean {
@@ -400,12 +473,17 @@ async function configurePagesEnvironment(
   });
 }
 
-function packageFilePath(rootDirectory: string): string {
-  return rootDirectory === "." ? "package.json" : `${rootDirectory}/package.json`;
-}
-
-function nextConfigPath(rootDirectory: string): string {
-  return rootDirectory === "." ? "next.config.js" : `${rootDirectory}/next.config.js`;
+/** Reads the first Next config file the app actually ships, wherever it lives. */
+async function readNextConfig(
+  token: string,
+  repositoryFullName: string,
+  rootDirectory: string,
+): Promise<string | null> {
+  for (const path of nextConfigPaths(rootDirectory)) {
+    const contents = await readGitHubRepositoryFile(token, repositoryFullName, path);
+    if (contents !== null) return contents;
+  }
+  return null;
 }
 
 function asGitHubRepository(value: GitHubRepository) {
@@ -415,6 +493,7 @@ function asGitHubRepository(value: GitHubRepository) {
     name: value.name,
     private: value.private,
     defaultBranch: value.default_branch,
+    pushedAt: value.pushed_at ?? null,
     owner: { login: value.owner.login, id: value.owner.id == null ? null : String(value.owner.id) },
   };
 }
@@ -692,23 +771,31 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     const rootDirectory = isSafeRelativePath(requestedRoot) ? requestedRoot : ".";
     const token = await installationToken(db, c.get("organizationId")!, c.req.param("installationId"), c.env);
     const repositoryFullName = `${c.req.param("owner")}/${c.req.param("repository")}`;
-    const packageJson = await readGitHubRepositoryFile(token, repositoryFullName, packageFilePath(rootDirectory));
-    const framework = detectFramework(packageJson);
-    const defaults = frameworkBuildDefaults[framework];
+    // A monorepo root has no framework of its own, so the plan comes from the
+    // workspace app that actually builds instead of the raw repository.
+    const plan = await resolveBuildPlan(token, repositoryFullName, rootDirectory);
+    const framework = plan.framework;
+    const appDirectory = plan.directory ?? rootDirectory;
     let staticExportRequired = false;
     if (framework === "nextjs") {
-      const nextConfig = await readGitHubRepositoryFile(token, repositoryFullName, nextConfigPath(rootDirectory));
-      staticExportRequired = !nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig);
+      const nextConfig = await readNextConfig(token, repositoryFullName, appDirectory);
+      staticExportRequired = !hasStaticExport(nextConfig);
     }
     return c.json({
       framework,
-      installCommand: defaults?.install ?? null,
-      buildCommand: defaults?.build ?? null,
-      outputDirectory: defaults?.output ?? null,
+      installCommand: plan.installCommand,
+      buildCommand: plan.buildCommand,
+      outputDirectory: plan.outputDirectory,
+      appDirectory: plan.directory,
       staticExportRequired,
     });
   } catch (error) {
     const result = requestError(error);
+    console.error("hosting.build-settings.failed", {
+      repository: `${c.req.param("owner")}/${c.req.param("repository")}`,
+      status: result.status,
+      message: result.message,
+    });
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
 });
@@ -832,12 +919,18 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
         installCommand: frameworkBuildDefaults[requestedFramework]?.install ?? null,
         buildCommand: frameworkBuildDefaults[requestedFramework]?.build ?? null,
         outputDirectory: frameworkBuildDefaults[requestedFramework]?.output ?? null,
+        directory: null,
       };
     const detectedFramework = plan.framework;
     let resolvedOutputDirectory = outputDirectory || plan.outputDirectory || null;
     if (detectedFramework === "nextjs") {
-      const nextConfig = await readGitHubRepositoryFile(token, repository.full_name, nextConfigPath(rootDirectory));
-      if (!nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig)) {
+      // The app can live in a workspace folder, so its config is read there.
+      const nextConfig = await readNextConfig(
+        token,
+        repository.full_name,
+        plan.directory ?? rootDirectory,
+      );
+      if (!hasStaticExport(nextConfig)) {
         return c.json({
           error: "Next.js requires static export configuration (output: 'export') for AfuCloud hosting. Server-rendered Next.js apps need a dedicated runtime.",
           runtimeUnavailable: true,
@@ -1037,6 +1130,10 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
     const token = cloudflareTokenForProject(c.env);
+    // Clear the site out of the account completely: detach its hostnames and
+    // remove their DNS records first, so no domain is left aimed at a site that
+    // no longer exists.
+    await detachHostedSiteDomains(token, c.env, project.provider_account_id, project.provider_project_name);
     try {
       await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
     } catch (error) {
@@ -1378,7 +1475,21 @@ hosting.get("/projects/:projectId/domains", requireAuth, requireAccountAuth, asy
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
     const domains = await db.getHostingDomains(project.id, organizationId);
     const target = await hostingTargetForProject(db, c.env, organizationId, project);
-    return c.json(domains.map(domain => publicDomain(domain, target)));
+    const addresses = await resolvePlatformAddresses(target);
+    return c.json(await Promise.all(
+      domains.map(async domain => {
+        const dns = await dnsForHostname(domain.hostname, target, addresses);
+        // A root domain carries its www host, so every record the site needs is
+        // shown and copied together instead of one value at a time.
+        const www = dns.apex
+          ? domains.find(item => item.hostname === `www.${domain.hostname}`) ?? null
+          : null;
+        return {
+          ...publicDomain(domain, dns),
+          www: www ? publicDomain(www, { apex: false, record: hostingDnsRecord(false, target, addresses) }) : null,
+        };
+      }),
+    ));
   } catch {
     return c.json({ error: "Hosting domains could not be loaded." }, 502);
   }
@@ -1427,12 +1538,30 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
       project.provider_account_id,
       project.provider_project_name,
     );
+    const addresses = await resolvePlatformAddresses(target);
+    const apex = await isApexHostname(hostname);
     // Hosting and DNS are one product: when the domain lives in the connected
     // account, adding it here also points it at the site.
-    const dns = await pointHostingDomainAtSite(token, hostname, target);
+    const dns = await pointHostingDomainAtSite(token, hostname, target, { apex, addresses });
+    // A root domain and its www host belong together by default, so the root
+    // forwards to www instead of one of them being left half-configured. The
+    // choice is explicit: skipping it keeps www free for another site.
+    const forwardWww = apex && input?.forwardWww !== false;
+    const www = forwardWww
+      ? await attachWwwHostname(db, token, project, organizationId, userId, hostname, target, addresses)
+      : null;
+    const wwwRedirect = forwardWww
+      ? www
+        ? await forwardApexToWww(token, hostname)
+        : null
+      : { configured: false, message: `www.${hostname} was left free for another site.` };
     return c.json({
-      ...publicDomain(domain, target),
+      ...publicDomain(domain, { apex, record: hostingDnsRecord(apex, target, addresses) }),
       dns,
+      www: www
+        ? publicDomain(www, { apex: false, record: hostingDnsRecord(false, target, addresses) })
+        : null,
+      wwwRedirect,
     }, 201);
   } catch (error) {
     const result = requestError(error);
@@ -1461,16 +1590,14 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
       updated_at: new Date().toISOString(),
     });
     if (!updated) throw new Error("Hosting domain status could not be saved.");
+    const target = await ensurePlatformHostingTarget(
+      token,
+      c.env,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
     return c.json({
-      ...publicDomain(
-        updated,
-        await ensurePlatformHostingTarget(
-          token,
-          c.env,
-          project.provider_account_id,
-          project.provider_project_name,
-        ),
-      ),
+      ...publicDomain(updated, await dnsForHostname(updated.hostname, target, await resolvePlatformAddresses(target))),
       checkedAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -1491,6 +1618,9 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
     const token = cloudflareTokenForProject(c.env);
     await deletePagesDomain(token, project.provider_account_id, project.provider_project_name, domain.hostname);
     await db.deleteHostingDomain(domain.id, organizationId);
+    // A removed root domain must not keep forwarding to a www host that no
+    // longer serves this site.
+    await removeApexWwwRedirect(token, domain.hostname);
     return c.json({ message: "Custom domain removed from this Pages project." });
   } catch (error) {
     const result = requestError(error);

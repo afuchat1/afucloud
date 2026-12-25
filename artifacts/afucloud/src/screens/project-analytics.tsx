@@ -56,7 +56,7 @@ export default function ProjectAnalyticsPage() {
 
   return (
     <div className="space-y-6">
-      <Link href={`/projects/${projectId}`}>
+      <Link href={`/projects/detail?id=${projectId}`}>
         <Button variant="ghost" size="sm" className="gap-2 -ml-2">
           <ArrowLeft className="h-4 w-4" />
           Back to {project?.name || 'Project'}

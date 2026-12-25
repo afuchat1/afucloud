@@ -215,6 +215,8 @@ export interface GitHubRepository {
   name: string;
   private: boolean;
   default_branch: string;
+  /** ISO timestamp of the last push, used to rank repositories by newest commit. */
+  pushed_at?: string | null;
   owner: { login: string; id?: number };
 }
 

@@ -1,6 +1,14 @@
 import { buildDnsRecordPayload, cloudflareApi } from "@workspace/cloudflare-integration";
 import { AFUCLOUD_SITE_DOMAIN, platformSiteHostname } from "@workspace/hosting-core";
-import { addPagesDomain, listPagesDomains } from "./cloudflare-pages";
+import { addPagesDomain, deletePagesDomain, listPagesDomains } from "./cloudflare-pages";
+import {
+  hasApexWwwRedirect,
+  REDIRECT_PHASE,
+  type RedirectRule,
+  type RedirectRuleset,
+  withApexWwwRedirect,
+  withoutApexWwwRedirect,
+} from "./hosting-redirect-rules";
 
 export interface HostingDnsOutcome {
   configured: boolean;
@@ -21,6 +29,8 @@ interface DnsRecordRow {
   content: string;
 }
 
+
+
 function domainSuffixes(hostname: string): string[] {
   const labels = hostname.toLowerCase().replace(/\.$/, "").split(".");
   return labels.slice(0, -1).map((_, index) => labels.slice(index).join("."));
@@ -28,6 +38,63 @@ function domainSuffixes(hostname: string): string[] {
 
 function normalizeTarget(value: string): string {
   return value.trim().toLowerCase().replace(/\.$/, "");
+}
+
+const DNS_LOOKUP_TIMEOUT_MS = 5_000;
+
+export interface HostingDnsRecord {
+  type: "A" | "CNAME";
+  values: string[];
+}
+
+/**
+ * The record one hostname needs. A root domain cannot hold a CNAME, so it gets
+ * an A record on the platform's addresses; every subdomain is a CNAME to the
+ * platform hostname.
+ */
+export function hostingDnsRecord(apex: boolean, target: string, addresses: string[]): HostingDnsRecord {
+  if (apex && addresses.length) return { type: "A", values: addresses.map(normalizeTarget) };
+  return { type: "CNAME", values: [normalizeTarget(target)] };
+}
+
+async function queryDns(name: string, type: "A" | "NS"): Promise<Array<{ type?: number; data?: string }>> {
+  const url = new URL("https://cloudflare-dns.com/dns-query");
+  url.searchParams.set("name", name);
+  url.searchParams.set("type", type);
+  const response = await fetch(url, {
+    headers: { accept: "application/dns-json" },
+    signal: AbortSignal.timeout(DNS_LOOKUP_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error("DNS lookup failed");
+  const dns = await response.json() as { Answer?: Array<{ type?: number; data?: string }> };
+  return dns.Answer ?? [];
+}
+
+/**
+ * True when the hostname is the apex of its own zone, which public DNS answers
+ * with NS records. The label count is only a fallback, so a lookup hiccup never
+ * hides a domain from the dashboard.
+ */
+export async function isApexHostname(hostname: string): Promise<boolean> {
+  try {
+    const answers = await queryDns(hostname, "NS");
+    return answers.some(answer => answer.type === 2 && Boolean(answer.data?.trim()));
+  } catch {
+    return hostname.split(".").length === 2;
+  }
+}
+
+/** IPv4 addresses the platform hostname answers on, used for apex A records. */
+export async function resolvePlatformAddresses(target: string): Promise<string[]> {
+  try {
+    const answers = await queryDns(target, "A");
+    return answers
+      .filter(answer => answer.type === 1 && Boolean(answer.data))
+      .map(answer => normalizeTarget(answer.data as string))
+      .filter(address => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(address));
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -126,8 +193,12 @@ export async function pointHostingDomainAtSite(
   accessToken: string,
   hostname: string,
   target: string,
+  options: { apex?: boolean; addresses?: string[] } = {},
 ): Promise<HostingDnsOutcome> {
-  const manual = `Add a CNAME record for ${hostname} pointing to ${target}, then check the status.`;
+  const desired = hostingDnsRecord(Boolean(options.apex), target, options.addresses ?? []);
+  const manual = desired.type === "A"
+    ? `Add an A record for ${hostname} pointing to ${desired.values.join(" and ")}, then check the status.`
+    : `Add a CNAME record for ${hostname} pointing to ${target}, then check the status.`;
   let zone: DnsZone | null;
   try {
     zone = await findZone(accessToken, hostname);
@@ -147,9 +218,11 @@ export async function pointHostingDomainAtSite(
     return { configured: false, message: manual };
   }
 
-  const conflict = records.find(
-    record => record.type !== "CNAME" || normalizeTarget(record.content) !== normalizeTarget(target),
-  );
+  const matches = (record: DnsRecordRow) =>
+    record.type.toUpperCase() === desired.type &&
+    desired.values.some(value => normalizeTarget(record.content) === normalizeTarget(value));
+
+  const conflict = records.find(record => !matches(record));
   if (conflict) {
     return {
       configured: false,
@@ -161,15 +234,17 @@ export async function pointHostingDomainAtSite(
   }
 
   try {
-    await cloudflareApi(accessToken, `zones/${zone.id}/dns_records`, {
-      method: "POST",
-      body: JSON.stringify(
-        buildDnsRecordPayload(
-          { type: "CNAME", name: hostname, content: target, proxied: true, ttl: 1 },
-          zone.name,
+    for (const value of desired.values) {
+      await cloudflareApi(accessToken, `zones/${zone.id}/dns_records`, {
+        method: "POST",
+        body: JSON.stringify(
+          buildDnsRecordPayload(
+            { type: desired.type, name: hostname, content: value, proxied: true, ttl: 1 },
+            zone.name,
+          ),
         ),
-      ),
-    });
+      });
+    }
   } catch {
     return { configured: false, message: manual };
   }
@@ -177,4 +252,127 @@ export async function pointHostingDomainAtSite(
     configured: true,
     message: `AfuCloud connected ${hostname} automatically. A secure certificate is issued once DNS resolves.`,
   };
+}
+
+async function redirectRules(accessToken: string, zoneId: string): Promise<RedirectRule[]> {
+  try {
+    const result = await cloudflareApi<RedirectRuleset>(
+      accessToken,
+      `zones/${zoneId}/rulesets/phases/${REDIRECT_PHASE}/entrypoint`,
+    );
+    return result.result?.rules ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Sends visitors of a root domain to its www host, so the site has one address
+ * instead of two. Only the zone holding the domain can carry the rule; a domain
+ * living elsewhere gets the manual instruction instead.
+ */
+export async function forwardApexToWww(accessToken: string, hostname: string): Promise<HostingDnsOutcome> {
+  const manual = `Add a redirect from ${hostname} to www.${hostname} at your DNS provider.`;
+  let zone: DnsZone | null;
+  try {
+    zone = await findZone(accessToken, hostname);
+  } catch {
+    return { configured: false, message: manual };
+  }
+  if (!zone) return { configured: false, message: manual };
+
+  try {
+    const rules = await redirectRules(accessToken, zone.id);
+    if (!hasApexWwwRedirect(rules, hostname)) {
+      await cloudflareApi(accessToken, `zones/${zone.id}/rulesets/phases/${REDIRECT_PHASE}/entrypoint`, {
+        method: "PUT",
+        body: JSON.stringify({ rules: withApexWwwRedirect(rules, hostname) }),
+      });
+    }
+    return { configured: true, message: `${hostname} forwards to www.${hostname}.` };
+  } catch {
+    return { configured: false, message: manual };
+  }
+}
+
+/** Drops the root-to-www redirect of a hostname, best effort, when it is removed. */
+export async function removeApexWwwRedirect(accessToken: string, hostname: string): Promise<void> {
+  try {
+    const zone = await findZone(accessToken, hostname);
+    if (!zone) return;
+    const rules = await redirectRules(accessToken, zone.id);
+    if (!hasApexWwwRedirect(rules, hostname)) return;
+    const remaining = withoutApexWwwRedirect(rules, hostname);
+    const path = `zones/${zone.id}/rulesets/phases/${REDIRECT_PHASE}/entrypoint`;
+    if (remaining.length) {
+      await cloudflareApi(accessToken, path, { method: "PUT", body: JSON.stringify({ rules: remaining }) });
+    } else {
+      await cloudflareApi(accessToken, path, { method: "DELETE" });
+    }
+  } catch {
+    // A leftover redirect is harmless once the domain no longer serves the site.
+  }
+}
+
+/**
+ * Removes the DNS records a hosted hostname published, so deleting a site
+ * leaves no record behind. Only records already aimed at the site's targets are
+ * deleted, so an unrelated record with the same name is never touched.
+ */
+export async function removeHostingDomainRecords(
+  accessToken: string,
+  hostname: string,
+  targets: string[],
+): Promise<void> {
+  if (!targets.length) return;
+  try {
+    const zone = await findZone(accessToken, hostname);
+    if (!zone) return;
+    const existing = await cloudflareApi<DnsRecordRow[]>(
+      accessToken,
+      `zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`,
+    );
+    const wanted = new Set(targets.map(normalizeTarget));
+    for (const record of existing.result ?? []) {
+      if (!wanted.has(normalizeTarget(record.content))) continue;
+      await cloudflareApi(accessToken, `zones/${zone.id}/dns_records/${record.id}`, { method: "DELETE" });
+    }
+  } catch {
+    // A record the connected account cannot reach must not block deletion.
+  }
+}
+
+/**
+ * Clears a site out of the account: every hostname it published — its custom
+ * domains and the platform hostname — is detached from the provider project and
+ * its DNS record removed. The provider project can then be deleted without
+ * leaving a hostname aimed at a site that no longer exists.
+ */
+export async function detachHostedSiteDomains(
+  accessToken: string,
+  env: { AFU_HOSTING_CNAME_DOMAIN?: string },
+  accountId: string,
+  providerProjectName: string,
+): Promise<void> {
+  const providerHost = normalizeTarget(`${providerProjectName}.pages.dev`);
+  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName));
+  const addresses = await resolvePlatformAddresses(platformHost);
+  let domains: Array<{ name: string }>;
+  try {
+    domains = await listPagesDomains(accessToken, accountId, providerProjectName);
+  } catch {
+    return;
+  }
+  for (const domain of domains) {
+    const hostname = normalizeTarget(domain.name ?? "");
+    if (!hostname || hostname === providerHost) continue;
+    const targets = hostname === platformHost ? [providerHost] : [platformHost, ...addresses];
+    await deletePagesDomain(accessToken, accountId, providerProjectName, hostname).catch(() => {});
+    await removeHostingDomainRecords(accessToken, hostname, targets);
+    await removeApexWwwRedirect(accessToken, hostname);
+  }
+  // The platform hostname is cleared even when it is no longer attached as a
+  // custom domain, so no record is left pointing at the deleted site.
+  await removeHostingDomainRecords(accessToken, platformHost, [providerHost, ...addresses]);
+  await removeApexWwwRedirect(accessToken, platformHost);
 }

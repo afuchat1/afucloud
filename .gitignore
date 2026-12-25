@@ -68,6 +68,9 @@ artifacts/afucloud/.next/
 # OpenNext Cloudflare build output
 artifacts/afucloud/.open-next/
 
+# Static Next.js export (what the hosting pipeline uploads)
+artifacts/afucloud/out/
+
 # Generated Next.js files
 artifacts/afucloud/.next/
 **/.next/cache/

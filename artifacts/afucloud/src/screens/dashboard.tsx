@@ -98,7 +98,7 @@ export default function DashboardPage() {
                 {projects.slice(0, 5).map((project, index) => (
                   <Link
                     key={project.id}
-                    href={`/projects/${project.id}`}
+                    href={`/projects/detail?id=${project.id}`}
                     className="block p-4 hover:bg-accent/50 transition-colors"
                     style={{ animationDelay: `${index * 50}ms` }}
                   >

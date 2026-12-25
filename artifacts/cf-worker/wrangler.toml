@@ -6,6 +6,13 @@ compatibility_date = "2025-07-01"
 compatibility_flags = ["nodejs_compat"]
 account_id = "42e79186125e8ff83e51f15816e074de"
 
+# ── Worker Previews (Workers Builds preview builds) ───────────────────────────
+# Preview builds for non-production branches run `npx wrangler preview`, which
+# requires a `previews` block and reports its Preview URL through `preview_urls`.
+# Cron Triggers and routes stay at the top level — they do not apply to Previews.
+previews = { }
+preview_urls = true
+
 # Public API host routes are owned by workers/api-gateway. Keep this product
 # Worker independently deployable and target it through the service binding.
 

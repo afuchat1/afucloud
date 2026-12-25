@@ -188,7 +188,7 @@ export default function DomainManagementPage() {
       try {
         const result = await jsonFetch('/v1/cloudflare/connect', {
           method: 'POST',
-          body: JSON.stringify({ returnPath: `/domains/${domain.id}/dns` }),
+          body: JSON.stringify({ returnPath: `/domains/dns?domainId=${domain.id}` }),
         });
         window.location.assign(result.authorizationUrl);
       } catch (error) {
@@ -262,7 +262,7 @@ export default function DomainManagementPage() {
                   {domain.createdAt ? ` · Added ${formatDate(domain.createdAt)}` : ''}
                 </span>
                 <div className="flex gap-2">
-                  <Link href={`/domains/${domain.id}/dns`} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent" data-testid={`manage-dns-${domain.id}`}>DNS records<ArrowUpRight className="h-3.5 w-3.5" /></Link>
+                  <Link href={`/domains/dns?domainId=${domain.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent" data-testid={`manage-dns-${domain.id}`}>DNS records<ArrowUpRight className="h-3.5 w-3.5" /></Link>
                   <Button variant="outline" size="sm" onClick={() => setSelected(domain)}>Manage</Button>
                 </div>
               </div>
@@ -317,7 +317,7 @@ export default function DomainManagementPage() {
                   <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div><h3 className="font-semibold">Hostnames</h3><p className="text-xs text-muted-foreground">Connect subdomains to AfuCloud services without re-verifying the root domain.</p></div>
                     <div className="flex flex-wrap gap-2">
-                      {selected.verificationStatus === 'verified' && selected.hostnames.some(hostname => hostname.service === 'cdn') && <Link href={`/domains/${selected.id}/dns`} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent" data-testid={`configure-hostname-dns-${selected.id}`}>Configure CDN DNS<ArrowUpRight className="h-3.5 w-3.5" /></Link>}
+                      {selected.verificationStatus === 'verified' && selected.hostnames.some(hostname => hostname.service === 'cdn') && <Link href={`/domains/dns?domainId=${selected.id}`} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent" data-testid={`configure-hostname-dns-${selected.id}`}>Configure CDN DNS<ArrowUpRight className="h-3.5 w-3.5" /></Link>}
                       <Button size="sm" className="gap-1.5" disabled={selected.verificationStatus !== 'verified'} onClick={() => setHostnameOpen(true)}><Plus className="h-3.5 w-3.5" />Add hostname</Button>
                     </div>
                   </div>

@@ -10,6 +10,8 @@ export interface BuildPlan {
   installCommand: string | null;
   buildCommand: string | null;
   outputDirectory: string | null;
+  /** The workspace folder the app builds from, or null when it is the root. */
+  directory: string | null;
 }
 
 /**
@@ -153,15 +155,18 @@ async function detectPackageManager(
   repositoryFullName: string,
   rootDirectory: string,
 ): Promise<"pnpm" | "yarn" | "npm"> {
-  const lockfiles: Array<[string, "pnpm" | "yarn"]> = [
-    ["pnpm-lock.yaml", "pnpm"],
-    ["yarn.lock", "yarn"],
-  ];
-  for (const [lockfile, manager] of lockfiles) {
-    const found = await readGitHubRepositoryFile(token, repositoryFullName, joinPath(rootDirectory, lockfile))
-      .catch(() => null);
-    if (found) return manager;
-  }
+  // A lockfile is often larger than the file reader returns, so only its name
+  // matters: the folder listing tells which package manager the repo uses.
+  const listing = await listGitHubRepositoryDirectory(
+    token,
+    repositoryFullName,
+    rootDirectory || ".",
+  ).catch(() => []);
+  const names = new Set(
+    listing.map(entry => entry.name ?? entry.path.split("/").pop() ?? ""),
+  );
+  if (names.has("pnpm-lock.yaml")) return "pnpm";
+  if (names.has("yarn.lock")) return "yarn";
   return "npm";
 }
 
@@ -171,7 +176,7 @@ function workspaceBuildPlan(
   output: string | undefined,
   manager: "pnpm" | "yarn" | "npm",
   rootHasWorkspaces: boolean,
-): BuildPlan {
+): Omit<BuildPlan, "directory"> {
   const target = `${directory}/${output ?? "dist"}`;
   if (manager === "pnpm" && packageName) {
     return {
@@ -230,6 +235,7 @@ export async function resolveBuildPlan(
       installCommand: defaults?.install ?? null,
       buildCommand: defaults?.build ?? null,
       outputDirectory: defaults?.output ?? null,
+      directory: null,
     };
   }
 
@@ -240,12 +246,16 @@ export async function resolveBuildPlan(
     joinPath(rootDirectory, "pnpm-workspace.yaml"),
   ).catch(() => null);
   const patterns = workspacePatterns(pnpmWorkspaceYaml, rootPackageJson);
-  if (!patterns.length) return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null };
+  if (!patterns.length) {
+    return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null, directory: null };
+  }
 
   const directories = (await workspaceDirectories(token, repositoryFullName, rootDirectory, patterns))
     .sort((left, right) => preferenceScore(left) - preferenceScore(right) || left.localeCompare(right))
     .slice(0, MAX_CANDIDATES);
-  if (!directories.length) return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null };
+  if (!directories.length) {
+    return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null, directory: null };
+  }
 
   const manager = await detectPackageManager(token, repositoryFullName, rootDirectory);
   const rootHasWorkspaces = Array.isArray(rootPackageJson?.workspaces) ||
@@ -270,8 +280,8 @@ export async function resolveBuildPlan(
       manager,
       rootHasWorkspaces,
     );
-    return { ...plan, framework };
+    return { ...plan, framework, directory };
   }
 
-  return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null };
+  return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null, directory: null };
 }

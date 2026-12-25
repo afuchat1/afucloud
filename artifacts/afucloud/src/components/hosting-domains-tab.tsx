@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { hostingFetch } from '@/lib/hosting-client';
+import { dnsRecordName, dnsRecords, dnsRecordTargets, dnsRecordValues } from '@/lib/hosting-dns-record';
 import { CheckCircle2, Copy, ExternalLink, Globe, Loader2, Settings2, Trash2 } from 'lucide-react';
 
 export type HostingDomain = {
@@ -13,8 +15,11 @@ export type HostingDomain = {
   hostname: string;
   verificationStatus: string;
   sslStatus: string;
-  dnsRecord: { type: string; name: string; value: string };
+  apex?: boolean;
+  dnsRecord: { type: string; name: string; value: string; values?: string[] };
   dns?: { configured: boolean; message: string };
+  www?: HostingDomain | null;
+  wwwRedirect?: { configured: boolean; message: string } | null;
 };
 
 type Props = {
@@ -25,6 +30,7 @@ export function HostingDomainsTab({ projectId }: Props) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [hostname, setHostname] = useState('');
+  const [forwardWww, setForwardWww] = useState(true);
   const [managedId, setManagedId] = useState<string | null>(null);
 
   const domainsQuery = useQuery({
@@ -40,16 +46,21 @@ export function HostingDomainsTab({ projectId }: Props) {
     mutationFn: () =>
       hostingFetch<HostingDomain>(`/v1/hosting/projects/${projectId}/domains`, {
         method: 'POST',
-        body: JSON.stringify({ hostname }),
+        body: JSON.stringify({ hostname, forwardWww }),
       }),
     onSuccess: (domain) => {
       setHostname('');
       invalidate();
       toast({
         title: 'Domain added',
-        description:
+        description: [
           domain.dns?.message ??
-          `Point a CNAME for ${domain.hostname} at ${domain.dnsRecord.value}, then check the status.`,
+            `Point ${domain.dnsRecord.type === 'A' ? 'an' : 'a'} ${domain.dnsRecord.type} record for ${domain.hostname} at ${dnsRecordValues(domain).join(' and ')}, then check the status.`,
+          domain.www ? `www.${domain.hostname} was added too.` : '',
+          domain.wwwRedirect?.message ?? '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       });
     },
     onError: (error: Error) => {
@@ -111,7 +122,7 @@ export function HostingDomainsTab({ projectId }: Props) {
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             id="custom-domain"
-            placeholder="www.example.com"
+            placeholder="example.com"
             value={hostname}
             onChange={(event) => setHostname(event.target.value)}
             autoComplete="off"
@@ -127,8 +138,27 @@ export function HostingDomainsTab({ projectId }: Props) {
             {addMutation.isPending ? 'Adding…' : 'Add domain'}
           </Button>
         </div>
-        <p className="text-xs text-white/80">
-          Add the domain here. If it lives in your connected DNS account, AfuCloud points it at this site for you.
+        <label
+          htmlFor="forward-www"
+          className="flex items-start gap-2 text-xs text-white/80"
+          data-testid="label-forward-www"
+        >
+          <Checkbox
+            id="forward-www"
+            checked={forwardWww}
+            onCheckedChange={(checked) => setForwardWww(checked === true)}
+            className="mt-0.5"
+            data-testid="checkbox-forward-www"
+          />
+          <span>
+            Serve www too and forward the root domain to it.
+            <span className="block text-[11px] leading-relaxed text-white/75">
+              Uncheck to keep www free for another site.
+            </span>
+          </span>
+        </label>
+        <p className="text-[11px] leading-relaxed text-white/75">
+          A root domain needs an A record; subdomains need a CNAME.
         </p>
         {addMutation.error && <p className="text-xs text-[#FF8A82]">{(addMutation.error as Error).message}</p>}
       </form>
@@ -199,21 +229,34 @@ export function HostingDomainsTab({ projectId }: Props) {
 
                   {showConfiguration && (
                     <>
-                      <div className="mt-2 rounded-md bg-white/[0.05] p-2 font-mono text-xs text-white">
-                        <p>
-                          {domain.dnsRecord.type} <span className="text-white/80">{domain.dnsRecord.name}</span>{' '}
-                          → {domain.dnsRecord.value}
+                      <div className="mt-2 space-y-1 rounded-md bg-white/[0.05] p-2">
+                        {dnsRecords(domain).map((record) => (
+                          <div key={record.hostname} className="flex items-start justify-between gap-2">
+                            <p className="min-w-0 break-all font-mono text-xs text-white">
+                              {record.dnsRecord.type}{' '}
+                              <span className="text-white/80">{dnsRecordName(record)}</span>{' '}
+                              → {dnsRecordValues(record).join(', ')}
+                            </p>
+                            <button
+                              type="button"
+                              className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                              onClick={() => copy(dnsRecordTargets(record))}
+                              data-testid={`button-copy-record-${record.hostname}`}
+                            >
+                              <Copy className="h-3 w-3" />
+                              Copy
+                            </button>
+                          </div>
+                        ))}
+                        <p className="font-sans text-[11px] leading-relaxed text-white/75">
+                          {domain.apex
+                            ? domain.www
+                              ? 'Root: an A record for the bare domain, a CNAME for www.'
+                              : 'Root: an A record for the bare domain.'
+                            : 'Subdomain: a CNAME to AfuCloud.'}
                         </p>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                          onClick={() => copy(domain.dnsRecord.value)}
-                        >
-                          <Copy className="h-3 w-3" />
-                          Copy target
-                        </button>
                         {domain.sslStatus && (
                           <span className="text-xs text-white/80">SSL {domain.sslStatus}</span>
                         )}
