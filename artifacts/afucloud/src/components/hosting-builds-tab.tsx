@@ -34,6 +34,9 @@ function buildSteps(deployment: HostingDeployment, providerProjectName: string |
   const active = isDeploymentActive(status);
   const building = status === 'deploying' || status === 'building' || status === 'running';
   const ready = status === 'ready' || status === 'success';
+  // The build runner reports its URL before Cloudflare has assigned the site's
+  // address, so from then on the deploy step is the one still working.
+  const waitingForAddress = building && Boolean(deployment.deploymentUrl);
 
   return [
     {
@@ -53,14 +56,16 @@ function buildSteps(deployment: HostingDeployment, providerProjectName: string |
       label: 'Build',
       detail: 'AfuCloud clones the repository and runs the build command',
       at: deployment.startedAt ?? null,
-      state: failed ? 'failed' : building ? 'active' : ready ? 'done' : active ? 'pending' : 'pending',
+      state: failed ? 'failed' : waitingForAddress || ready ? 'done' : building ? 'active' : 'pending',
     },
     {
       key: 'deploy',
       label: 'Deploy',
-      detail: 'Uploading the built assets to the AfuCloud edge',
+      detail: waitingForAddress
+        ? 'Waiting for Cloudflare to assign the site address, then the preview opens'
+        : 'Uploading the built assets to the AfuCloud edge',
       at: ready ? deployment.completedAt ?? null : null,
-      state: failed ? 'pending' : ready ? 'done' : 'pending',
+      state: failed ? 'pending' : ready ? 'done' : waitingForAddress ? 'active' : 'pending',
     },
     {
       key: 'live',

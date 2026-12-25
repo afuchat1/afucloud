@@ -13,7 +13,8 @@ import {
   verifyPreview,
 } from "./hosting-preview-check";
 import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
-import { hostingCnameDomain } from "./hosting-dns";
+import { ensurePlatformHostingTarget, hostingCnameDomain, releasePlatformHostnameFromPages } from "./hosting-dns";
+import { ensureWorkerPlatformHostname } from "./cloudflare-workers";
 import {
   createDirectUploadPagesDeployment,
   createPagesDeployment,
@@ -324,9 +325,15 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
   if (deployment.status !== "deploying") return;
   if (!deployment.provider_deployment_id) {
     // A direct-upload build has no provider deployment to poll: the runner
-    // reports through the callback. If the runner stopped mid-build nothing
-    // would ever report, so the deployment is failed after the build window
-    // instead of staying in flight forever.
+    // reports through the callback. A build that has reported a URL is waiting
+    // for the site's AfuCloud address to answer, which is re-checked here.
+    if (deployment.deployment_url) {
+      await finalizeRunnerDeployment(env, db, deployment.id, deployment.organization_id);
+      return;
+    }
+    // If the runner stopped mid-build nothing would ever report, so the
+    // deployment is failed after the build window instead of staying in flight
+    // forever.
     const startedAt = Date.parse(deployment.started_at ?? deployment.updated_at ?? "");
     if (Number.isFinite(startedAt) && Date.now() - startedAt > AFUCLOUD_BUILD_TIMEOUT_MS) {
       await db.updateHostingDeployment(deployment.id, deployment.organization_id, {
@@ -410,6 +417,78 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
   } catch {
     // Provider polling is best-effort; the next scheduled pass will retry.
   }
+}
+
+/**
+ * A finished AfuCloud build is not a live site yet: Cloudflare still has to
+ * assign the site's AfuCloud address, and that address is the preview the
+ * customer is offered. The deployment only becomes ready once the address
+ * answers, so nobody is handed a link that does not load yet.
+ */
+export async function finalizeRunnerDeployment(
+  env: Env,
+  db: DbClient,
+  deploymentId: string,
+  organizationId: string,
+): Promise<void> {
+  const deployment = await db.getHostingDeployment(deploymentId, organizationId);
+  if (!deployment || deployment.status !== "deploying") return;
+  const project = await db.getHostingProject(deployment.project_id, organizationId);
+  if (!project || !project.provider_account_id || !project.provider_project_name) return;
+
+  const platformUrl = platformSiteUrl(project.provider_project_name, hostingCnameDomain(env));
+  const accessToken = getCloudflarePlatformAccessToken(env);
+  try {
+    if (project.runtime === "worker") {
+      // A site switched from static still has its address attached to the old
+      // Pages project, and Cloudflare refuses a hostname that is already taken.
+      await releasePlatformHostnameFromPages(
+        accessToken,
+        env,
+        project.provider_account_id,
+        project.provider_project_name,
+      ).catch(() => {});
+      await ensureWorkerPlatformHostname(
+        accessToken,
+        env,
+        project.provider_account_id,
+        project.provider_project_name,
+      );
+    } else {
+      await ensurePlatformHostingTarget(
+        accessToken,
+        env,
+        project.provider_account_id,
+        project.provider_project_name,
+      );
+    }
+  } catch {
+    // The provider address keeps the site reachable while its AfuCloud address
+    // is assigned, so a failure here is retried by the next scheduled pass.
+  }
+
+  const verdict = await verifyPreview({
+    deploymentUrl: deployment.deployment_url ?? null,
+    platformUrl,
+    isProduction: deployment.environment === "production",
+    readyAt: deploymentReadyAt({}, deployment),
+  });
+  // A hostname needs a moment to answer after Cloudflare assigns it, so the
+  // deployment stays in flight and is checked again.
+  if (verdict === "waiting") return;
+
+  const now = new Date().toISOString();
+  const failure = verdict === "unavailable" ? previewUnavailableMessage(platformUrl) : null;
+  await db.updateHostingDeployment(deployment.id, organizationId, {
+    status: failure ? "failed" : "ready",
+    deployment_url: failure ? deployment.deployment_url : platformUrl,
+    error_code: failure ? "preview_unavailable" : null,
+    error_message: failure,
+    completed_at: now,
+    updated_at: now,
+    locked_at: null,
+    lease_token_hash: null,
+  });
 }
 
 export async function runScheduledHostingJobs(env: Env, db: DbClient): Promise<void> {
