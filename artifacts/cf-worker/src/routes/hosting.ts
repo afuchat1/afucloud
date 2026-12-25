@@ -51,6 +51,7 @@ import {
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
 import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
@@ -472,8 +473,17 @@ async function configurePagesEnvironment(
   });
 }
 
-function nextConfigPath(rootDirectory: string): string {
-  return rootDirectory === "." ? "next.config.js" : `${rootDirectory}/next.config.js`;
+/** Reads the first Next config file the app actually ships, wherever it lives. */
+async function readNextConfig(
+  token: string,
+  repositoryFullName: string,
+  rootDirectory: string,
+): Promise<string | null> {
+  for (const path of nextConfigPaths(rootDirectory)) {
+    const contents = await readGitHubRepositoryFile(token, repositoryFullName, path);
+    if (contents !== null) return contents;
+  }
+  return null;
 }
 
 function asGitHubRepository(value: GitHubRepository) {
@@ -768,8 +778,8 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     const appDirectory = plan.directory ?? rootDirectory;
     let staticExportRequired = false;
     if (framework === "nextjs") {
-      const nextConfig = await readGitHubRepositoryFile(token, repositoryFullName, nextConfigPath(appDirectory));
-      staticExportRequired = !nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig);
+      const nextConfig = await readNextConfig(token, repositoryFullName, appDirectory);
+      staticExportRequired = !hasStaticExport(nextConfig);
     }
     return c.json({
       framework,
@@ -915,12 +925,12 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     let resolvedOutputDirectory = outputDirectory || plan.outputDirectory || null;
     if (detectedFramework === "nextjs") {
       // The app can live in a workspace folder, so its config is read there.
-      const nextConfig = await readGitHubRepositoryFile(
+      const nextConfig = await readNextConfig(
         token,
         repository.full_name,
-        nextConfigPath(plan.directory ?? rootDirectory),
+        plan.directory ?? rootDirectory,
       );
-      if (!nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig)) {
+      if (!hasStaticExport(nextConfig)) {
         return c.json({
           error: "Next.js requires static export configuration (output: 'export') for AfuCloud hosting. Server-rendered Next.js apps need a dedicated runtime.",
           runtimeUnavailable: true,
