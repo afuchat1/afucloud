@@ -80,13 +80,13 @@ export function HostingEnvVars({ projectId }: Props) {
   });
 
   return (
-    <section className="space-y-4 border-t border-white/10 pt-5" data-testid="section-project-env-vars">
+    <section className="space-y-4 border-t border-border pt-5" data-testid="section-project-env-vars">
       <div>
-        <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-white">
-          <KeyRound className="h-4 w-4 text-[#3FDB9C]" aria-hidden="true" />
+        <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+          <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
           Environment variables
         </h3>
-        <p className="mt-1 text-[12px] font-medium leading-snug text-white/85">
+        <p className="mt-1 text-[12px] font-medium leading-snug text-muted-foreground">
           Add the secrets your app needs at build time and in its backend — database URLs, API keys,
           signing secrets. Values are encrypted and never shown again.
         </p>
@@ -133,7 +133,7 @@ export function HostingEnvVars({ projectId }: Props) {
             id="env-var-environment"
             value={environment}
             onChange={(event) => setEnvironment(event.target.value as 'production' | 'preview')}
-            className="h-10 w-full rounded-md border border-white/20 bg-[#2B3131] px-3 text-sm text-white"
+            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
             data-testid="select-env-var-environment"
           >
             <option value="production">Production</option>
@@ -155,19 +155,19 @@ export function HostingEnvVars({ projectId }: Props) {
       </form>
 
       {variablesQuery.isLoading ? (
-        <div className="h-12 animate-pulse rounded-md bg-white/[0.06]" />
+        <div className="h-12 animate-pulse rounded-md bg-muted" />
       ) : variables.length === 0 ? (
-        <p className="rounded-md border border-white/15 bg-white/[0.04] px-3 py-2.5 text-[12px] font-medium text-white/85">
+        <p className="rounded-md border border-border bg-muted px-3 py-2.5 text-[12px] font-medium text-muted-foreground">
           No variables yet. Secrets you add here reach your app at build time and in its backend.
         </p>
       ) : (
-        <ul className="divide-y divide-white/10 rounded-md border border-white/15" data-testid="list-env-vars">
+        <ul className="divide-y divide-border rounded-md border border-border" data-testid="list-env-vars">
           {variables.map((variable) => (
             <li key={variable.id} className="flex items-center gap-3 px-3 py-2.5">
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-semibold text-white">
+              <span className="min-w-0 flex-1 truncate font-mono text-[12px] font-semibold text-foreground">
                 {variable.name}
               </span>
-              <Badge className="border-transparent bg-white/10 text-[11px] text-white">
+              <Badge className="border-transparent bg-muted text-[11px] text-foreground">
                 {variable.environment}
               </Badge>
               <button
@@ -179,7 +179,7 @@ export function HostingEnvVars({ projectId }: Props) {
                 disabled={removeMutation.isPending && removingId === variable.id}
                 aria-label={`Remove ${variable.name}`}
                 data-testid={`button-remove-env-var-${variable.name}`}
-                className="rounded p-1 text-white/85 transition-colors hover:text-[#FF8A82] disabled:opacity-50"
+                className="rounded p-1 text-muted-foreground transition-colors hover:text-destructive disabled:opacity-50"
               >
                 {removeMutation.isPending && removingId === variable.id ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -193,7 +193,7 @@ export function HostingEnvVars({ projectId }: Props) {
       )}
 
       {variablesQuery.error && (
-        <p className="text-xs text-[#FF8A82]">{(variablesQuery.error as Error).message}</p>
+        <p className="text-xs text-destructive">{(variablesQuery.error as Error).message}</p>
       )}
     </section>
   );
