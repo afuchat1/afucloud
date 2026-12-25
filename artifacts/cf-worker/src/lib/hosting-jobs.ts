@@ -48,7 +48,46 @@ function deploymentLog(deploymentId: string, sequence: number, stage: string, me
   };
 }
 
+/**
+ * How a Pages project with no Git source is published. A site with a build step
+ * is only ever produced by the AfuCloud build service: uploading the
+ * repository's source files would publish an unbuilt app.
+ */
+export function directUploadPublishPlan(input: {
+  runnerConfigured: boolean;
+  needsBuild: boolean;
+}): "runner" | "files" | "unavailable" {
+  if (input.runnerConfigured) return "runner";
+  return input.needsBuild ? "unavailable" : "files";
+}
+
+export function siteNeedsBuild(project: {
+  install_command?: string | null;
+  build_command?: string | null;
+}): boolean {
+  return Boolean(project.build_command?.trim() || project.install_command?.trim());
+}
+
+/** An infrastructure failure that a later attempt can still complete. */
+function retryableBuildServiceError(message: string): Error {
+  const error = new Error(message);
+  (error as { retryable?: boolean }).retryable = true;
+  return error;
+}
+
 function providerFailure(error: unknown): { status: number; code: string; message: string; retryable: boolean } {
+  // A build service that is missing or unreachable is infrastructure, not a
+  // rejected deployment: the scheduled pass retries it instead of failing it.
+  if (typeof error === "object" && error !== null && (error as { retryable?: unknown }).retryable === true) {
+    return {
+      status: 503,
+      code: "hosting_build_unavailable",
+      message: error instanceof Error && error.message
+        ? error.message
+        : "AfuCloud's build service is not available for this deployment. AfuCloud will retry it automatically.",
+      retryable: true,
+    };
+  }
   const status = typeof error === "object" && error !== null && "status" in error
     ? Number((error as { status?: unknown }).status)
     : 0;
@@ -217,7 +256,21 @@ export async function processHostingDeploymentById(
       project.provider_project_name,
     );
     const directUpload = !pagesProject.source;
-    if (directUpload && buildRunnerUrl(env)) {
+    const plan = directUpload
+      ? directUploadPublishPlan({
+          runnerConfigured: Boolean(buildRunnerUrl(env)),
+          needsBuild: siteNeedsBuild(project),
+        })
+      : "provider";
+    if (plan === "unavailable") {
+      // Nothing on this Worker can build the site, and its source files are not
+      // a publishable site, so the deployment waits for a worker that can build
+      // it instead of failing as if hosting had rejected it.
+      throw retryableBuildServiceError(
+        "AfuCloud's build service is not available for this deployment. AfuCloud will retry it automatically.",
+      );
+    }
+    if (plan === "runner") {
       const dispatched = await dispatchSiteBuild(env, db, { deployment, project, installation });
       if (!dispatched.dispatched) {
         await finish({
@@ -298,6 +351,13 @@ export async function processHostingDeploymentById(
     ]).catch(() => {});
   } catch (error) {
     const failure = providerFailure(error);
+    // The stored message is deliberately generic, so the underlying cause is
+    // logged here; without it a rejected deployment cannot be diagnosed.
+    console.error(
+      `[hosting] deployment ${deployment.id} (${deployment.environment}) failed: ${failure.code}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
     const willRetry = failure.retryable && deployment.attempts < deployment.max_attempts;
     const retryDelayMs = Math.min(5 * 60_000, 15_000 * 2 ** Math.max(0, deployment.attempts - 1));
     await finish({
