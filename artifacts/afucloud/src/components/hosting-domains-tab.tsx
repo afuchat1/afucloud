@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { hostingFetch } from '@/lib/hosting-client';
+import { dnsConfigurationText, dnsRecordValues } from '@/lib/hosting-dns-record';
 import { CheckCircle2, Copy, ExternalLink, Globe, Loader2, Settings2, Trash2 } from 'lucide-react';
 
 export type HostingDomain = {
@@ -20,21 +21,6 @@ export type HostingDomain = {
   www?: HostingDomain | null;
   wwwRedirect?: { configured: boolean; message: string } | null;
 };
-
-/** Every address a hostname must point at, so an A record is never half-shown. */
-function recordValues(domain: HostingDomain): string[] {
-  return domain.dnsRecord.values?.length ? domain.dnsRecord.values : [domain.dnsRecord.value];
-}
-
-/** Every record the site needs, so the whole configuration copies in one go. */
-function configurationText(domain: HostingDomain): string {
-  return [domain, ...(domain.www ? [domain.www] : [])]
-    .map(
-      item =>
-        `${item.dnsRecord.type} ${item.apex ? '@' : item.dnsRecord.name} ${recordValues(item).join(', ')}`,
-    )
-    .join('\n');
-}
 
 type Props = {
   projectId: string;
@@ -69,7 +55,7 @@ export function HostingDomainsTab({ projectId }: Props) {
         title: 'Domain added',
         description: [
           domain.dns?.message ??
-            `Point ${domain.dnsRecord.type === 'A' ? 'an' : 'a'} ${domain.dnsRecord.type} record for ${domain.hostname} at ${recordValues(domain).join(' and ')}, then check the status.`,
+            `Point ${domain.dnsRecord.type === 'A' ? 'an' : 'a'} ${domain.dnsRecord.type} record for ${domain.hostname} at ${dnsRecordValues(domain).join(' and ')}, then check the status.`,
           domain.www ? `www.${domain.hostname} was added too.` : '',
           domain.wwwRedirect?.message ?? '',
         ]
@@ -248,13 +234,13 @@ export function HostingDomainsTab({ projectId }: Props) {
                         <p>
                           {domain.dnsRecord.type}{' '}
                           <span className="text-white/80">{domain.apex ? '@' : domain.dnsRecord.name}</span>{' '}
-                          → {recordValues(domain).join(', ')}
+                          → {dnsRecordValues(domain).join(', ')}
                         </p>
                         {domain.www && (
                           <p>
                             {domain.www.dnsRecord.type}{' '}
                             <span className="text-white/80">{domain.www.dnsRecord.name}</span>{' '}
-                            → {recordValues(domain.www).join(', ')}
+                            → {dnsRecordValues(domain.www).join(', ')}
                           </p>
                         )}
                         <p className="mt-1 font-sans text-[11px] text-white/70">
@@ -269,7 +255,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                          onClick={() => copy(recordValues(domain).join('\n'))}
+                          onClick={() => copy(dnsRecordValues(domain).join('\n'))}
                         >
                           <Copy className="h-3 w-3" />
                           Copy target
@@ -277,7 +263,7 @@ export function HostingDomainsTab({ projectId }: Props) {
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                          onClick={() => copy(configurationText(domain))}
+                          onClick={() => copy(dnsConfigurationText(domain))}
                           data-testid={`button-copy-all-${domain.id}`}
                         >
                           <Copy className="h-3 w-3" />

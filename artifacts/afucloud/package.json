@@ -11,7 +11,8 @@
     "deploy:cloudflare": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "serve": "next start -H 0.0.0.0 -p ${PORT:-3000}",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-transform-types --test test/*.test.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",
