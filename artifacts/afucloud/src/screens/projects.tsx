@@ -244,8 +244,15 @@ export default function ProjectsPage() {
               : `${pausedProjects.length === 1 ? 'One project is' : `${pausedProjects.length} projects are`} paused.`}
           </p>
           <p className="text-muted-foreground">
-            A paused project stops answering API requests. To bring one back, pause another first.
+            A paused project stops answering API requests. To bring one back, pause another first, or subscribe to a
+            plan with more active projects.
           </p>
+          <Link
+            href="/#pricing"
+            className="mt-2 inline-flex items-center rounded-md border border-input px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+          >
+            View plans
+          </Link>
         </div>
       )}
 
