@@ -15,8 +15,9 @@ import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
+import { DomainTermSelect } from '@/components/domain-term-select';
 import {
-  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
+  cartTermTotal, emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
   saveCartItems, saveCartRegistrant, withoutCartDomains,
   type CartItem, type CartRegistrant,
 } from '@/lib/domain-cart';
@@ -91,7 +92,7 @@ function firstYearDiscount(result: SearchResult) {
  * person can see what is on offer without searching first.
  */
 const POPULAR_EXTENSIONS = [
-  'com', 'net', 'org', 'io', 'co', 'dev', 'app', 'site', 'online', 'store',
+  'com', 'net', 'org', 'io', 'co', 'dev', 'app', 'site', 'online', 'store', 'cloud', 'tech',
 ] as const;
 
 export default function DomainsPage() {
@@ -112,6 +113,7 @@ export default function DomainsPage() {
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [discarding, setDiscarding] = useState(false);
+  const [years, setYears] = useState(1);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -147,8 +149,11 @@ export default function DomainsPage() {
   }, [profileQuery.data]);
 
   const runSearch = async (rawQuery: string) => {
-    const query = rawQuery.trim();
+    // Any extension is dropped before searching: the results come back for the
+    // name across every extension AfuCloud offers, never tied to the one picked.
+    const query = rawQuery.trim().toLowerCase().replace(/\.[a-z0-9-]+$/, '');
     if (!query) return;
+    setTerm(query);
     setBusy(true);
     setError('');
     setResults([]);
@@ -171,17 +176,15 @@ export default function DomainsPage() {
     void runSearch(term);
   };
 
-  // The extension chips double as a shortcut: a typed name is searched with that
-  // extension straight away, otherwise the field is just focused to start typing.
+  // The extension chips double as a shortcut: a typed name is searched straight
+  // away, otherwise the field is just focused to start typing.
   const pickExtension = (extension: string) => {
     const keyword = term.trim().toLowerCase().replace(/\.[a-z0-9-]+$/, '');
     if (!keyword) {
       searchInputRef.current?.focus();
       return;
     }
-    const next = `${keyword}.${extension}`;
-    setTerm(next);
-    void runSearch(next);
+    void runSearch(`${keyword}.${extension}`);
   };
 
   const inCart = (domainName: string) => cart.some(item => item.domainName === domainName);
@@ -251,11 +254,13 @@ export default function DomainsPage() {
     saveCartItems(cart);
   }, [cart]);
 
-  const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
+  const cartTotal = cartTermTotal(cart, years);
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
   const missingKeys = new Set(registrantMissing.map(field => field.key));
+  // The registrar cannot file a registration without these, so payment waits.
+  const contactComplete = registrantMissing.length === 0;
 
   const setContact = (key: keyof CartRegistrant, value: string) => {
     setRegistrant(current => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase() : value }));
@@ -288,6 +293,10 @@ export default function DomainsPage() {
   const startCartCheckout = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!cart.length || !acceptedTerms) return;
+    if (missingRegistrantFields(registrant).length > 0) {
+      setCheckoutError('Fill in the contact details the registrar needs before paying.');
+      return;
+    }
     setCheckoutBusy(true);
     setCheckoutError('');
     try {
@@ -300,7 +309,7 @@ export default function DomainsPage() {
           method: 'POST',
           body: JSON.stringify({
             domains: cart.map(item => item.domainName),
-            registrationYears: 1,
+            registrationYears: years,
             registrant,
             contactExtensions: {},
           }),
@@ -487,6 +496,8 @@ export default function DomainsPage() {
         onOpenChange={setCartOpen}
         items={cart}
         total={cartTotal}
+        years={years}
+        onYearsChange={setYears}
         onRemove={removeFromCart}
         onEmpty={() => {
           setCart([]);
@@ -562,10 +573,15 @@ export default function DomainsPage() {
               <p className="font-medium">
                 {cart.length} domain{cart.length === 1 ? '' : 's'} · {formatMoney(cartTotal, 'USD')}
               </p>
+              <p className="mt-1 text-xs text-muted-foreground" data-testid="text-cart-term">
+                Registration for {years} year{years === 1 ? '' : 's'}
+              </p>
               <p className="mt-1 break-all text-xs text-muted-foreground">
                 {cart.map(item => item.domainName).join(', ')}
               </p>
             </div>
+
+            <DomainTermSelect years={years} onChange={setYears} disabled={checkoutBusy} />
 
             {profileQuery.isLoading ? (
               <p className="text-sm text-muted-foreground">Loading your account details…</p>
@@ -601,7 +617,8 @@ export default function DomainsPage() {
                   <div className="space-y-2">
                     <p className="text-xs text-muted-foreground">
                       Your account is missing some of the legal details the registrar needs. Add them once — they are
-                      saved to your profile and reused for every purchase.
+                      saved to your profile and reused for every purchase. Payment stays disabled until they are
+                      filled in.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
                       {registrantMissing.map(field => (
@@ -651,7 +668,7 @@ export default function DomainsPage() {
               </Button>
               <Button
                 type="submit"
-                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading}
+                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading || !contactComplete}
                 data-testid="button-pay-domain-cart"
               >
                 {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}

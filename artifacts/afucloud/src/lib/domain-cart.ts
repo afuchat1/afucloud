@@ -107,6 +107,27 @@ export type CartItem = {
   currency: string;
 };
 
+/** The term lengths a cart can be bought for, in years. */
+export const CART_TERM_OPTIONS = [1, 2, 3, 5, 10] as const;
+
+/**
+ * What one domain costs over a whole term. The first year carries the
+ * registration price and every further year is billed at the renewal price.
+ */
+export function cartItemTermPrice(
+  item: Pick<CartItem, 'retailPrice' | 'renewalRetailPrice'>,
+  years: number,
+): number {
+  const extraYears = Math.max(0, Math.trunc(years) - 1);
+  const renewal = item.renewalRetailPrice ?? item.retailPrice;
+  return Math.round((item.retailPrice + renewal * extraYears) * 100) / 100;
+}
+
+/** The cart total for the chosen registration term. */
+export function cartTermTotal(items: CartItem[], years: number): number {
+  return Math.round(items.reduce((sum, item) => sum + cartItemTermPrice(item, years), 0) * 100) / 100;
+}
+
 /** How long an unpaid reservation is held before it is released. */
 export const PAYMENT_WINDOW_DAYS = 7;
 

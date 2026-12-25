@@ -81,7 +81,7 @@ export function domainSearchCandidateNames(
  * extensions in place, taken or not.
  */
 export const SEARCH_EXTENSIONS = [
-  "com", "net", "org", "io", "co", "dev", "app", "xyz", "info", "site", "online", "store",
+  "com", "net", "org", "io", "co", "dev", "app", "xyz", "info", "site", "online", "store", "cloud", "tech",
 ] as const;
 
 export function keywordExtensionCandidates(
