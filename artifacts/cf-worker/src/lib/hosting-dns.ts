@@ -1,6 +1,6 @@
 import { buildDnsRecordPayload, cloudflareApi } from "@workspace/cloudflare-integration";
 import { AFUCLOUD_SITE_DOMAIN, platformSiteHostname } from "@workspace/hosting-core";
-import { addPagesDomain, listPagesDomains } from "./cloudflare-pages";
+import { addPagesDomain, deletePagesDomain, listPagesDomains } from "./cloudflare-pages";
 import {
   hasApexWwwRedirect,
   REDIRECT_PHASE,
@@ -311,5 +311,64 @@ export async function removeApexWwwRedirect(accessToken: string, hostname: strin
     }
   } catch {
     // A leftover redirect is harmless once the domain no longer serves the site.
+  }
+}
+
+/**
+ * Removes the DNS records a hosted hostname published, so deleting a site
+ * leaves no record behind. Only records already aimed at the site's targets are
+ * deleted, so an unrelated record with the same name is never touched.
+ */
+export async function removeHostingDomainRecords(
+  accessToken: string,
+  hostname: string,
+  targets: string[],
+): Promise<void> {
+  if (!targets.length) return;
+  try {
+    const zone = await findZone(accessToken, hostname);
+    if (!zone) return;
+    const existing = await cloudflareApi<DnsRecordRow[]>(
+      accessToken,
+      `zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`,
+    );
+    const wanted = new Set(targets.map(normalizeTarget));
+    for (const record of existing.result ?? []) {
+      if (!wanted.has(normalizeTarget(record.content))) continue;
+      await cloudflareApi(accessToken, `zones/${zone.id}/dns_records/${record.id}`, { method: "DELETE" });
+    }
+  } catch {
+    // A record the connected account cannot reach must not block deletion.
+  }
+}
+
+/**
+ * Clears a site out of the account: every hostname it published — its custom
+ * domains and the platform hostname — is detached from the provider project and
+ * its DNS record removed. The provider project can then be deleted without
+ * leaving a hostname aimed at a site that no longer exists.
+ */
+export async function detachHostedSiteDomains(
+  accessToken: string,
+  env: { AFU_HOSTING_CNAME_DOMAIN?: string },
+  accountId: string,
+  providerProjectName: string,
+): Promise<void> {
+  const providerHost = normalizeTarget(`${providerProjectName}.pages.dev`);
+  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName));
+  const addresses = await resolvePlatformAddresses(platformHost);
+  let domains: Array<{ name: string }>;
+  try {
+    domains = await listPagesDomains(accessToken, accountId, providerProjectName);
+  } catch {
+    return;
+  }
+  for (const domain of domains) {
+    const hostname = normalizeTarget(domain.name ?? "");
+    if (!hostname || hostname === providerHost) continue;
+    const targets = hostname === platformHost ? [providerHost] : [platformHost, ...addresses];
+    await deletePagesDomain(accessToken, accountId, providerProjectName, hostname).catch(() => {});
+    await removeHostingDomainRecords(accessToken, hostname, targets);
+    await removeApexWwwRedirect(accessToken, hostname);
   }
 }

@@ -4,6 +4,7 @@ import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
 import {
+  detachHostedSiteDomains,
   ensurePlatformHostingTarget,
   forwardApexToWww,
   hostingDnsRecord,
@@ -1118,6 +1119,10 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
     const token = cloudflareTokenForProject(c.env);
+    // Clear the site out of the account completely: detach its hostnames and
+    // remove their DNS records first, so no domain is left aimed at a site that
+    // no longer exists.
+    await detachHostedSiteDomains(token, c.env, project.provider_account_id, project.provider_project_name);
     try {
       await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
     } catch (error) {
