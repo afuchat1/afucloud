@@ -30,6 +30,63 @@ function normalizeTarget(value: string): string {
   return value.trim().toLowerCase().replace(/\.$/, "");
 }
 
+const DNS_LOOKUP_TIMEOUT_MS = 5_000;
+
+export interface HostingDnsRecord {
+  type: "A" | "CNAME";
+  values: string[];
+}
+
+/**
+ * The record one hostname needs. A root domain cannot hold a CNAME, so it gets
+ * an A record on the platform's addresses; every subdomain is a CNAME to the
+ * platform hostname.
+ */
+export function hostingDnsRecord(apex: boolean, target: string, addresses: string[]): HostingDnsRecord {
+  if (apex && addresses.length) return { type: "A", values: addresses.map(normalizeTarget) };
+  return { type: "CNAME", values: [normalizeTarget(target)] };
+}
+
+async function queryDns(name: string, type: "A" | "NS"): Promise<Array<{ type?: number; data?: string }>> {
+  const url = new URL("https://cloudflare-dns.com/dns-query");
+  url.searchParams.set("name", name);
+  url.searchParams.set("type", type);
+  const response = await fetch(url, {
+    headers: { accept: "application/dns-json" },
+    signal: AbortSignal.timeout(DNS_LOOKUP_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error("DNS lookup failed");
+  const dns = await response.json() as { Answer?: Array<{ type?: number; data?: string }> };
+  return dns.Answer ?? [];
+}
+
+/**
+ * True when the hostname is the apex of its own zone, which public DNS answers
+ * with NS records. The label count is only a fallback, so a lookup hiccup never
+ * hides a domain from the dashboard.
+ */
+export async function isApexHostname(hostname: string): Promise<boolean> {
+  try {
+    const answers = await queryDns(hostname, "NS");
+    return answers.some(answer => answer.type === 2 && Boolean(answer.data?.trim()));
+  } catch {
+    return hostname.split(".").length === 2;
+  }
+}
+
+/** IPv4 addresses the platform hostname answers on, used for apex A records. */
+export async function resolvePlatformAddresses(target: string): Promise<string[]> {
+  try {
+    const answers = await queryDns(target, "A");
+    return answers
+      .filter(answer => answer.type === 1 && Boolean(answer.data))
+      .map(answer => normalizeTarget(answer.data as string))
+      .filter(address => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(address));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The platform domain every site is pointed at, so customers never publish a
  * provider hostname in their DNS. Overridable per environment.
@@ -126,8 +183,12 @@ export async function pointHostingDomainAtSite(
   accessToken: string,
   hostname: string,
   target: string,
+  options: { apex?: boolean; addresses?: string[] } = {},
 ): Promise<HostingDnsOutcome> {
-  const manual = `Add a CNAME record for ${hostname} pointing to ${target}, then check the status.`;
+  const desired = hostingDnsRecord(Boolean(options.apex), target, options.addresses ?? []);
+  const manual = desired.type === "A"
+    ? `Add an A record for ${hostname} pointing to ${desired.values.join(" and ")}, then check the status.`
+    : `Add a CNAME record for ${hostname} pointing to ${target}, then check the status.`;
   let zone: DnsZone | null;
   try {
     zone = await findZone(accessToken, hostname);
@@ -147,9 +208,11 @@ export async function pointHostingDomainAtSite(
     return { configured: false, message: manual };
   }
 
-  const conflict = records.find(
-    record => record.type !== "CNAME" || normalizeTarget(record.content) !== normalizeTarget(target),
-  );
+  const matches = (record: DnsRecordRow) =>
+    record.type.toUpperCase() === desired.type &&
+    desired.values.some(value => normalizeTarget(record.content) === normalizeTarget(value));
+
+  const conflict = records.find(record => !matches(record));
   if (conflict) {
     return {
       configured: false,
@@ -161,15 +224,17 @@ export async function pointHostingDomainAtSite(
   }
 
   try {
-    await cloudflareApi(accessToken, `zones/${zone.id}/dns_records`, {
-      method: "POST",
-      body: JSON.stringify(
-        buildDnsRecordPayload(
-          { type: "CNAME", name: hostname, content: target, proxied: true, ttl: 1 },
-          zone.name,
+    for (const value of desired.values) {
+      await cloudflareApi(accessToken, `zones/${zone.id}/dns_records`, {
+        method: "POST",
+        body: JSON.stringify(
+          buildDnsRecordPayload(
+            { type: desired.type, name: hostname, content: value, proxied: true, ttl: 1 },
+            zone.name,
+          ),
         ),
-      ),
-    });
+      });
+    }
   } catch {
     return { configured: false, message: manual };
   }

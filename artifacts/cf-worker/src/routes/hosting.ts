@@ -3,7 +3,14 @@ import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
-import { ensurePlatformHostingTarget, pointHostingDomainAtSite } from "../lib/hosting-dns";
+import {
+  ensurePlatformHostingTarget,
+  hostingDnsRecord,
+  isApexHostname,
+  pointHostingDomainAtSite,
+  resolvePlatformAddresses,
+  type HostingDnsRecord,
+} from "../lib/hosting-dns";
 import { requestError } from "../lib/hosting-errors";
 import {
   addPagesDomain,
@@ -110,7 +117,7 @@ function publicDeployment(deployment: any) {
   };
 }
 
-function publicDomain(domain: any, pagesTarget: string) {
+function publicDomain(domain: any, dns: { apex: boolean; record: HostingDnsRecord }) {
   return {
     id: domain.id,
     projectId: domain.project_id,
@@ -118,10 +125,72 @@ function publicDomain(domain: any, pagesTarget: string) {
     verificationStatus: domain.verification_status,
     sslStatus: domain.ssl_status,
     providerDomainId: domain.provider_domain_id,
-    dnsRecord: { type: "CNAME", name: domain.hostname, value: pagesTarget },
+    // A root domain needs an A record and a subdomain a CNAME, so the record is
+    // decided per hostname instead of assuming a CNAME for everything.
+    apex: dns.apex,
+    dnsRecord: {
+      type: dns.record.type,
+      name: domain.hostname,
+      value: dns.record.values[0],
+      values: dns.record.values,
+    },
     createdAt: domain.created_at,
     updatedAt: domain.updated_at,
   };
+}
+
+/** The DNS record a hostname needs, so the dashboard never asks for an invalid one. */
+async function dnsForHostname(
+  hostname: string,
+  target: string,
+  addresses: string[],
+): Promise<{ apex: boolean; record: HostingDnsRecord }> {
+  const apex = await isApexHostname(hostname);
+  return { apex, record: hostingDnsRecord(apex, target, addresses) };
+}
+
+/**
+ * Attaches `www.<root>` to the same site, best effort. The name already
+ * belonging to another site must never fail the root domain add.
+ */
+async function attachWwwHostname(
+  db: DbClient,
+  token: string,
+  project: any,
+  organizationId: string,
+  userId: string,
+  rootHostname: string,
+  target: string,
+  addresses: string[],
+) {
+  const hostname = `www.${rootHostname}`;
+  try {
+    const existing = (await db.getHostingDomains(project.id, organizationId))
+      .find(item => item.hostname === hostname);
+    if (existing) return existing;
+    const providerDomain = await addPagesDomain(
+      token,
+      project.provider_account_id,
+      project.provider_project_name,
+      hostname,
+    );
+    const state = mapPagesDomain(providerDomain);
+    const created = await db.createHostingDomain({
+      user_id: userId,
+      organization_id: organizationId,
+      project_id: project.id,
+      hostname,
+      verification_token: null,
+      verification_status: state.verificationStatus,
+      ssl_status: state.sslStatus,
+      provider_domain_id: providerDomain.id ?? hostname,
+    });
+    if (!created) return null;
+    await pointHostingDomainAtSite(token, hostname, target, { apex: false, addresses });
+    return created;
+  } catch {
+    return null;
+  }
 }
 
 function githubConfigured(env: Env): boolean {
@@ -1378,7 +1447,12 @@ hosting.get("/projects/:projectId/domains", requireAuth, requireAccountAuth, asy
     if (!project) return c.json({ error: "Hosting project not found." }, 404);
     const domains = await db.getHostingDomains(project.id, organizationId);
     const target = await hostingTargetForProject(db, c.env, organizationId, project);
-    return c.json(domains.map(domain => publicDomain(domain, target)));
+    const addresses = await resolvePlatformAddresses(target);
+    return c.json(await Promise.all(
+      domains.map(async domain =>
+        publicDomain(domain, await dnsForHostname(domain.hostname, target, addresses)),
+      ),
+    ));
   } catch {
     return c.json({ error: "Hosting domains could not be loaded." }, 502);
   }
@@ -1427,12 +1501,22 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
       project.provider_account_id,
       project.provider_project_name,
     );
+    const addresses = await resolvePlatformAddresses(target);
+    const apex = await isApexHostname(hostname);
     // Hosting and DNS are one product: when the domain lives in the connected
     // account, adding it here also points it at the site.
-    const dns = await pointHostingDomainAtSite(token, hostname, target);
+    const dns = await pointHostingDomainAtSite(token, hostname, target, { apex, addresses });
+    // A root domain and its www host belong together. Serving both by default
+    // stops one of them being left half-configured and dropping the site.
+    const www = apex
+      ? await attachWwwHostname(db, token, project, organizationId, userId, hostname, target, addresses)
+      : null;
     return c.json({
-      ...publicDomain(domain, target),
+      ...publicDomain(domain, { apex, record: hostingDnsRecord(apex, target, addresses) }),
       dns,
+      www: www
+        ? publicDomain(www, { apex: false, record: hostingDnsRecord(false, target, addresses) })
+        : null,
     }, 201);
   } catch (error) {
     const result = requestError(error);
@@ -1461,16 +1545,14 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
       updated_at: new Date().toISOString(),
     });
     if (!updated) throw new Error("Hosting domain status could not be saved.");
+    const target = await ensurePlatformHostingTarget(
+      token,
+      c.env,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
     return c.json({
-      ...publicDomain(
-        updated,
-        await ensurePlatformHostingTarget(
-          token,
-          c.env,
-          project.provider_account_id,
-          project.provider_project_name,
-        ),
-      ),
+      ...publicDomain(updated, await dnsForHostname(updated.hostname, target, await resolvePlatformAddresses(target))),
       checkedAt: new Date().toISOString(),
     });
   } catch (error) {

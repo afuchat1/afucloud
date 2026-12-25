@@ -13,9 +13,16 @@ export type HostingDomain = {
   hostname: string;
   verificationStatus: string;
   sslStatus: string;
-  dnsRecord: { type: string; name: string; value: string };
+  apex?: boolean;
+  dnsRecord: { type: string; name: string; value: string; values?: string[] };
   dns?: { configured: boolean; message: string };
+  www?: HostingDomain | null;
 };
+
+/** Every address a hostname must point at, so an A record is never half-shown. */
+function recordValues(domain: HostingDomain): string[] {
+  return domain.dnsRecord.values?.length ? domain.dnsRecord.values : [domain.dnsRecord.value];
+}
 
 type Props = {
   projectId: string;
@@ -47,9 +54,13 @@ export function HostingDomainsTab({ projectId }: Props) {
       invalidate();
       toast({
         title: 'Domain added',
-        description:
+        description: [
           domain.dns?.message ??
-          `Point a CNAME for ${domain.hostname} at ${domain.dnsRecord.value}, then check the status.`,
+            `Point ${domain.dnsRecord.type === 'A' ? 'an' : 'a'} ${domain.dnsRecord.type} record for ${domain.hostname} at ${recordValues(domain).join(' and ')}, then check the status.`,
+          domain.www ? `www.${domain.hostname} was added too.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       });
     },
     onError: (error: Error) => {
@@ -111,7 +122,7 @@ export function HostingDomainsTab({ projectId }: Props) {
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             id="custom-domain"
-            placeholder="www.example.com"
+            placeholder="example.com"
             value={hostname}
             onChange={(event) => setHostname(event.target.value)}
             autoComplete="off"
@@ -128,7 +139,8 @@ export function HostingDomainsTab({ projectId }: Props) {
           </Button>
         </div>
         <p className="text-xs text-white/80">
-          Add the domain here. If it lives in your connected DNS account, AfuCloud points it at this site for you.
+          Add a root domain such as example.com, or a subdomain such as www.example.com. A root domain uses an A
+          record and subdomains use a CNAME, so neither one breaks. Adding a root domain also serves its www.
         </p>
         {addMutation.error && <p className="text-xs text-[#FF8A82]">{(addMutation.error as Error).message}</p>}
       </form>
@@ -201,15 +213,21 @@ export function HostingDomainsTab({ projectId }: Props) {
                     <>
                       <div className="mt-2 rounded-md bg-white/[0.05] p-2 font-mono text-xs text-white">
                         <p>
-                          {domain.dnsRecord.type} <span className="text-white/80">{domain.dnsRecord.name}</span>{' '}
-                          → {domain.dnsRecord.value}
+                          {domain.dnsRecord.type}{' '}
+                          <span className="text-white/80">{domain.apex ? '@' : domain.dnsRecord.name}</span>{' '}
+                          → {recordValues(domain).join(', ')}
+                        </p>
+                        <p className="mt-1 font-sans text-[11px] text-white/70">
+                          {domain.apex
+                            ? 'Root domain: an A record points the bare domain at AfuCloud.'
+                            : 'Subdomain: a CNAME points this name at AfuCloud.'}
                         </p>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-3">
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                          onClick={() => copy(domain.dnsRecord.value)}
+                          onClick={() => copy(recordValues(domain).join('\n'))}
                         >
                           <Copy className="h-3 w-3" />
                           Copy target
