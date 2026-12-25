@@ -50,7 +50,7 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import { frameworkCommands, resolveBuildPlan } from "../lib/framework-detect";
 import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
@@ -916,9 +916,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       ? await resolveBuildPlan(token, repository.full_name, rootDirectory)
       : {
         framework: requestedFramework,
-        installCommand: frameworkBuildDefaults[requestedFramework]?.install ?? null,
-        buildCommand: frameworkBuildDefaults[requestedFramework]?.build ?? null,
-        outputDirectory: frameworkBuildDefaults[requestedFramework]?.output ?? null,
+        ...(await frameworkCommands(token, repository.full_name, rootDirectory, requestedFramework)),
         directory: null,
       };
     const detectedFramework = plan.framework;
