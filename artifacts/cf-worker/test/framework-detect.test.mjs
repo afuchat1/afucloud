@@ -209,3 +209,71 @@ test("detectFramework reads framework dependencies from either dependency block"
   assert.equal(detectFramework(JSON.stringify({ dependencies: { next: "^15.0.0" } })), "nextjs");
   assert.equal(detectFramework(JSON.stringify({ devDependencies: { vue: "^3.5.0" } })), "vue");
 });
+
+const tanstackStartPackage = JSON.stringify({
+  name: "ngabo-site",
+  private: true,
+  scripts: { build: "vite build", dev: "vite dev" },
+  dependencies: {
+    react: "^19.1.0",
+    "@tanstack/react-router": "^1.0.0",
+    "@tanstack/react-start": "^1.0.0",
+  },
+  devDependencies: { vite: "^7.3.2" },
+});
+
+test("a TanStack Start app resolves a Worker build plan, not a static upload", async () => {
+  const restore = stubGitHub({ "package.json": tanstackStartPackage });
+  try {
+    const plan = await resolveBuildPlan("token", REPO, ".");
+    assert.equal(plan.framework, "tanstack-start");
+    // A server-rendered app has no static folder to publish, so it deploys as a
+    // Worker and the plan carries no output directory.
+    assert.equal(plan.runtime, "worker");
+    assert.equal(plan.installCommand, "npm install");
+    assert.equal(plan.buildCommand, "npm run build");
+    assert.equal(plan.outputDirectory, null);
+  } finally {
+    restore();
+  }
+});
+
+test("a TanStack Start workspace app is planned as a Worker site", async () => {
+  const restore = stubGitHub({
+    "": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "artifacts"],
+    "package.json": monorepoRootPackage,
+    "pnpm-workspace.yaml": pnpmWorkspace,
+    artifacts: ["ngabo-site"],
+    "artifacts/ngabo-site/package.json": tanstackStartPackage,
+  });
+  try {
+    const plan = await resolveBuildPlan("token", REPO, ".");
+    assert.equal(plan.framework, "tanstack-start");
+    assert.equal(plan.runtime, "worker");
+    assert.equal(plan.installCommand, "pnpm install");
+    assert.equal(plan.buildCommand, "pnpm --filter ngabo-site run build");
+    assert.equal(plan.outputDirectory, null);
+    assert.equal(plan.directory, "artifacts/ngabo-site");
+  } finally {
+    restore();
+  }
+});
+
+test("a static site keeps the static runtime", async () => {
+  const restore = stubGitHub({ "package.json": viteAppPackage });
+  try {
+    const plan = await resolveBuildPlan("token", REPO, ".");
+    assert.equal(plan.runtime, "static");
+  } finally {
+    restore();
+  }
+});
+
+test("detectFramework recognises TanStack Start before plain React or Vite", () => {
+  assert.equal(detectFramework(tanstackStartPackage), "tanstack-start");
+  assert.equal(
+    detectFramework(JSON.stringify({ dependencies: { "@tanstack/start": "^1.0.0", react: "^19.0.0" } })),
+    "tanstack-start",
+  );
+  assert.equal(detectFramework(JSON.stringify({ dependencies: { react: "^19.0.0", vite: "^7.0.0" } })), "vite");
+});

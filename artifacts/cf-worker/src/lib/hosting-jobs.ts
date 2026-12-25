@@ -123,7 +123,10 @@ export async function processHostingDeploymentById(
     });
     return;
   }
-  if (project.provider !== "cloudflare_pages" || project.runtime !== "static") {
+  if (
+    (project.provider !== "cloudflare_pages" && project.provider !== "cloudflare_workers") ||
+    (project.runtime !== "static" && project.runtime !== "worker")
+  ) {
     await finish({
       status: "failed",
       error_code: "runtime_not_available",
@@ -146,9 +149,58 @@ export async function processHostingDeploymentById(
     await finish({
       status: "failed",
       error_code: "provider_not_configured",
-      error_message: "Cloudflare Pages is not fully configured for this project.",
+      error_message: "Cloudflare is not fully configured for this project.",
       completed_at: new Date().toISOString(),
     });
+    return;
+  }
+
+  // A Worker site is always built by the AfuCloud build runner: the framework's
+  // own plugin produces the Worker bundle and the runner deploys it.
+  if (project.runtime === "worker") {
+    if (!buildRunnerUrl(env)) {
+      await finish({
+        status: "failed",
+        error_code: "hosting_build_unavailable",
+        error_message: "AfuCloud could not start the build for this deployment. Try again later.",
+        completed_at: new Date().toISOString(),
+      });
+      return;
+    }
+    try {
+      const dispatched = await dispatchSiteBuild(env, db, { deployment, project, installation });
+      if (!dispatched.dispatched) {
+        await finish({
+          status: "failed",
+          error_code: "hosting_build_unavailable",
+          error_message: "AfuCloud could not start the build for this deployment. Try again later.",
+          completed_at: new Date().toISOString(),
+        });
+        return;
+      }
+      await finish({
+        status: "deploying",
+        error_code: null,
+        error_message: null,
+        completed_at: null,
+      });
+      await db.insertHostingDeploymentLogs([
+        deploymentLog(deployment.id, 0, "build", "AfuCloud is building this Worker deployment."),
+      ]).catch(() => {});
+    } catch (error) {
+      const failure = providerFailure(error);
+      const willRetry = failure.retryable && deployment.attempts < deployment.max_attempts;
+      const retryDelayMs = Math.min(5 * 60_000, 15_000 * 2 ** Math.max(0, deployment.attempts - 1));
+      await finish({
+        status: willRetry ? "queued" : "failed",
+        available_at: willRetry
+          ? new Date(Date.now() + retryDelayMs).toISOString()
+          : deployment.available_at,
+        error_code: failure.code,
+        error_message: failure.message,
+        completed_at: willRetry ? null : new Date().toISOString(),
+      });
+    }
     return;
   }
 

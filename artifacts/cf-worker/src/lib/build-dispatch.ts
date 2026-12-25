@@ -65,6 +65,10 @@ export async function dispatchSiteBuild(
     branch: input.deployment.branch,
     commitMessage: input.deployment.commit_message ?? null,
     rootDirectory: input.project.root_directory ?? ".",
+    // A Worker site is built and deployed as a Cloudflare Worker instead of
+    // being uploaded to Pages, so the runner needs the runtime it is targeting.
+    runtime: input.project.runtime ?? "static",
+    framework: input.project.framework ?? "auto",
     installCommand: input.project.install_command ?? null,
     buildCommand: input.project.build_command ?? null,
     outputDirectory: input.project.output_directory ?? null,
