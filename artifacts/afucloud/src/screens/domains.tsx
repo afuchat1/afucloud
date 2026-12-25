@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowRight, Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart, Trash2,
+  ArrowRight, Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
 } from 'lucide-react';
 import { CloudflareResultToast } from '@/components/cloudflare-result';
+import { DomainCartButton, DomainCartDrawer } from '@/components/domain-cart-drawer';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -27,6 +28,7 @@ type SearchResult = DomainRegistrationSearchResponse['results'][number];
 type CartItem = {
   domainName: string;
   retailPrice: number;
+  renewalRetailPrice: number | null;
   currency: string;
 };
 
@@ -76,6 +78,19 @@ function availabilityLabel(result: SearchResult) {
   return 'Unavailable';
 }
 
+/**
+ * The registrar charges less for some extensions in the first year than on
+ * renewal. When it does, show how much the first year saves.
+ */
+function firstYearDiscount(result: SearchResult) {
+  const firstYear = result.retailPrice;
+  const renewal = result.renewalRetailPrice;
+  if (typeof firstYear !== 'number' || typeof renewal !== 'number' || renewal <= 0) return null;
+  if (firstYear >= renewal) return null;
+  const percent = Math.round((1 - firstYear / renewal) * 100);
+  return percent > 0 ? percent : null;
+}
+
 export default function DomainsPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -84,6 +99,7 @@ export default function DomainsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -148,13 +164,22 @@ export default function DomainsPage() {
 
   const toggleCart = (result: SearchResult) => {
     setError('');
-    setCart(current => current.some(item => item.domainName === result.domainName)
-      ? current.filter(item => item.domainName !== result.domainName)
-      : [...current, {
-        domainName: result.domainName,
-        retailPrice: Number(result.retailPrice),
-        currency: result.currency.toUpperCase(),
-      }]);
+    if (inCart(result.domainName)) {
+      setCart(current => current.filter(item => item.domainName !== result.domainName));
+      return;
+    }
+    setCart(current => [...current, {
+      domainName: result.domainName,
+      retailPrice: Number(result.retailPrice),
+      renewalRetailPrice: typeof result.renewalRetailPrice === 'number' ? result.renewalRetailPrice : null,
+      currency: result.currency.toUpperCase(),
+    }]);
+    // Show what was just added straight away, over the results list.
+    setCartOpen(true);
+  };
+
+  const removeFromCart = (domainName: string) => {
+    setCart(current => current.filter(item => item.domainName !== domainName));
   };
 
   const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
@@ -283,13 +308,6 @@ export default function DomainsPage() {
       )}
 
       <section className="overflow-hidden rounded-2xl border border-card-border bg-card">
-        <div className="hidden grid-cols-[2fr_1fr_1.2fr_1fr] items-center border-b border-border px-5 py-3 text-sm font-semibold text-muted-foreground sm:grid">
-          <span>Domain</span>
-          <span>Status</span>
-          <span>Price (per year)</span>
-          <span className="text-right">Action</span>
-        </div>
-
         {results.length === 0 && (
           <p className="px-5 py-8 text-center text-sm text-muted-foreground">
             {busy ? 'Checking availability…' : 'Search a name above to see live availability and prices.'}
@@ -299,140 +317,95 @@ export default function DomainsPage() {
         {results.map(result => {
           const purchasable = buyable(result);
           const added = inCart(result.domainName);
+          const discount = purchasable ? firstYearDiscount(result) : null;
+          const renewal = purchasable && typeof result.renewalRetailPrice === 'number'
+            ? result.renewalRetailPrice
+            : null;
           return (
             <div
               key={result.domainName}
               data-testid={`result-domain-${result.domainName}`}
-              className="grid gap-3 border-b border-border px-5 py-4 last:border-0 sm:grid-cols-[2fr_1fr_1.2fr_1fr] sm:items-center sm:gap-0"
+              className="flex items-center gap-3 border-b border-border px-4 py-3.5 last:border-0 sm:px-5"
             >
-              <div className="flex min-w-0 items-center justify-between gap-2 sm:block">
-                <span className="truncate font-semibold tracking-tight">{result.domainName}</span>
-                <span className="sm:hidden">
-                  <StatusBadge result={result} />
-                </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="truncate text-sm font-semibold tracking-tight sm:text-base">{result.domainName}</p>
+                  {discount !== null && (
+                    <span
+                      className="inline-flex shrink-0 items-center rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary"
+                      data-testid={`badge-discount-${result.domainName}`}
+                    >
+                      {discount}% off
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  {purchasable ? (
+                    <>
+                      <span className="font-semibold text-foreground">
+                        {formatMoney(result.retailPrice, result.currency)}
+                        <span className="font-normal text-muted-foreground"> first year</span>
+                      </span>
+                      {renewal !== null && (
+                        <span className="text-muted-foreground" data-testid={`text-renewal-${result.domainName}`}>
+                          · renews at {formatMoney(renewal, result.currency)}/yr
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <StatusBadge result={result} />
+                      <span className="text-muted-foreground">
+                        {result.reason || (result.availabilityStatus === 'taken'
+                          ? 'Already registered'
+                          : 'Not available through AfuCloud')}
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
 
-              <span className="hidden sm:block">
-                <StatusBadge result={result} />
-              </span>
-
-              <div>
-                {purchasable ? (
-                  <p className="text-sm">
-                    <span className="text-base font-semibold">{formatMoney(result.retailPrice, result.currency)}</span>
-                    <span className="ml-1 text-muted-foreground">/ year</span>
-                  </p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {result.reason || (result.availabilityStatus === 'taken'
-                      ? 'Already registered'
-                      : 'Not available through AfuCloud')}
-                  </p>
-                )}
-              </div>
-
-              <div className="sm:flex sm:justify-end">
-                {purchasable ? (
-                  <button
-                    type="button"
-                    onClick={() => toggleCart(result)}
-                    data-testid={`button-cart-domain-${result.domainName}`}
-                    className={`inline-flex h-10 w-full items-center justify-center gap-2 rounded-full px-4 text-sm font-semibold transition sm:w-auto ${
-                      added
-                        ? 'bg-foreground text-background hover:bg-foreground/90'
-                        : 'bg-primary text-primary-foreground hover:bg-primary/90'
-                    }`}
-                  >
-                    {added ? <Check className="h-4 w-4" /> : <ShoppingCart className="h-4 w-4" />}
-                    {added ? 'Added to Cart' : 'Add to Cart'}
-                  </button>
-                ) : (
-                  <span className="inline-flex h-10 items-center justify-center rounded-full bg-muted px-4 text-xs font-medium text-muted-foreground">
-                    {availabilityLabel(result)}
-                  </span>
-                )}
-              </div>
+              {purchasable && (
+                <button
+                  type="button"
+                  onClick={() => toggleCart(result)}
+                  data-testid={`button-cart-domain-${result.domainName}`}
+                  aria-pressed={added}
+                  className={`inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold transition sm:px-4 ${
+                    added
+                      ? 'bg-muted text-foreground hover:bg-muted/80'
+                      : 'bg-primary text-primary-foreground hover:bg-primary/90'
+                  }`}
+                >
+                  {added ? <Check className="h-4 w-4" /> : <ShoppingCart className="h-4 w-4" />}
+                  {added ? 'Added' : 'Add'}
+                </button>
+              )}
             </div>
           );
         })}
       </section>
 
-      {cart.length > 0 && (
-        <section
-          data-testid="domain-cart-summary"
-          className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-card p-4 sm:p-5"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <ShoppingCart className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <p className="font-semibold">Shopping Cart</p>
-              <p className="text-xs text-muted-foreground">
-                {cart.length} domain{cart.length === 1 ? '' : 's'} selected
-              </p>
-            </div>
-          </div>
+      <DomainCartDrawer
+        open={cartOpen}
+        onOpenChange={setCartOpen}
+        items={cart}
+        total={cartTotal}
+        onRemove={removeFromCart}
+        onEmpty={() => {
+          setCart([]);
+          setCartOpen(false);
+        }}
+        onCheckout={() => {
+          setCartOpen(false);
+          setCheckoutError('');
+          setAcceptedTerms(false);
+          setCheckoutOpen(true);
+        }}
+      />
 
-          <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:justify-end">
-            <div className="flex items-center gap-2">
-              <span className="text-xl font-bold text-primary" data-testid="text-cart-total">
-                {formatMoney(cartTotal, 'USD')}
-              </span>
-              {cart.length > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setCart([])}
-                  className="text-muted-foreground"
-                  aria-label="Empty cart"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-            <Button
-              type="button"
-              disabled={cart.length === 0}
-              onClick={() => {
-                setCheckoutError('');
-                setAcceptedTerms(false);
-                setCheckoutOpen(true);
-              }}
-              data-testid="button-continue-to-cart-checkout"
-              className="h-11 rounded-xl px-5 font-semibold"
-            >
-              Continue to Checkout
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
-        </section>
-      )}
-
-      {cart.length > 0 && (
-        <div className="rounded-2xl border border-card-border bg-card p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">In your cart</p>
-          <ul className="mt-2 divide-y divide-border">
-            {cart.map(item => (
-              <li key={item.domainName} className="flex items-center justify-between gap-3 py-2 text-sm">
-                <span className="truncate">{item.domainName}</span>
-                <span className="flex items-center gap-3">
-                  <span className="text-muted-foreground">{formatMoney(item.retailPrice, item.currency)}</span>
-                  <button
-                    type="button"
-                    onClick={() => setCart(current => current.filter(entry => entry.domainName !== item.domainName))}
-                    className="text-muted-foreground hover:text-foreground"
-                    aria-label={`Remove ${item.domainName} from the cart`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <DomainCartButton count={cart.length} total={cartTotal} onOpen={() => setCartOpen(true)} />
 
       {orders.length > 0 && (
         <section className="overflow-hidden rounded-xl border border-card-border bg-card">
