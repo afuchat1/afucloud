@@ -953,6 +953,27 @@ export function DomainRegistrationPanel({
             </div>
           )}
 
+          {order.status === 'cancelled' && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <p className="text-sm text-muted-foreground">
+                This reservation was released, so the domain is available again. Start a fresh checkout to buy it.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setSearchTerm(order.domainName);
+                  void getQuote(order.domainName);
+                }}
+                disabled={busy !== null}
+                data-testid={`button-buy-again-${order.domainName}`}
+              >
+                {busy === `quote:${order.domainName}` ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Buy this domain again
+              </Button>
+            </div>
+          )}
+
           {autoRegistrationError && (
             <p role="alert" className="mt-3 text-sm text-amber-700 dark:text-amber-300">{autoRegistrationError}</p>
           )}

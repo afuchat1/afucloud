@@ -485,6 +485,15 @@ export default function DomainsPage() {
                   >
                     View order
                   </Link>
+                  {order.status === 'cancelled' && (
+                    <Link
+                      href={`/domains/register?domainName=${encodeURIComponent(order.domainName)}`}
+                      data-testid={`link-buy-again-${order.domainName}`}
+                      className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                    >
+                      Buy again
+                    </Link>
+                  )}
                 </div>
               </div>
             ))}
