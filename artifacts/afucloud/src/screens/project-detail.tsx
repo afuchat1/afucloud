@@ -583,13 +583,13 @@ export default function ProjectDetailPage() {
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Link href={`/projects/${projectId}/analytics`}>
+          <Link href={`/projects/detail/analytics?id=${projectId}`}>
             <Button variant="outline" size="sm" className="gap-2"><BarChart3 className="h-4 w-4" />Analytics</Button>
           </Link>
-          <Link href={`/projects/${projectId}/api-keys`}>
+          <Link href={`/projects/detail/api-keys?id=${projectId}`}>
             <Button variant="outline" size="sm" className="gap-2"><Key className="h-4 w-4" />API Keys</Button>
           </Link>
-          <Link href={`/projects/${projectId}/webhooks`}>
+          <Link href={`/projects/detail/webhooks?id=${projectId}`}>
             <Button variant="outline" size="sm" className="gap-2"><Webhook className="h-4 w-4" />Webhooks</Button>
           </Link>
         </div>

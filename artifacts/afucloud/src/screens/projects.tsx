@@ -193,7 +193,7 @@ export default function ProjectsPage() {
           {projects.map((project, index) => (
             <Link
               key={project.id}
-              href={`/projects/${project.id}`}
+              href={`/projects/detail?id=${project.id}`}
               className="group block"
               style={{ animationDelay: `${index * 30}ms` }}
             >

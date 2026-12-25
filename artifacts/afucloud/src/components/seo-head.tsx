@@ -44,19 +44,19 @@ const routeMetadata: Record<string, RouteMetadata> = {
     title: 'AfuCloud Projects | Image Storage and API Keys',
     description: 'View and manage your AfuCloud image storage projects, project API keys, image collections, webhooks, and usage analytics.',
   },
-  '/projects/[id]': {
+  '/projects/detail': {
     title: 'AfuCloud Project Details | Image Storage',
     description: 'Manage images, upload settings, delivery URLs, and project configuration in your AfuCloud image storage workspace.',
   },
-  '/projects/[id]/api-keys': {
+  '/projects/detail/api-keys': {
     title: 'AfuCloud Project API Keys | Secure Image Storage',
     description: 'Create and revoke scoped API keys for secure image uploads and project operations in your AfuCloud workspace.',
   },
-  '/projects/[id]/webhooks': {
+  '/projects/detail/webhooks': {
     title: 'AfuCloud Webhooks | Project Event Notifications',
     description: 'Configure AfuCloud project webhooks to receive delivery and image storage event notifications in your applications.',
   },
-  '/projects/[id]/analytics': {
+  '/projects/detail/analytics': {
     title: 'AfuCloud Project Analytics | Image Usage',
     description: 'Review image uploads, downloads, storage usage, and activity trends for an AfuCloud project.',
   },
@@ -84,7 +84,7 @@ const routeMetadata: Record<string, RouteMetadata> = {
     title: 'Connected Domains | AfuCloud DNS',
     description: 'Connect a Cloudflare DNS zone you control and manage its records, hostnames, and certificates.',
   },
-  '/domains/[domainId]/dns': {
+  '/domains/dns': {
     title: 'AfuCloud DNS Setup | Custom Image Delivery Domains',
     description: 'Review and configure DNS records for custom domains connected to AfuCloud image delivery.',
   },

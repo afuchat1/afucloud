@@ -8,6 +8,7 @@ import { setBaseUrl } from '@workspace/api-client-react';
 import { clearLegacyAuthTokens } from '@/lib/auth-session';
 import { LIVE_REFETCH_MS } from '@/lib/live-query';
 import { SeoHead } from '@/components/seo-head';
+import { getPublicSiteUrl } from '@/lib/public-site-url';
 import '@/index.css';
 
 const configuredApiBase =
@@ -46,12 +47,15 @@ function createDashboardQueryClient(): QueryClient {
 
 export default function AfuCloudApp({ Component, pageProps }: AppProps) {
   const [queryClient] = useState(createDashboardQueryClient);
+  // Pages are statically exported, so they no longer hand the site URL down as a
+  // prop: it comes from the build-time public env instead.
+  const siteUrl = (pageProps as { siteUrl?: string | null }).siteUrl ?? getPublicSiteUrl();
 
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
         <TooltipProvider>
-          <SeoHead siteUrl={(pageProps as { siteUrl?: string | null }).siteUrl} />
+          <SeoHead siteUrl={siteUrl} />
           <Component {...pageProps} />
           <Toaster />
         </TooltipProvider>
