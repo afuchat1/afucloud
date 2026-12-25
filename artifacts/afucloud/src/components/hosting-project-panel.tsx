@@ -49,6 +49,9 @@ export type HostingProject = {
   installCommand?: string | null;
   buildCommand?: string | null;
   outputDirectory?: string | null;
+  /** Set when the plan no longer allows the site to keep deploying. */
+  pausedAt?: string | null;
+  pauseReason?: string | null;
   latestDeployment: HostingDeployment | null;
 };
 
@@ -218,6 +221,14 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
 
         {project && (
           <>
+            {project.pausedAt && (
+              <div
+                data-testid="panel-site-paused"
+                className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 text-[12px] font-medium text-foreground sm:px-6"
+              >
+                This site is paused, so it will not build or deploy until you resume it from the hosting list.
+              </div>
+            )}
             <div className="border-b border-border px-4 py-4 sm:px-6">
               <div className="grid grid-cols-1 gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
                 <MetaRow label="Project">{project.name}</MetaRow>

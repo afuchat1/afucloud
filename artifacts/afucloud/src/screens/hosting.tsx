@@ -35,6 +35,7 @@ import {
   DomainRows,
   HostingStats,
   SiteRows,
+  sitePauseLabel,
   type ConsoleTab,
 } from '@/components/hosting-console';
 import { getActiveOrganizationId, organizationHeaders, setActiveOrganizationId } from '@/lib/active-organization';
@@ -278,6 +279,26 @@ export default function HostingPage() {
     },
   });
 
+  const pauseMutation = useMutation({
+    mutationFn: ({ projectId, pause }: { projectId: string; pause: boolean }) =>
+      jsonFetch<HostingProject>(`/v1/hosting/projects/${projectId}/${pause ? 'pause' : 'resume'}`, {
+        method: 'POST',
+        body: '{}',
+      }),
+    onSuccess: (_site, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
+      toast({
+        title: variables.pause ? 'Site paused' : 'Site resumed',
+        description: variables.pause
+          ? 'The site keeps its data and stops deploying until you resume it.'
+          : 'The site can deploy again.',
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: 'Could not change the site', description: error.message, variant: 'destructive' });
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (projectId: string) =>
       jsonFetch<{ message: string }>(`/v1/hosting/projects/${projectId}`, { method: 'DELETE' }),
@@ -319,6 +340,8 @@ export default function HostingPage() {
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const configured = installationsQuery.data?.configured !== false;
   const busyProjectId = deployMutation.isPending ? deployMutation.variables : undefined;
+  const pausingId = pauseMutation.isPending ? pauseMutation.variables?.projectId : undefined;
+  const pausedSites = projects.filter((project) => project.pausedAt);
 
   const liveCount = projects.filter(
     (project) =>
@@ -457,15 +480,46 @@ export default function HostingPage() {
             />
           ) : (
             <>
+              {pausedSites.length > 0 && (
+                <div
+                  role="status"
+                  data-testid="banner-sites-paused"
+                  className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5"
+                >
+                  <p className="text-[13px] font-semibold text-foreground">
+                    {pausedSites.length === 1 ? 'One site is paused' : `${pausedSites.length} sites are paused`}
+                  </p>
+                  <ul className="mt-1 space-y-0.5 text-[12px] leading-relaxed text-muted-foreground">
+                    {pausedSites.map((site) => (
+                      <li key={site.id}>
+                        {site.name} — {sitePauseLabel(site.pauseReason)}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+                    Your plan keeps a limited number of sites active. A paused site stops building and deploying
+                    until you resume it — pause another site to swap the active slot, or upgrade. Hosting plans
+                    start at $3/month, paid by card.
+                  </p>
+                  <a
+                    href="/#pricing"
+                    className="mt-2 inline-flex items-center rounded-md border border-input px-2.5 py-1.5 text-[12px] font-semibold text-foreground transition-colors hover:bg-muted"
+                  >
+                    View hosting plans
+                  </a>
+                </div>
+              )}
               <HostingStats sites={projects.length} live={liveCount} building={buildingCount} failed={failedCount} />
               {consoleTab === 'overview' && (
                 <SiteRows
                   projects={projects}
                   canManage={canManage}
                   busyProjectId={busyProjectId}
+                  pausingId={pausingId}
                   deleting={deleteMutation.isPending}
                   onDeploy={(projectId) => deployMutation.mutate(projectId)}
                   onOpen={openPanel}
+                  onTogglePause={(project, pause) => pauseMutation.mutate({ projectId: project.id, pause })}
                   onDelete={(project) => setDeleteTarget(project)}
                 />
               )}
@@ -474,9 +528,11 @@ export default function HostingPage() {
                   projects={projects}
                   canManage={canManage}
                   busyProjectId={busyProjectId}
+                  pausingId={pausingId}
                   deleting={deleteMutation.isPending}
                   onDeploy={(projectId) => deployMutation.mutate(projectId)}
                   onOpen={openPanel}
+                  onTogglePause={(project, pause) => pauseMutation.mutate({ projectId: project.id, pause })}
                   onDelete={(project) => setDeleteTarget(project)}
                 />
               )}

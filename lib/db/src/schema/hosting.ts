@@ -73,6 +73,9 @@ export const hostingProjectsTable = afucloudSchema.table("hosting_projects", {
   runCommand: text("run_command"),
   previewDeploymentsEnabled: boolean("preview_deployments_enabled").notNull().default(true),
   providerProjectName: text("provider_project_name"),
+  /** Set when the plan no longer allows the site to keep deploying. */
+  pausedAt: timestamp("paused_at", { withTimezone: true }),
+  pauseReason: text("pause_reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({

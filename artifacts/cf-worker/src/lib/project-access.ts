@@ -20,10 +20,17 @@ export type ProjectAccess = {
   usageBytes: number;
 };
 
-export async function projectAccess(db: Db, env: Env, userId: string): Promise<ProjectAccess> {
-  const [entitlements, projects, usageBytes] = await Promise.all([
+/**
+ * What the account's current plan allows right now. Shared by API projects and
+ * hosted sites so both stop serving under exactly the same rules.
+ */
+export async function planGateFor(
+  db: Db,
+  env: Env,
+  userId: string,
+): Promise<{ gate: PlanGate; planKey: keyof typeof AFUCLOUD_PLAN_LIMITS; usageBytes: number }> {
+  const [entitlements, usageBytes] = await Promise.all([
     getEntitlements(db, env, userId),
-    db.getProjects(userId),
     db.getAccountStorageUsed(userId).catch(() => 0),
   ]);
   // A lapsed subscription drops the account to the free allowance; what it paid
@@ -37,9 +44,17 @@ export async function projectAccess(db: Db, env: Env, userId: string): Promise<P
       expired,
       overUsage: usageBytes >= limits.storageBytes,
     },
-    projects,
+    planKey: expired ? "free" : entitlements.tierKey,
     usageBytes,
   };
+}
+
+export async function projectAccess(db: Db, env: Env, userId: string): Promise<ProjectAccess> {
+  const [{ gate, usageBytes }, projects] = await Promise.all([
+    planGateFor(db, env, userId),
+    db.getProjects(userId),
+  ]);
+  return { gate, projects, usageBytes };
 }
 
 /** Pauses every project the current plan no longer allows. Never resumes one. */

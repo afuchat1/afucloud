@@ -88,6 +88,19 @@ export const AFUCLOUD_PLAN_NAMES: Record<EcosystemPlanKey | "free", string> = {
   platinum: "Platinum",
 };
 
+/**
+ * Hosted sites each plan may keep active, from the Cloud Hosting docs
+ * (afuchat.com/developers/docs/products/cloud-hosting): Free 1, Starter 3,
+ * Business 10, Agency 30. AfuCloud's Standard, Pro and Platinum plans map to
+ * Starter, Business and Agency.
+ */
+export const AFUCLOUD_HOSTING_SITE_LIMITS: Record<EcosystemPlanKey | "free", number> = {
+  free: 1,
+  standard: 3,
+  pro: 10,
+  platinum: 30,
+};
+
 const TIER_RANK: Record<string, number> = {
   free: 0,
   silver: 1,

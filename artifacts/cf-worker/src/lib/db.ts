@@ -1143,6 +1143,26 @@ export function createDbClient(env: Env) {
       const r = await request(`/hosting_projects?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`);
       return checkedRows<any>(r, "Hosting project lookup");
     },
+    /** Every hosted site a person created, across the organizations they belong to. */
+    async getHostingSitesForUser(userId: string) {
+      return fetchAllRows<{ id: string; user_id: string; organization_id: string; created_at: string | null; paused_at: string | null }>(
+        `/hosting_projects?select=id,user_id,organization_id,created_at,paused_at&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`,
+      );
+    },
+    async getHostingSitesForPlanSweep() {
+      return fetchAllRows<{ id: string; user_id: string; created_at: string | null; paused_at: string | null }>(
+        "/hosting_projects?select=id,user_id,created_at,paused_at&order=created_at.desc",
+      );
+    },
+    async updateHostingSitePause(id: string, userId: string, data: Record<string, unknown>) {
+      const r = await request(
+        `/hosting_projects?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`,
+        "PATCH",
+        data,
+        { Prefer: "return=representation" },
+      );
+      return (await checkedRows<any>(r, "Hosting site pause update"))[0] ?? null;
+    },
     async getHostingProject(id: string, organizationId: string) {
       const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       return (await checkedRows<any>(r, "Hosting project lookup"))[0] ?? null;

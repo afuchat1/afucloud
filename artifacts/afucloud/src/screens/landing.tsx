@@ -37,6 +37,8 @@ const products = [
   },
 ];
 
+// Hosting plans and prices follow the published AfuCloud Cloud Hosting docs
+// (afuchat.com/developers/docs/products/cloud-hosting).
 const plans = [
   {
     key: 'free',
@@ -44,30 +46,40 @@ const plans = [
     price: '$0',
     period: 'forever',
     trial: null,
-    description: 'For trying AfuCloud and small projects.',
-    features: ['2 projects', '2 GB storage', '2 storage containers', '3 API keys', '10 MB max file size'],
+    description: 'For publishing one small frontend project.',
+    features: ['1 project', '250 MB storage', '1 custom domain', 'Up to 100 builds per month', 'SSL/HTTPS and preview deployments'],
     cta: 'Get started',
   },
   {
-    key: 'pro',
-    name: 'Pro',
-    price: '$12',
+    key: 'starter',
+    name: 'Starter',
+    price: '$3',
     period: '/month',
-    trial: '7-day free trial',
-    description: 'For individual developers running production projects.',
-    features: ['10 projects', '100 GB storage', '25 storage containers', '50 API keys', '100 MB max file size', 'AfuChat Pro premium included'],
-    cta: 'Start free trial',
+    trial: null,
+    description: 'For developers hosting a few websites.',
+    features: ['3 projects', '2 GB storage', 'Up to 3 custom domains', 'Up to 300 builds per month', 'Deployment history'],
+    cta: 'Choose Starter',
   },
   {
     key: 'business',
     name: 'Business',
-    price: '$39',
+    price: '$8',
     period: '/month',
-    trial: '7-day free trial',
-    description: 'For teams managing multiple production projects.',
-    features: ['50 projects', '500 GB storage', '100 storage containers', '250 API keys', '250 MB max file size', 'AfuChat Platinum premium included'],
-    cta: 'Start free trial',
+    trial: null,
+    description: 'For growing businesses managing several projects.',
+    features: ['10 projects', '10 GB storage', 'Up to 10 custom domains', 'Up to 1,000 builds per month', 'Deployment rollback and analytics'],
+    cta: 'Choose Business',
     highlight: true,
+  },
+  {
+    key: 'agency',
+    name: 'Agency',
+    price: '$20',
+    period: '/month',
+    trial: null,
+    description: 'For agencies managing websites for multiple clients.',
+    features: ['30 projects', '30 GB storage', 'Up to 30 custom domains', 'Up to 3,000 builds per month', 'Client project management'],
+    cta: 'Choose Agency',
   },
 ];
 
@@ -143,7 +155,7 @@ export default function LandingPage() {
             </Button>
           </Link>
         </div>
-        <p className="mt-6 text-xs text-muted-foreground">Free plan available · 2 projects and 2 storage containers</p>
+        <p className="mt-6 text-xs text-muted-foreground">Free plan available · 1 hosted project and 250 MB storage</p>
       </section>
 
       {/* Feature grid */}
@@ -273,7 +285,11 @@ export default function LandingPage() {
           ))}
         </div>
         <p className="mx-auto mt-5 max-w-2xl text-center text-xs leading-5 text-muted-foreground">
-          Prices are in US dollars, billed monthly through Whop. Every paid AfuCloud plan also unlocks AfuChat premium: Pro includes AfuChat Pro, Business includes AfuChat Platinum.
+          Hosting prices and plan limits follow the AfuCloud Cloud Hosting docs. Prices are in US dollars, billed monthly.
+        </p>
+        <p className="mx-auto mt-1.5 flex max-w-2xl flex-wrap items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">Payment method:</span>
+          card payment (Visa, Mastercard, American Express) through our secure checkout.
         </p>
       </section>
 
