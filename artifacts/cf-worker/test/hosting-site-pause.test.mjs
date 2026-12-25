@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { projectsToPause, resumeBlocker } from "@workspace/hosting-core";
-import { AFUCLOUD_HOSTING_SITE_LIMITS } from "../src/lib/ecosystem-plans.ts";
+import { HOSTING_PLANS, projectsToPause, resumeBlocker } from "@workspace/hosting-core";
 import hostingRoutes from "../src/routes/hosting.ts";
 
 function routeSignatures() {
@@ -20,12 +19,23 @@ test("a hosted site can be paused and resumed from the hosting list", () => {
 });
 
 test("hosted sites follow the Cloud Hosting plan allowances", () => {
-  assert.deepEqual(AFUCLOUD_HOSTING_SITE_LIMITS, {
-    free: 1,
-    standard: 3,
-    pro: 10,
-    platinum: 30,
-  });
+  // Sites, custom domains and monthly builds, exactly as the Cloud Hosting docs
+  // list them for Free, Starter, Business and Agency.
+  assert.deepEqual(
+    Object.values(HOSTING_PLANS).map(plan => [
+      plan.key,
+      plan.projects,
+      plan.customDomains,
+      plan.buildsPerMonth,
+      plan.monthlyPriceUsd,
+    ]),
+    [
+      ["free", 1, 1, 100, 0],
+      ["starter", 3, 3, 300, 3],
+      ["business", 10, 10, 1000, 8],
+      ["agency", 30, 30, 3000, 20],
+    ],
+  );
 });
 
 test("a free account keeps only its newest site publishing", () => {
@@ -35,7 +45,7 @@ test("a free account keeps only its newest site publishing", () => {
   ];
   const pause = projectsToPause(sites, {
     planName: "Free",
-    limit: AFUCLOUD_HOSTING_SITE_LIMITS.free,
+    limit: HOSTING_PLANS.free.projects,
     expired: true,
     overUsage: false,
   });
@@ -49,7 +59,7 @@ test("a site already paused is never paused twice", () => {
   ];
   assert.deepEqual(projectsToPause(sites, {
     planName: "Starter",
-    limit: AFUCLOUD_HOSTING_SITE_LIMITS.standard,
+    limit: HOSTING_PLANS.starter.projects,
     expired: false,
     overUsage: false,
   }), []);

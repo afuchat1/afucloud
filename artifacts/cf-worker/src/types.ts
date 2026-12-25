@@ -27,6 +27,11 @@ export interface Env {
   WHOP_PRODUCT_ID?: string;
   WHOP_PRO_PLAN_ID?: string;
   WHOP_BUSINESS_PLAN_ID?: string;
+  // AfuCloud Hosting is sold as its own Whop product, separate from the cloud plans.
+  WHOP_HOSTING_PRODUCT_ID?: string;
+  WHOP_HOSTING_STARTER_PLAN_ID?: string;
+  WHOP_HOSTING_BUSINESS_PLAN_ID?: string;
+  WHOP_HOSTING_AGENCY_PLAN_ID?: string;
   RESEND_API_KEY?: string;
   GITHUB_APP_ID?: string;
   GITHUB_APP_SLUG?: string;

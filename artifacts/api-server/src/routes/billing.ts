@@ -6,6 +6,8 @@ import {
   SyncBillingSubscriptionResponse,
 } from "@workspace/api-zod";
 import { BillingError, createSubscriptionCheckout, getBillingSummary } from "../lib/billing";
+import { createHostingCheckout, getHostingSummary } from "../lib/hosting-billing";
+import { isPaidHostingPlanKey } from "@workspace/hosting-core";
 import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
@@ -33,6 +35,38 @@ router.post("/v1/billing/sync", async (req, res, next): Promise<void> => {
   try {
     const summary = await getBillingSummary((req as AuthRequest).userId!);
     res.json(SyncBillingSubscriptionResponse.parse(summary));
+  } catch (error) {
+    handleBillingError(error, res, next);
+  }
+});
+
+// ── AfuCloud Hosting, sold separately from the cloud plans ──────────────────
+router.get("/v1/billing/hosting", async (req, res, next): Promise<void> => {
+  try {
+    res.json(await getHostingSummary(process.env, (req as AuthRequest).userId!));
+  } catch (error) {
+    handleBillingError(error, res, next);
+  }
+});
+
+router.post("/v1/billing/hosting/sync", async (req, res, next): Promise<void> => {
+  try {
+    res.json(await getHostingSummary(process.env, (req as AuthRequest).userId!));
+  } catch (error) {
+    handleBillingError(error, res, next);
+  }
+});
+
+router.post("/v1/billing/hosting/checkout", async (req, res, next): Promise<void> => {
+  const planKey = (req.body as { planKey?: unknown })?.planKey;
+  if (!isPaidHostingPlanKey(planKey)) {
+    res.status(400).json({ error: "Choose a valid hosting plan." });
+    return;
+  }
+
+  try {
+    const checkout = await createHostingCheckout(process.env, (req as AuthRequest).userId!, planKey);
+    res.status(201).json(checkout);
   } catch (error) {
     handleBillingError(error, res, next);
   }

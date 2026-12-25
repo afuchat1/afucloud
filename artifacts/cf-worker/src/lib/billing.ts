@@ -105,7 +105,7 @@ function whopConfigured(env: Env): boolean {
   );
 }
 
-async function whopRequest(
+export async function whopRequest(
   env: Env,
   path: string,
   method: "GET" | "POST",
@@ -139,12 +139,12 @@ async function whopRequest(
   return payload?.data ?? payload?.result ?? payload;
 }
 
-function paymentPlanId(payment: any): string | null {
+export function paymentPlanId(payment: any): string | null {
   const planId = payment?.plan?.id ?? payment?.plan_id ?? payment?.line_items?.[0]?.plan_id;
   return typeof planId === "string" ? planId : null;
 }
 
-async function findPaidPayment(env: Env, subscription: any): Promise<any | null> {
+export async function findPaidPayment(env: Env, subscription: any): Promise<any | null> {
   if (!subscription.whop_checkout_configuration_id || !subscription.whop_plan_id) return null;
 
   const query = new URLSearchParams({
@@ -183,7 +183,7 @@ async function findPaidPayment(env: Env, subscription: any): Promise<any | null>
   return payment;
 }
 
-function membershipAccountId(membership: any): string | null {
+export function membershipAccountId(membership: any): string | null {
   const id = membership?.account?.id
     ?? membership?.company?.id
     ?? membership?.account_id
@@ -191,7 +191,7 @@ function membershipAccountId(membership: any): string | null {
   return typeof id === "string" ? id : null;
 }
 
-function membershipProductId(membership: any): string | null {
+export function membershipProductId(membership: any): string | null {
   const id = membership?.product?.id ?? membership?.product_id;
   return typeof id === "string" ? id : null;
 }

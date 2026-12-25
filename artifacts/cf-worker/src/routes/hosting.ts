@@ -69,7 +69,14 @@ import {
   processHostingDeploymentById,
   synchronizeProviderDeployment,
 } from "../lib/hosting-jobs";
-import { enforceHostingSitePauses, hostingSiteAccess } from "../lib/hosting-access";
+import {
+  assertBuildAllowance,
+  assertHostingDomainAllowance,
+  assertHostingSiteAllowance,
+  enforceHostingSitePauses,
+  HostingLimitError,
+  hostingSiteAccess,
+} from "../lib/hosting-access";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
@@ -969,6 +976,25 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
   }
 });
 
+/**
+ * A hosting plan limit reached, answered with the plan's own wording so the
+ * dashboard can offer the hosting upgrade instead of a generic failure.
+ */
+async function hostingLimitResponse(check: Promise<unknown>): Promise<Response | null> {
+  try {
+    await check;
+    return null;
+  } catch (error) {
+    if (error instanceof HostingLimitError) {
+      return Response.json(
+        { error: error.message, upgradeRequired: true, product: "hosting" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+}
+
 hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
@@ -977,6 +1003,12 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   if (!await rateLimit(db, `hosting:create:${userId}`, 10)) {
     return c.json({ error: "Too many hosting projects were created. Try again in a minute." }, 429);
   }
+  // A new site keeps an active slot and immediately runs its first build, so
+  // both hosting allowances are checked before any provider work starts.
+  const siteLimit = await hostingLimitResponse(assertHostingSiteAllowance(db, c.env, userId));
+  if (siteLimit) return siteLimit;
+  const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, userId));
+  if (buildLimit) return buildLimit;
   const input = asRecord(await c.req.json().catch(() => ({})));
   const name = safeText(input?.name, 80);
   const installationId = safeText(input?.installationId, 80);
@@ -1419,6 +1451,8 @@ hosting.post("/projects/:projectId/deployments", requireAuth, requireAccountAuth
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   if (project.paused_at) return c.json(pausedSite(project), 402);
+  const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, project.user_id));
+  if (buildLimit) return buildLimit;
   const input = asRecord(await c.req.json().catch(() => ({})));
   const branchName = safeText(input?.branch, 255) ?? project.production_branch;
   try {
@@ -1451,6 +1485,8 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/redeploy", requireA
   if (project.paused_at) return c.json(pausedSite(project), 402);
   const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id) return c.json({ error: "Deployment not found." }, 404);
+  const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, project.user_id));
+  if (buildLimit) return buildLimit;
   try {
     const token = await installationToken(db, organizationId, project.github_installation_id, c.env);
     const branch = await getGitHubRepositoryBranch(token, project.repository_full_name, source.branch);
@@ -1490,6 +1526,9 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
     // and deployed again, and the current version keeps serving until that
     // build succeeds.
     if (project.runtime === "worker") {
+      // A Worker rollback rebuilds the previous commit, so it spends a build.
+      const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, project.user_id));
+      if (buildLimit) return buildLimit;
       const deployment = await createDeploymentRow(db, project, {
         environment: "production",
         trigger: "rollback",
@@ -1762,6 +1801,14 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
   const input = asRecord(await c.req.json().catch(() => ({})));
   const hostname = validateHostname(input?.hostname);
   if (!hostname) return c.json({ error: "Enter a valid fully qualified domain name." }, 400);
+  const apex = await isApexHostname(hostname);
+  // A root domain brings its www host along unless the person opts out, so the
+  // plan's domain allowance is charged for both before anything is attached.
+  const forwardWww = apex && input?.forwardWww !== false;
+  const domainLimit = await hostingLimitResponse(
+    assertHostingDomainAllowance(db, c.env, userId, forwardWww ? 2 : 1),
+  );
+  if (domainLimit) return domainLimit;
   try {
     const token = cloudflareTokenForProject(c.env);
     const attached = await attachProjectDomain(c.env, token, project, hostname);
@@ -1785,14 +1832,11 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
     });
     const target = await projectPlatformTarget(c.env, token, project);
     const addresses = await resolvePlatformAddresses(target);
-    const apex = await isApexHostname(hostname);
     // Hosting and DNS are one product: when the domain lives in the connected
     // account, adding it here also points it at the site.
     const dns = await pointHostingDomainAtSite(token, hostname, target, { apex, addresses });
     // A root domain and its www host belong together by default, so the root
-    // forwards to www instead of one of them being left half-configured. The
-    // choice is explicit: skipping it keeps www free for another site.
-    const forwardWww = apex && input?.forwardWww !== false;
+    // forwards to www instead of one of them being left half-configured.
     const www = forwardWww
       ? await attachWwwHostname(db, token, project, organizationId, userId, hostname, target, addresses)
       : null;
@@ -2007,6 +2051,13 @@ hosting.post("/webhooks/github", async c => {
             (project.production_branch === ref || project.preview_deployments_enabled),
           );
           for (const project of projects) {
+            try {
+              await assertBuildAllowance(db, c.env, project.user_id);
+            } catch {
+              // Over the hosting plan's monthly build allowance: the push is
+              // ignored instead of failing the whole delivery.
+              continue;
+            }
             const production = project.production_branch === ref;
             const deployment = await createDeploymentRow(db, project, {
               environment: production ? "production" : "preview",
@@ -2051,6 +2102,11 @@ hosting.post("/webhooks/github", async c => {
             project.preview_deployments_enabled,
           );
           for (const project of projects) {
+            try {
+              await assertBuildAllowance(db, c.env, project.user_id);
+            } catch {
+              continue;
+            }
             const deployment = await createDeploymentRow(db, project, {
               environment: "preview",
               trigger: "pull_request",

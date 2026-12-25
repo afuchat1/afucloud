@@ -216,3 +216,21 @@ test("keeps public landing prices aligned with the enforced billing catalog", ()
   assert.match(landing, /name: 'Pro',\s*price: '\$12',\s*period: '\/month'/);
   assert.match(landing, /name: 'Business',\s*price: '\$39',\s*period: '\/month'/);
 });
+
+test("keeps the hosting plans sold on the landing page aligned with the enforced limits", () => {
+  const plans = readProjectFile("../lib/hosting-core/src/hosting-plans.ts");
+  const landing = readProjectFile("../artifacts/afucloud/src/screens/landing.tsx");
+
+  // The enforced catalog carries the Cloud Hosting docs' prices and quotas.
+  assert.match(plans, /starter:[\s\S]*?monthlyPriceUsd: 3,[\s\S]*?projects: 3,[\s\S]*?customDomains: 3,[\s\S]*?buildsPerMonth: 300/);
+  assert.match(plans, /business:[\s\S]*?monthlyPriceUsd: 8,[\s\S]*?projects: 10,[\s\S]*?customDomains: 10,[\s\S]*?buildsPerMonth: 1000/);
+  assert.match(plans, /agency:[\s\S]*?monthlyPriceUsd: 20,[\s\S]*?projects: 30,[\s\S]*?customDomains: 30,[\s\S]*?buildsPerMonth: 3000/);
+
+  // Hosting is sold separately, so its own cards carry the same prices and limits.
+  assert.match(landing, /key: 'starter',\s*name: 'Starter',\s*price: '\$3'/);
+  assert.match(landing, /key: 'business',\s*name: 'Business',\s*price: '\$8'/);
+  assert.match(landing, /key: 'agency',\s*name: 'Agency',\s*price: '\$20'/);
+  assert.match(landing, /'3 projects'[\s\S]*?'Up to 300 builds per month'/);
+  assert.match(landing, /'10 projects'[\s\S]*?'Up to 1,000 builds per month'/);
+  assert.match(landing, /'30 projects'[\s\S]*?'Up to 3,000 builds per month'/);
+});

@@ -775,6 +775,48 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
+    // ── Hosting plan subscription (sold separately from the cloud plans) ────
+    async getHostingSubscription(userId: string) {
+      const r = await request(`/hosting_subscriptions?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+      if (!r.ok) throw new Error(`Hosting subscription lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    async upsertHostingSubscription(data: Record<string, unknown>) {
+      const r = await request(
+        "/hosting_subscriptions?on_conflict=user_id",
+        "POST",
+        data,
+        { Prefer: "resolution=merge-duplicates,return=representation" },
+      );
+      if (!r.ok) throw new Error(`Hosting subscription could not be saved: HTTP ${r.status}`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    /** Custom domains connected under every site a person owns. */
+    async countHostingDomainsForUser(userId: string) {
+      const r = await request(
+        `/hosting_domains?user_id=eq.${encodeURIComponent(userId)}&select=id`,
+        "GET",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) throw new Error(`Hosting domain count failed: HTTP ${r.status}`);
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
+    /** Build operations a person started since a point in time, for the monthly build allowance. */
+    async countHostingDeploymentsForUserSince(userId: string, since: string) {
+      const r = await request(
+        `/hosting_deployments?user_id=eq.${encodeURIComponent(userId)}&created_at=gte.${encodeURIComponent(since)}&select=id`,
+        "GET",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) throw new Error(`Hosting build count failed: HTTP ${r.status}`);
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
     // ── AfuChat plans (read-only, public schema) ────────────────────────────
     // One AfuChat subscription covers every Afu product, so AfuCloud reads the
     // plan catalog and the user's active plan instead of selling its own.

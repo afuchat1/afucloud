@@ -55,6 +55,12 @@ WHOP_COMPANY_ID = "biz_7FEyvmraYbNtnS"
 WHOP_PRODUCT_ID = "prod_OCTeUVfYRo4E8"
 WHOP_PRO_PLAN_ID = "plan_acE7UJbwvOiMM"
 WHOP_BUSINESS_PLAN_ID = "plan_rHNQbmHe5SLw1"
+# AfuCloud Hosting is sold separately from the cloud plans: its own Whop product
+# with monthly Starter ($3), Business ($8) and Agency ($20) plans.
+WHOP_HOSTING_PRODUCT_ID = "prod_X52zPSxCFYtYq"
+WHOP_HOSTING_STARTER_PLAN_ID = "plan_kxNi7tPy12K79"
+WHOP_HOSTING_BUSINESS_PLAN_ID = "plan_wyKFACfm7EGL9"
+WHOP_HOSTING_AGENCY_PLAN_ID = "plan_5MwpcuFEA06xb"
 
 # GitHub App used by hosting (public identifiers only; the private key, client
 # secret and webhook secret are Worker secrets).

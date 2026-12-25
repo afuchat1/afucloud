@@ -180,6 +180,30 @@ export const hostingWebhookDeliveriesTable = afucloudSchema.table("hosting_webho
   processedAt: timestamp("processed_at", { withTimezone: true }),
 });
 
+/**
+ * AfuCloud Hosting is sold separately from the AfuCloud cloud plans, so a
+ * hosting plan lives in its own row per account. One row per user, keyed by
+ * `user_id`, mirrors the cloud `billing_subscriptions` table.
+ */
+export const hostingSubscriptionsTable = afucloudSchema.table("hosting_subscriptions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  planKey: text("plan_key").notNull(),
+  status: text("status").notNull().default("pending_payment"),
+  whopProductId: text("whop_product_id"),
+  whopPlanId: text("whop_plan_id"),
+  whopCheckoutConfigurationId: text("whop_checkout_configuration_id"),
+  whopMembershipId: text("whop_membership_id"),
+  whopPaymentId: text("whop_payment_id"),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  manageUrl: text("manage_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  userUnique: uniqueIndex("hosting_subscriptions_user_unique").on(table.userId),
+}));
+
 export const hostingRateLimitsTable = afucloudSchema.table("hosting_rate_limits", {
   bucketKey: text("bucket_key").primaryKey(),
   windowStartedAt: timestamp("window_started_at", { withTimezone: true }).notNull(),

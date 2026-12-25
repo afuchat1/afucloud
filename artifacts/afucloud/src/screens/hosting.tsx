@@ -497,9 +497,9 @@ export default function HostingPage() {
                     ))}
                   </ul>
                   <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-                    Your plan keeps a limited number of sites active. A paused site stops building and deploying
-                    until you resume it — pause another site to swap the active slot, or upgrade. One plan covers
-                    cloud and hosting, paid by card.
+                    Your hosting plan keeps a limited number of sites active. A paused site stops building and
+                    deploying until you resume it — pause another site to swap the active slot, or upgrade your
+                    hosting plan, paid by card.
                   </p>
                   <a
                     href="/#pricing"

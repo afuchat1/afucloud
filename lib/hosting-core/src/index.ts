@@ -525,6 +525,7 @@ export function isSafeRelativePath(value: string): boolean {
 }
 
 export * from "./project-plan";
+export * from "./hosting-plans";
 
 export function redactSecretValues(message: string, secrets: string[]): string {
   let redacted = message;
