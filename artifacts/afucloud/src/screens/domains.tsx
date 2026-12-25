@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowRight, Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
+  Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
 } from 'lucide-react';
 import { CloudflareResultToast } from '@/components/cloudflare-result';
 import { DomainCartButton, DomainCartDrawer } from '@/components/domain-cart-drawer';
@@ -16,21 +16,16 @@ import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import {
-  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, missingRegistrantFields, saveCartRegistrant,
-  type CartRegistrant,
+  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
+  saveCartItems, saveCartRegistrant,
+  type CartItem, type CartRegistrant,
 } from '@/lib/domain-cart';
+import { DomainReservedPanel } from '@/components/domain-reserved-panel';
 import { Link } from '@/lib/navigation';
 import { formatDate } from '@/lib/utils';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
 type SearchResult = DomainRegistrationSearchResponse['results'][number];
-
-type CartItem = {
-  domainName: string;
-  retailPrice: number;
-  renewalRetailPrice: number | null;
-  currency: string;
-};
 
 type DomainOrder = {
   id: string;
@@ -98,7 +93,9 @@ export default function DomainsPage() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [cart, setCart] = useState<CartItem[]>([]);
+  // The cart is restored from the last visit so an unfinished purchase can be
+  // picked up again.
+  const [cart, setCart] = useState<CartItem[]>(() => loadCartItems());
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
@@ -182,8 +179,20 @@ export default function DomainsPage() {
     setCart(current => current.filter(item => item.domainName !== domainName));
   };
 
+  useEffect(() => {
+    saveCartItems(cart);
+  }, [cart]);
+
   const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
   const orders = ordersQuery.data ?? [];
+  // Unpaid checkouts are reservations, so they get their own list with a payment
+  // link instead of being buried among completed orders.
+  const reservedOrders = orders.filter(
+    order => order.status === 'pending_payment' || order.status === 'creating_checkout',
+  );
+  const pastOrders = orders.filter(
+    order => order.status !== 'pending_payment' && order.status !== 'creating_checkout',
+  );
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
@@ -307,6 +316,8 @@ export default function DomainsPage() {
         </p>
       )}
 
+      <DomainReservedPanel orders={reservedOrders} />
+
       <section className="overflow-hidden rounded-2xl border border-card-border bg-card">
         {results.length === 0 && (
           <p className="px-5 py-8 text-center text-sm text-muted-foreground">
@@ -407,14 +418,14 @@ export default function DomainsPage() {
 
       <DomainCartButton count={cart.length} total={cartTotal} onOpen={() => setCartOpen(true)} />
 
-      {orders.length > 0 && (
+      {pastOrders.length > 0 && (
         <section className="overflow-hidden rounded-xl border border-card-border bg-card">
           <div className="border-b border-border px-5 py-4">
             <h3 className="font-semibold">Your domain orders</h3>
             <p className="mt-1 text-xs text-muted-foreground">Dates appear once the registrar confirms them.</p>
           </div>
           <div className="divide-y divide-border">
-            {orders.map(order => (
+            {pastOrders.map(order => (
               <div key={order.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -430,15 +441,6 @@ export default function DomainsPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {order.purchaseUrl && order.status === 'pending_payment' && (
-                    <a
-                      href={order.purchaseUrl}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-                    >
-                      Finish payment
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </a>
-                  )}
                   <Link
                     href={`/domains/register?registrationOrder=${encodeURIComponent(order.id)}`}
                     className="inline-flex h-9 items-center rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent"

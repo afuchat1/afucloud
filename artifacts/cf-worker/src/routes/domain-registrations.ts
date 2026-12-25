@@ -24,6 +24,10 @@ const WHOP_API = "https://api.whop.com/api/v1";
 const WHOP_PAYMENT_LIST_API_VERSION = "2026-08-31";
 const DEFAULT_MARKUP_PERCENT = 20;
 const CHECKOUT_RETURN_URL = "https://cloud.afuchat.com/domains/register";
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How often an unpaid reservation is reminded about, and when it is released. */
+const PAYMENT_REMINDER_INTERVAL_DAYS = 3;
+export const PAYMENT_WINDOW_DAYS = 7;
 
 registrations.use("*", requireAuth, requireAccountAuth);
 
@@ -330,7 +334,11 @@ async function findPaidPayment(env: Env, order: any) {
 }
 
 async function refreshOrderPayment(env: Env, db: ReturnType<typeof createDbClient>, order: any, userId: string) {
-  if (order.status !== "pending_payment" && order.status !== "creating_checkout") return order;
+  // A cancelled reservation is still checked: a payment made right before the
+  // release must not be lost.
+  if (order.status !== "pending_payment" && order.status !== "creating_checkout" && order.status !== "cancelled") {
+    return order;
+  }
   // Cart orders share one Whop checkout: only the first order in the group
   // holds the checkout and payment ids, the rest read the payment through it.
   const anchor = order.whop_checkout_configuration_id
@@ -1034,5 +1042,82 @@ registrations.post("/orders/:orderId/register", async (c) => {
     return c.json({ error: error instanceof Error ? error.message : "Could not complete domain registration." }, status as 400);
   }
 });
+
+/**
+ * Daily sweep over reservations nobody paid for. A cart is reminded about every
+ * three days, and after seven days it is cancelled so the domain is available to
+ * anyone again; the person is emailed about the release.
+ */
+export async function runDomainPaymentSweep(
+  env: Env,
+  db: ReturnType<typeof createDbClient>,
+  now = new Date(),
+): Promise<{ reminders: number; cancelled: number }> {
+  const cutoff = new Date(now.getTime() - PAYMENT_REMINDER_INTERVAL_DAYS * DAY_MS).toISOString();
+  const orders = await db.listPendingPaymentOrdersBefore(cutoff);
+
+  // A cart checkout creates one order per domain; they share a group id and only
+  // the first one holds the payment, so the sweep works per group.
+  const groups = new Map<string, any[]>();
+  for (const order of orders) {
+    const key = typeof order.checkout_group_id === "string" ? order.checkout_group_id : String(order.id);
+    const group = groups.get(key) ?? [];
+    group.push(order);
+    groups.set(key, group);
+  }
+
+  let reminders = 0;
+  let cancelled = 0;
+  for (const [groupId, group] of groups) {
+    const anchor = group.find(order => order.whop_checkout_configuration_id) ?? group[0];
+    const userId = typeof anchor.user_id === "string" ? anchor.user_id : "";
+    if (!userId) continue;
+
+    // A payment can arrive without the person reopening the dashboard, so ask
+    // the provider before treating the reservation as unpaid.
+    const refreshed = await refreshOrderPayment(env, db, anchor, userId).catch(() => anchor);
+    if (refreshed?.status === "paid") {
+      for (const order of group) {
+        if (order.id === refreshed.id) continue;
+        await db.updateDomainRegistrationOrder(order.id, userId, { status: "paid", error_message: null }, "pending_payment")
+          .catch(() => null);
+      }
+      continue;
+    }
+
+    const createdAt = Date.parse(String(anchor.created_at ?? ""));
+    if (!Number.isFinite(createdAt)) continue;
+    const ageDays = Math.floor((now.getTime() - createdAt) / DAY_MS);
+    if (ageDays < PAYMENT_REMINDER_INTERVAL_DAYS) continue;
+
+    const domains = group.map(order => String(order.hostname ?? "")).filter(Boolean);
+    if (domains.length === 0) continue;
+    const purchaseUrl = typeof anchor.whop_purchase_url === "string" ? anchor.whop_purchase_url : null;
+
+    if (ageDays >= PAYMENT_WINDOW_DAYS) {
+      let released = false;
+      for (const order of group) {
+        const updated = await db.updateDomainRegistrationOrder(order.id, userId, {
+          status: "cancelled",
+          error_message: "The reservation was cancelled because payment was not completed within seven days.",
+        }, "pending_payment").catch(() => null);
+        if (updated) released = true;
+      }
+      if (!released) continue;
+      await enqueueDomainEmail(db, userId, domains[0], "domain_payment_expired",
+        `domain-payment-expired:${groupId}`, { domains }).catch(() => false);
+      cancelled += 1;
+      continue;
+    }
+
+    const bucket = Math.floor(ageDays / PAYMENT_REMINDER_INTERVAL_DAYS) * PAYMENT_REMINDER_INTERVAL_DAYS;
+    const queued = await enqueueDomainEmail(db, userId, domains[0], "domain_payment_reminder",
+      `domain-payment-reminder:${groupId}:${bucket}`,
+      { domains, purchaseUrl, daysLeft: PAYMENT_WINDOW_DAYS - ageDays }).catch(() => false);
+    if (queued) reminders += 1;
+  }
+
+  return { reminders, cancelled };
+}
 
 export default registrations;

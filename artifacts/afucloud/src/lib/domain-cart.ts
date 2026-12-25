@@ -51,6 +51,7 @@ export function domainOrderStatusLabel(status: string) {
   return ({
     creating_checkout: 'Starting checkout',
     pending_payment: 'Awaiting payment',
+    cancelled: 'Reservation cancelled',
     paid: 'Payment confirmed',
     registering: 'Submitting registration',
     processing: 'Registration processing',
@@ -97,6 +98,67 @@ export function missingRegistrantFields(person: CartRegistrant): RegistrantField
     missing.push({ key: 'countryCode', label: 'Country code', placeholder: 'UG' });
   }
   return missing;
+}
+
+export type CartItem = {
+  domainName: string;
+  retailPrice: number;
+  renewalRetailPrice: number | null;
+  currency: string;
+};
+
+/** How long an unpaid reservation is held before it is released. */
+export const PAYMENT_WINDOW_DAYS = 7;
+
+/** When an unpaid reservation is cancelled and the domain is released. */
+export function paymentDeadline(createdAt: string): string | null {
+  const created = Date.parse(createdAt);
+  if (!Number.isFinite(created)) return null;
+  return new Date(created + PAYMENT_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+}
+
+const CART_ITEMS_KEY = 'afucloud:domain-cart:items';
+
+function isCartItem(value: unknown): value is CartItem {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<CartItem>;
+  return typeof item.domainName === 'string' &&
+    item.domainName.length > 0 &&
+    typeof item.retailPrice === 'number' &&
+    Number.isFinite(item.retailPrice) &&
+    typeof item.currency === 'string';
+}
+
+/**
+ * The cart survives a visit, so a person who left to find a card can come back
+ * and finish paying for the domains they picked.
+ */
+export function loadCartItems(): CartItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CART_ITEMS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isCartItem).map(item => ({
+      domainName: item.domainName,
+      retailPrice: item.retailPrice,
+      renewalRetailPrice: typeof item.renewalRetailPrice === 'number' ? item.renewalRetailPrice : null,
+      currency: item.currency,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCartItems(items: CartItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (items.length === 0) window.localStorage.removeItem(CART_ITEMS_KEY);
+    else window.localStorage.setItem(CART_ITEMS_KEY, JSON.stringify(items));
+  } catch {
+    // The cart is a convenience copy; checkout still works without it.
+  }
 }
 
 const CART_REGISTRANT_PREFIX = 'afucloud:domain-cart:';

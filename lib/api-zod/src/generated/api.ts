@@ -636,6 +636,7 @@ export const GetProjectAnalyticsResponse = zod.object({
  */
 export const GetCloudflareConnectionResponse = zod.object({
   "connected": zod.boolean(),
+  "needsReconnect": zod.boolean().describe('True when the stored authorization can no longer be renewed, so the user has to reconnect Cloudflare.'),
   "expiresAt": zod.string().nullish(),
   "scopes": zod.array(zod.string()).optional()
 })
@@ -974,7 +975,7 @@ export const CreateDomainRegistrationCheckoutResponse = zod.object({
   "order": zod.object({
   "id": zod.string(),
   "domainName": zod.string(),
-  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review']),
+  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review', 'cancelled']),
   "registrationYears": zod.number().multipleOf(createDomainRegistrationCheckoutResponseOrderRegistrationYearsMultipleOf),
   "purchaseUrl": zod.string().nullable(),
   "currency": zod.string(),
@@ -1002,7 +1003,7 @@ export const listDomainRegistrationOrdersResponseRegistrationYearsMultipleOf = 1
 export const ListDomainRegistrationOrdersResponseItem = zod.object({
   "id": zod.string(),
   "domainName": zod.string(),
-  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review']),
+  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review', 'cancelled']),
   "registrationYears": zod.number().multipleOf(listDomainRegistrationOrdersResponseRegistrationYearsMultipleOf),
   "purchaseUrl": zod.string().nullable(),
   "currency": zod.string(),
@@ -1033,7 +1034,7 @@ export const getDomainRegistrationOrderResponseRegistrationYearsMultipleOf = 1;
 export const GetDomainRegistrationOrderResponse = zod.object({
   "id": zod.string(),
   "domainName": zod.string(),
-  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review']),
+  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review', 'cancelled']),
   "registrationYears": zod.number().multipleOf(getDomainRegistrationOrderResponseRegistrationYearsMultipleOf),
   "purchaseUrl": zod.string().nullable(),
   "currency": zod.string(),
@@ -1083,7 +1084,7 @@ export const submitDomainRegistrationResponseRegistrationYearsMultipleOf = 1;
 export const SubmitDomainRegistrationResponse = zod.object({
   "id": zod.string(),
   "domainName": zod.string(),
-  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review']),
+  "status": zod.enum(['creating_checkout', 'pending_payment', 'paid', 'registering', 'processing', 'registered', 'registration_failed', 'checkout_failed', 'refunded', 'manual_review', 'cancelled']),
   "registrationYears": zod.number().multipleOf(submitDomainRegistrationResponseRegistrationYearsMultipleOf),
   "purchaseUrl": zod.string().nullable(),
   "currency": zod.string(),
@@ -1125,7 +1126,7 @@ export const GetBillingSummaryResponse = zod.object({
   "apiKeys": zod.number(),
   "maxFileSizeBytes": zod.number(),
   "storageBytes": zod.number()
-}),
+}).optional(),
   "plans": zod.array(zod.object({
   "key": zod.enum(['free', 'pro', 'business']),
   "name": zod.string(),
@@ -1174,7 +1175,7 @@ export const GetBillingSummaryResponse = zod.object({
   "covers": zod.array(zod.string())
 }),zod.null()]),
   "upgradeUrl": zod.string()
-}),zod.null()])
+}),zod.null()]).optional()
 })
 
 
@@ -1204,7 +1205,7 @@ export const SyncBillingSubscriptionResponse = zod.object({
   "apiKeys": zod.number(),
   "maxFileSizeBytes": zod.number(),
   "storageBytes": zod.number()
-}),
+}).optional(),
   "plans": zod.array(zod.object({
   "key": zod.enum(['free', 'pro', 'business']),
   "name": zod.string(),
@@ -1253,7 +1254,7 @@ export const SyncBillingSubscriptionResponse = zod.object({
   "covers": zod.array(zod.string())
 }),zod.null()]),
   "upgradeUrl": zod.string()
-}),zod.null()])
+}),zod.null()]).optional()
 })
 
 

@@ -647,6 +647,18 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
+    async listPendingPaymentOrdersBefore(before: string, limit = 500) {
+      const query = new URLSearchParams({
+        status: "eq.pending_payment",
+        created_at: `lte.${before}`,
+        select: "id,user_id,hostname,status,checkout_group_id,whop_checkout_configuration_id,whop_plan_id,whop_purchase_url,currency,retail_price,created_at",
+        order: "created_at.asc",
+        limit: String(limit),
+      });
+      const r = await request(`/domain_registration_orders?${query.toString()}`);
+      if (!r.ok) throw new Error(`Domain reservation lookup failed: HTTP ${r.status}`);
+      return r.json() as Promise<any[]>;
+    },
     async listRegisteredOrdersExpiringBetween(from: string, through: string) {
       const query = new URLSearchParams({
         status: "eq.registered",
