@@ -64,7 +64,7 @@ function providerFailure(error: unknown): { status: number; code: string; messag
     return {
       status,
       code: "cloudflare_pages_permission",
-      message: "Hosting needs permission to deploy. Reconnect Cloudflare and approve the hosting permissions.",
+      message: "AfuCloud needs permission to deploy this site. Reconnect hosting and approve the permissions.",
       retryable: false,
     };
   }
@@ -150,7 +150,7 @@ export async function processHostingDeploymentById(
     await finish({
       status: "failed",
       error_code: "provider_not_configured",
-      error_message: "Cloudflare is not fully configured for this project.",
+      error_message: "AfuCloud hosting is not fully configured for this site.",
       completed_at: new Date().toISOString(),
     });
     return;
@@ -269,7 +269,7 @@ export async function processHostingDeploymentById(
       );
     }
     const upstreamId = providerDeploymentId(providerDeployment);
-    if (!upstreamId) throw new Error("Cloudflare Pages did not return a deployment identifier");
+    if (!upstreamId) throw new Error("AfuCloud did not return a deployment identifier");
 
     const status = normalizedPagesStatus(providerDeployment);
     const finished = status === "ready" || status === "failed";

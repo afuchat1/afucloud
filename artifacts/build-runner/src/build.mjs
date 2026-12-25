@@ -179,18 +179,66 @@ export async function findWorkerConfig(rootDir) {
 }
 
 /**
+ * Wrangler's deploy config, which the framework's Cloudflare plugin writes into
+ * the project so a plain `wrangler deploy` finds the Worker it just built. Its
+ * presence means the repository does build a Worker even without a root config.
+ */
+const WRANGLER_DEPLOY_CONFIG = path.join(".wrangler", "deploy", "config.json");
+
+/** Build outputs that hold the Worker config a plugin generated during a build. */
+const GENERATED_WORKER_CONFIGS = [
+  path.join("dist", "server", "wrangler.json"),
+  path.join("dist", "wrangler.json"),
+  path.join("build", "server", "wrangler.json"),
+];
+
+async function isFile(candidate) {
+  const info = await stat(candidate).catch(() => null);
+  return Boolean(info?.isFile());
+}
+
+/**
+ * The Worker config a build wrote instead of shipping one in the repository, or
+ * null when the build produced none.
+ */
+export async function findGeneratedWorkerConfig(rootDir) {
+  for (const file of GENERATED_WORKER_CONFIGS) {
+    const candidate = path.join(rootDir, file);
+    if (await isFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
  * Deploys the Worker a server-rendered site built. The framework's Cloudflare
  * plugin writes the deployment config, so Wrangler is run in the project root
  * and only the site's name is forced, keeping the address stable across
  * deployments.
  */
+/**
+ * The config a Worker deploy runs with. A repository with a root config is
+ * deployed with it; otherwise the build's own plugin config is used — Wrangler
+ * reads `.wrangler/deploy/config.json` by itself, and a bare build-output config
+ * is passed to `--config`. `found: false` means the build produced no Worker at
+ * all, which is the only case worth failing for.
+ */
+export async function resolveWorkerDeployConfig(rootDir) {
+  if (await findWorkerConfig(rootDir)) return { configPath: null, found: true };
+  if (await isFile(path.join(rootDir, WRANGLER_DEPLOY_CONFIG))) {
+    return { configPath: null, found: true };
+  }
+  const generated = await findGeneratedWorkerConfig(rootDir);
+  return generated ? { configPath: generated, found: true } : { configPath: null, found: false };
+}
+
 export async function deployWorker({ rootDir, job }) {
-  const config = await findWorkerConfig(rootDir);
-  if (!config) throw new Error(WORKER_CONFIG_MISSING_MESSAGE);
+  const { configPath, found } = await resolveWorkerDeployConfig(rootDir);
+  if (!found) throw new Error(WORKER_CONFIG_MISSING_MESSAGE);
+  const configFlag = configPath ? ` --config=${shellQuote(configPath)}` : "";
 
   const localWrangler = path.join(rootDir, "node_modules", ".bin", "wrangler");
   const wrangler = existsSync(localWrangler) ? shellQuote(localWrangler) : "npx --yes wrangler@4";
-  const command = `${wrangler} deploy --name=${shellQuote(job.projectName)}`;
+  const command = `${wrangler} deploy${configFlag} --name=${shellQuote(job.projectName)}`;
 
   const output = await spawnCommand(command, {
     cwd: rootDir,

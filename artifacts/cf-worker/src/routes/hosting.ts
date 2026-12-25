@@ -1039,6 +1039,15 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     let resolvedOutputDirectory = projectRuntime === "worker"
       ? null
       : outputDirectory || plan.outputDirectory || null;
+    // A server-rendered site is built by AfuCloud's own build runner, so without
+    // one the project would be created and then fail on its first deployment.
+    // Refuse it here with the reason instead of leaving a site that cannot build.
+    if (projectRuntime === "worker" && !c.env.BUILD_RUNNER_URL) {
+      return c.json({
+        error: "Server-rendered sites need AfuCloud's build service, which is not available right now. Try again later.",
+        runtimeUnavailable: true,
+      }, 422);
+    }
     if (detectedFramework === "nextjs" && projectRuntime === "static") {
       // The app can live in a workspace folder, so its config is read there.
       const nextConfig = await readNextConfig(

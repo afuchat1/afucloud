@@ -611,7 +611,7 @@ export default function HostingPage() {
               )}
               {buildSettingsQuery.data?.runtime === 'worker' && (
                 <p className="text-[11px] text-muted-foreground" data-testid="text-site-runtime">
-                  This app renders on the server, so it deploys as a Cloudflare Worker.
+                  This app renders on the server, so AfuCloud deploys it as a server-rendered site.
                 </p>
               )}
               {buildSettingsQuery.data?.staticExportRequired && (

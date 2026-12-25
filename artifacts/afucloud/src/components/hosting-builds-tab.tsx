@@ -62,7 +62,7 @@ function buildSteps(deployment: HostingDeployment, providerProjectName: string |
       key: 'deploy',
       label: 'Deploy',
       detail: waitingForAddress
-        ? 'Waiting for Cloudflare to assign the site address, then the preview opens'
+        ? 'Waiting for AfuCloud to assign the site address, then the preview opens'
         : 'Uploading the built assets to the AfuCloud edge',
       at: ready ? deployment.completedAt ?? null : null,
       state: failed ? 'pending' : ready ? 'done' : waitingForAddress ? 'active' : 'pending',

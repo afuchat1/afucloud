@@ -117,7 +117,7 @@ export function HostingSettingsTab({ project, onSaved }: Props) {
             data-testid="input-project-output-directory"
           />
           <p className="text-xs text-muted-foreground">
-            Leave a field empty to let AfuCloud detect it. The output directory is the folder Cloudflare
+            Leave a field empty to let AfuCloud detect it. The output directory is the folder AfuCloud
             publishes, relative to the repository root.
           </p>
         </div>
