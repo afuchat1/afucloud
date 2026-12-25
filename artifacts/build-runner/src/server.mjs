@@ -21,7 +21,15 @@ const requiredFields = [
   "callbackToken",
 ];
 
-const optionalFields = ["rootDirectory", "installCommand", "buildCommand", "outputDirectory", "commitMessage"];
+const optionalFields = [
+  "rootDirectory",
+  "runtime",
+  "framework",
+  "installCommand",
+  "buildCommand",
+  "outputDirectory",
+  "commitMessage",
+];
 
 const queue = [];
 let activeBuilds = 0;

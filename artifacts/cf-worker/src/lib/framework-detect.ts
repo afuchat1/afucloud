@@ -3,10 +3,28 @@ import {
   readGitHubRepositoryFile,
 } from "@workspace/hosting-core";
 
-export type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs";
+export type Framework =
+  | "auto"
+  | "static"
+  | "vite"
+  | "react"
+  | "vue"
+  | "angular"
+  | "nextjs"
+  | "tanstack-start";
+
+/**
+ * How a site is served. A static site is uploaded to Cloudflare Pages; a Worker
+ * site renders on the server and is deployed as a Cloudflare Worker.
+ */
+export type Runtime = "static" | "worker";
+
+/** The package manager a repository's lockfile asks for. */
+export type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 
 export interface BuildPlan {
   framework: Framework;
+  runtime: Runtime;
   installCommand: string | null;
   buildCommand: string | null;
   outputDirectory: string | null;
@@ -15,17 +33,37 @@ export interface BuildPlan {
 }
 
 /**
- * Cloudflare Pages publishes the repository as-is when a project has no build
- * command, which serves raw framework source instead of a built site. Fill in
- * the standard commands for a detected framework when none were supplied.
+ * A framework that renders on the server cannot be published as static files:
+ * its build has no index.html to upload. TanStack Start deploys as a Cloudflare
+ * Worker, so the runtime follows the framework that was detected.
  */
-export const frameworkBuildDefaults: Record<string, { install: string; build: string; output?: string }> = {
-  vite: { install: "npm install", build: "npm run build", output: "dist" },
-  react: { install: "npm install", build: "npm run build", output: "build" },
-  vue: { install: "npm install", build: "npm run build", output: "dist" },
-  angular: { install: "npm install", build: "npm run build", output: "dist/browser" },
-  nextjs: { install: "npm install", build: "npm run build", output: "out" },
+export function runtimeForFramework(framework: Framework): Runtime {
+  return framework === "tanstack-start" ? "worker" : "static";
+}
+
+/**
+ * Cloudflare Pages publishes the repository as-is when a project has no build
+ * command, which serves raw framework source instead of a built site. These are
+ * the folders each framework writes its built site into.
+ */
+export const frameworkOutputDirectories: Record<string, string> = {
+  vite: "dist",
+  react: "build",
+  vue: "dist",
+  angular: "dist/browser",
+  nextjs: "out",
 };
+
+/**
+ * Installs and builds with the repository's own package manager. A repository
+ * that ships a bun, pnpm or yarn lockfile is not an npm project: npm has to
+ * re-resolve the whole dependency graph from scratch, and on some graphs it
+ * fails outright ("Cannot read properties of null (reading 'edgesOut')") before
+ * the build ever starts.
+ */
+export function packageManagerCommands(manager: PackageManager): { install: string; build: string } {
+  return { install: `${manager} install`, build: `${manager} run build` };
+}
 
 /** Workspace folders that hold deployable apps rather than shared libraries. */
 const APP_DIRECTORY_HINTS = ["artifacts", "apps", "app", "sites", "packages", "services"];
@@ -43,6 +81,13 @@ export function detectFramework(packageJsonText: string | null): Framework {
       devDependencies?: Record<string, string>;
     };
     const dependencies = { ...packageJson.dependencies, ...packageJson.devDependencies };
+    // TanStack Start also depends on React and Vite, so it is checked first:
+    // it is a server-rendered app, not a static single-page build.
+    if (
+      dependencies["@tanstack/react-start"] ||
+      dependencies["@tanstack/solid-start"] ||
+      dependencies["@tanstack/start"]
+    ) return "tanstack-start";
     if (dependencies["@angular/core"]) return "angular";
     if (dependencies.next) return "nextjs";
     if (dependencies.vue) return "vue";
@@ -154,7 +199,7 @@ async function detectPackageManager(
   token: string,
   repositoryFullName: string,
   rootDirectory: string,
-): Promise<"pnpm" | "yarn" | "npm"> {
+): Promise<PackageManager> {
   // A lockfile is often larger than the file reader returns, so only its name
   // matters: the folder listing tells which package manager the repo uses.
   const listing = await listGitHubRepositoryDirectory(
@@ -167,6 +212,7 @@ async function detectPackageManager(
   );
   if (names.has("pnpm-lock.yaml")) return "pnpm";
   if (names.has("yarn.lock")) return "yarn";
+  if (names.has("bun.lock") || names.has("bun.lockb")) return "bun";
   return "npm";
 }
 
@@ -174,13 +220,17 @@ function workspaceBuildPlan(
   packageName: string | null,
   directory: string,
   output: string | undefined,
-  manager: "pnpm" | "yarn" | "npm",
+  manager: PackageManager,
   rootHasWorkspaces: boolean,
+  runtime: Runtime,
 ): Omit<BuildPlan, "directory"> {
-  const target = `${directory}/${output ?? "dist"}`;
+  // A Worker site's build output is produced by its own framework plugin, so it
+  // has no static folder to point the provider at.
+  const target = runtime === "worker" ? null : `${directory}/${output ?? "dist"}`;
   if (manager === "pnpm" && packageName) {
     return {
       framework: "static",
+      runtime,
       installCommand: "pnpm install",
       buildCommand: `pnpm --filter ${packageName} run build`,
       outputDirectory: target,
@@ -189,6 +239,7 @@ function workspaceBuildPlan(
   if (manager === "yarn" && packageName && rootHasWorkspaces) {
     return {
       framework: "static",
+      runtime,
       installCommand: "yarn install",
       buildCommand: `yarn workspace ${packageName} build`,
       outputDirectory: target,
@@ -197,17 +248,49 @@ function workspaceBuildPlan(
   if (manager === "npm" && packageName && rootHasWorkspaces) {
     return {
       framework: "static",
+      runtime,
       installCommand: "npm install",
       buildCommand: `npm run build --workspace ${packageName}`,
       outputDirectory: target,
     };
   }
   // No workspace tooling to lean on: build the app folder on its own.
+  const commands = packageManagerCommands(manager);
   return {
     framework: "static",
-    installCommand: "npm install",
-    buildCommand: `cd ${directory} && npm install && npm run build`,
+    runtime,
+    installCommand: commands.install,
+    buildCommand: `cd ${directory} && ${commands.install} && ${commands.build}`,
     outputDirectory: target,
+  };
+}
+
+/**
+ * The install and build commands for a framework the user picked explicitly.
+ * The repository's lockfile still decides which package manager runs them.
+ */
+export async function frameworkCommands(
+  token: string,
+  repositoryFullName: string,
+  rootDirectory: string,
+  framework: Framework,
+): Promise<{
+  runtime: Runtime;
+  installCommand: string | null;
+  buildCommand: string | null;
+  outputDirectory: string | null;
+}> {
+  const runtime = runtimeForFramework(framework);
+  if (framework === "auto" || framework === "static") {
+    return { runtime, installCommand: null, buildCommand: null, outputDirectory: null };
+  }
+  const commands = packageManagerCommands(await detectPackageManager(token, repositoryFullName, rootDirectory));
+  return {
+    runtime,
+    installCommand: commands.install,
+    buildCommand: commands.build,
+    // A Worker framework builds its own output layout; it has no static folder.
+    outputDirectory: runtime === "worker" ? null : frameworkOutputDirectories[framework] ?? null,
   };
 }
 
@@ -229,12 +312,9 @@ export async function resolveBuildPlan(
   ).catch(() => null);
   const rootFramework = detectFramework(rootPackageText);
   if (rootFramework !== "static") {
-    const defaults = frameworkBuildDefaults[rootFramework];
     return {
       framework: rootFramework,
-      installCommand: defaults?.install ?? null,
-      buildCommand: defaults?.build ?? null,
-      outputDirectory: defaults?.output ?? null,
+      ...(await frameworkCommands(token, repositoryFullName, rootDirectory, rootFramework)),
       directory: null,
     };
   }
@@ -247,14 +327,28 @@ export async function resolveBuildPlan(
   ).catch(() => null);
   const patterns = workspacePatterns(pnpmWorkspaceYaml, rootPackageJson);
   if (!patterns.length) {
-    return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null, directory: null };
+    return {
+      framework: "static",
+      runtime: "static",
+      installCommand: null,
+      buildCommand: null,
+      outputDirectory: null,
+      directory: null,
+    };
   }
 
   const directories = (await workspaceDirectories(token, repositoryFullName, rootDirectory, patterns))
     .sort((left, right) => preferenceScore(left) - preferenceScore(right) || left.localeCompare(right))
     .slice(0, MAX_CANDIDATES);
   if (!directories.length) {
-    return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null, directory: null };
+    return {
+      framework: "static",
+      runtime: "static",
+      installCommand: null,
+      buildCommand: null,
+      outputDirectory: null,
+      directory: null,
+    };
   }
 
   const manager = await detectPackageManager(token, repositoryFullName, rootDirectory);
@@ -272,16 +366,23 @@ export async function resolveBuildPlan(
     if (framework === "static") continue;
     const packageJson = readPackageJson(packageText);
     if (typeof packageJson?.scripts?.build !== "string") continue;
-    const defaults = frameworkBuildDefaults[framework];
     const plan = workspaceBuildPlan(
       typeof packageJson.name === "string" ? packageJson.name : null,
       directory,
-      defaults?.output,
+      frameworkOutputDirectories[framework],
       manager,
       rootHasWorkspaces,
+      runtimeForFramework(framework),
     );
     return { ...plan, framework, directory };
   }
 
-  return { framework: "static", installCommand: null, buildCommand: null, outputDirectory: null, directory: null };
+  return {
+    framework: "static",
+    runtime: "static",
+    installCommand: null,
+    buildCommand: null,
+    outputDirectory: null,
+    directory: null,
+  };
 }

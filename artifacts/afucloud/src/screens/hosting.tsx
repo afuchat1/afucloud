@@ -93,12 +93,15 @@ const frameworkLabels: Record<string, string> = {
   vue: 'Vue',
   angular: 'Angular',
   nextjs: 'Next.js (static export)',
+  'tanstack-start': 'TanStack Start (Worker)',
 };
 
 const frameworkLabel = (value: string) => frameworkLabels[value] ?? value;
 
 type BuildSettings = {
   framework: string;
+  /** "worker" for a server-rendered app, which deploys as a Cloudflare Worker. */
+  runtime?: string;
   installCommand: string | null;
   buildCommand: string | null;
   outputDirectory: string | null;
@@ -604,6 +607,11 @@ export default function HostingPage() {
               {buildSettingsQuery.data?.appDirectory && (
                 <p className="text-[11px] text-muted-foreground" data-testid="text-app-directory">
                   Building the workspace app in {buildSettingsQuery.data.appDirectory}.
+                </p>
+              )}
+              {buildSettingsQuery.data?.runtime === 'worker' && (
+                <p className="text-[11px] text-muted-foreground" data-testid="text-site-runtime">
+                  This app renders on the server, so it deploys as a Cloudflare Worker.
                 </p>
               )}
               {buildSettingsQuery.data?.staticExportRequired && (

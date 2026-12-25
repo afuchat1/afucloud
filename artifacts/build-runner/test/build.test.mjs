@@ -4,7 +4,13 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { buildSite, resolveOutputPath } from "../src/build.mjs";
+import {
+  buildSite,
+  deployWorker,
+  findWorkerConfig,
+  parseWorkerUrl,
+  resolveOutputPath,
+} from "../src/build.mjs";
 
 const passingBuild = `
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -118,4 +124,53 @@ test("buildSite removes its temp workspace after a failure", async () => {
   assert.ok(workspacePath, "clone should have received a workspace path");
   assert.equal(existsSync(workspacePath), false);
   assert.equal(existsSync(path.dirname(workspacePath)), false);
+});
+
+test("parseWorkerUrl reads the address Wrangler printed for the Worker", () => {
+  const output = [
+    "Uploaded ngabo-site (1.2 sec)",
+    "Deployed ngabo-site triggers (2.4 sec)",
+    "  https://ngabo-site.afuchat.workers.dev",
+  ].join("\n");
+  assert.equal(parseWorkerUrl(output), "https://ngabo-site.afuchat.workers.dev");
+  assert.equal(parseWorkerUrl("no address here"), null);
+});
+
+test("deployWorker explains a repository with no Workers build configuration", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-config-"));
+  try {
+    assert.equal(await findWorkerConfig(rootDir), null);
+    await assert.rejects(
+      deployWorker({ rootDir, job: job({ runtime: "worker" }) }),
+      (error) => {
+        assert.match(error.message, /does not build a Cloudflare Worker/);
+        assert.match(error.message, /@cloudflare\/vite-plugin/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("buildSite deploys a Worker site instead of uploading static files", async () => {
+  let deployedRoot;
+
+  const result = await buildSite(job({ runtime: "worker", outputDirectory: null }), {
+    clone: (_incomingJob, destDir) => writeFixture(destDir, passingBuild),
+    deploy: async ({ rootDir }) => {
+      deployedRoot = rootDir;
+      return { deploymentUrl: "https://ngabo-site.afuchat.workers.dev" };
+    },
+    upload: async () => {
+      throw new Error("a Worker site must not be uploaded to Pages");
+    },
+  });
+
+  assert.equal(result.deploymentUrl, "https://ngabo-site.afuchat.workers.dev");
+  assert.ok(deployedRoot, "the Worker is deployed from the cloned repository");
+  assert.match(result.log, /Deploying the Worker acme-site/);
+  assert.match(result.log, /Deployed to https:\/\/ngabo-site\.afuchat\.workers\.dev/);
+  // The temp workspace is gone once the deployment finishes.
+  assert.equal(existsSync(deployedRoot), false);
 });

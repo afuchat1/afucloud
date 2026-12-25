@@ -7,6 +7,7 @@ import {
   detachHostedSiteDomains,
   ensurePlatformHostingTarget,
   forwardApexToWww,
+  hostingCnameDomain,
   hostingDnsRecord,
   isApexHostname,
   pointHostingDomainAtSite,
@@ -29,6 +30,7 @@ import {
   type PagesDeployment,
   type PagesDomain,
   type PagesLog,
+  type PagesProject,
 } from "../lib/cloudflare-pages";
 import {
   createGitHubInstallationToken,
@@ -50,17 +52,34 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import {
+  attachWorkerDomain,
+  deleteWorkerScript,
+  detachWorkerHostedSiteDomains,
+  detachWorkerHostname,
+  ensureWorkerPlatformHostname,
+  listWorkerDomains,
+} from "../lib/cloudflare-workers";
+import { frameworkCommands, resolveBuildPlan } from "../lib/framework-detect";
 import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
-type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs";
+type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
 type Runtime = "static" | "worker" | "node" | "python";
 type DeploymentEnvironment = "production" | "preview";
 
 const hosting = new Hono<WorkerContext>();
-const frameworkValues = new Set<Framework>(["auto", "static", "vite", "react", "vue", "angular", "nextjs"]);
+const frameworkValues = new Set<Framework>([
+  "auto",
+  "static",
+  "vite",
+  "react",
+  "vue",
+  "angular",
+  "nextjs",
+  "tanstack-start",
+]);
 const runtimeValues = new Set<Runtime>(["static", "worker", "node", "python"]);
 const GITHUB_WEBHOOK_MAX_BYTES = 1_000_000;
 
@@ -428,6 +447,94 @@ function mapPagesDomain(domain: PagesDomain) {
   };
 }
 
+/**
+ * Attaches a customer hostname to whichever provider the project deploys to: a
+ * Pages project for a static site, a Worker for a server-rendered one.
+ */
+async function attachProjectDomain(
+  env: Env,
+  accessToken: string,
+  project: any,
+  hostname: string,
+): Promise<{ providerDomainId: string; state: { verificationStatus: string; sslStatus: string } }> {
+  if (project.runtime === "worker") {
+    const domain = await attachWorkerDomain(accessToken, project.provider_account_id, {
+      hostname,
+      service: project.provider_project_name,
+      zoneName: hostingCnameDomain(env),
+    });
+    // Cloudflare issues a Worker custom domain's certificate itself, so an
+    // accepted hostname is already serving.
+    return {
+      providerDomainId: domain.id ?? hostname,
+      state: { verificationStatus: "verified", sslStatus: "active" },
+    };
+  }
+  const domain = await addPagesDomain(
+    accessToken,
+    project.provider_account_id,
+    project.provider_project_name,
+    hostname,
+  );
+  return { providerDomainId: domain.id ?? hostname, state: mapPagesDomain(domain) };
+}
+
+/** The hostnames a project's provider currently serves. */
+async function projectProviderDomains(accessToken: string, project: any): Promise<PagesDomain[]> {
+  if (project.runtime === "worker") {
+    const domains = await listWorkerDomains(
+      accessToken,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
+    return domains.map(domain => ({
+      id: domain.id,
+      name: domain.hostname,
+      status: "active",
+      ssl: { status: "active" },
+    }));
+  }
+  return listPagesDomains(accessToken, project.provider_account_id, project.provider_project_name);
+}
+
+async function detachProjectDomain(accessToken: string, project: any, hostname: string): Promise<void> {
+  if (project.runtime === "worker") {
+    await detachWorkerHostname(
+      accessToken,
+      project.provider_account_id,
+      project.provider_project_name,
+      hostname,
+    );
+    return;
+  }
+  await deletePagesDomain(accessToken, project.provider_account_id, project.provider_project_name, hostname);
+}
+
+/**
+ * The CNAME target customers point their DNS at for this project. A Worker site
+ * needs its platform hostname attached to the Worker first.
+ */
+async function projectPlatformTarget(env: Env, accessToken: string, project: any): Promise<string> {
+  if (project.runtime !== "worker") {
+    return ensurePlatformHostingTarget(
+      accessToken,
+      env,
+      project.provider_account_id,
+      project.provider_project_name,
+    );
+  }
+  const target = await ensureWorkerPlatformHostname(
+    accessToken,
+    env,
+    project.provider_account_id,
+    project.provider_project_name,
+  );
+  if (!target) {
+    throw new Error("AfuCloud could not attach this site's platform hostname to its Worker. Try again shortly.");
+  }
+  return target;
+}
+
 async function configurePagesEnvironment(
   db: DbClient,
   env: Env,
@@ -783,6 +890,7 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     }
     return c.json({
       framework,
+      runtime: plan.runtime,
       installCommand: plan.installCommand,
       buildCommand: plan.buildCommand,
       outputDirectory: plan.outputDirectory,
@@ -878,9 +986,9 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   if (input?.framework != null && !frameworkValues.has(input.framework)) {
     return c.json({ error: "Choose a supported static framework." }, 400);
   }
-  if (runtime !== "static") {
+  if (runtime === "node" || runtime === "python") {
     return c.json({
-      error: "Only static and static-export applications can be deployed through this provider today. Node.js servers, Python apps, and Docker need a separate isolated runtime.",
+      error: "Static sites and server-rendered Worker apps can be deployed today. Node.js servers, Python apps, and Docker need a separate isolated runtime.",
       runtimeUnavailable: true,
     }, 422);
   }
@@ -916,14 +1024,18 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       ? await resolveBuildPlan(token, repository.full_name, rootDirectory)
       : {
         framework: requestedFramework,
-        installCommand: frameworkBuildDefaults[requestedFramework]?.install ?? null,
-        buildCommand: frameworkBuildDefaults[requestedFramework]?.build ?? null,
-        outputDirectory: frameworkBuildDefaults[requestedFramework]?.output ?? null,
+        ...(await frameworkCommands(token, repository.full_name, rootDirectory, requestedFramework)),
         directory: null,
       };
     const detectedFramework = plan.framework;
-    let resolvedOutputDirectory = outputDirectory || plan.outputDirectory || null;
-    if (detectedFramework === "nextjs") {
+    // A server-rendered framework has no static files to publish, so its
+    // runtime decides how the site is deployed: as a Cloudflare Worker.
+    const projectRuntime: "static" | "worker" =
+      runtime === "worker" || plan.runtime === "worker" ? "worker" : "static";
+    let resolvedOutputDirectory = projectRuntime === "worker"
+      ? null
+      : outputDirectory || plan.outputDirectory || null;
+    if (detectedFramework === "nextjs" && projectRuntime === "static") {
       // The app can live in a workspace folder, so its config is read there.
       const nextConfig = await readNextConfig(
         token,
@@ -949,27 +1061,33 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     // repository, while a site with build commands keeps the provider building
     // from the linked Git source.
     const needsBuild = Boolean(resolvedInstallCommand || resolvedBuildCommand);
-    const providerProject = await createPagesProject(accessToken, {
-      accountId: providerAccountId,
-      projectName: providerProjectName,
-      buildMode: (c.env.BUILD_RUNNER_URL || !needsBuild) ? "afucloud" : "provider",
-      owner: repository.owner.login,
-      ownerId: String(repository.owner.id),
-      repositoryName: repository.name,
-      repositoryId: String(repository.id),
-      productionBranch,
-      rootDirectory,
-      installCommand: resolvedInstallCommand,
-      buildCommand: resolvedBuildCommand,
-      outputDirectory: resolvedOutputDirectory,
-      previewsEnabled: previewDeploymentsEnabled,
-    });
-    providerCreated = true;
+    // A Worker site is created by its first deployment, so nothing is created
+    // up front beyond the name it will deploy under.
+    let providerProject: PagesProject | null = null;
+    if (projectRuntime === "static") {
+      providerProject = await createPagesProject(accessToken, {
+        accountId: providerAccountId,
+        projectName: providerProjectName,
+        buildMode: (c.env.BUILD_RUNNER_URL || !needsBuild) ? "afucloud" : "provider",
+        owner: repository.owner.login,
+        ownerId: String(repository.owner.id),
+        repositoryName: repository.name,
+        repositoryId: String(repository.id),
+        productionBranch,
+        rootDirectory,
+        installCommand: resolvedInstallCommand,
+        buildCommand: resolvedBuildCommand,
+        outputDirectory: resolvedOutputDirectory,
+        previewsEnabled: previewDeploymentsEnabled,
+      });
+      providerCreated = true;
 
-    // Every site gets a platform-owned hostname so customers point DNS at
-    // AfuCloud rather than the provider. Best-effort: the provider hostname is
-    // the fallback when it cannot be attached.
-    await ensurePlatformHostingTarget(accessToken, c.env, providerAccountId, providerProjectName);
+      // Every static site gets a platform-owned hostname so customers point DNS
+      // at AfuCloud rather than the provider. Best-effort: the provider hostname
+      // is the fallback when it cannot be attached. A Worker site gets its
+      // platform hostname once the Worker exists, after its first deployment.
+      await ensurePlatformHostingTarget(accessToken, c.env, providerAccountId, providerProjectName);
+    }
 
     const project = await db.createHostingProject({
       user_id: userId,
@@ -983,15 +1101,15 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       production_branch: productionBranch,
       root_directory: rootDirectory,
       framework: detectedFramework,
-      runtime: "static",
-      provider: "cloudflare_pages",
+      runtime: projectRuntime,
+      provider: projectRuntime === "worker" ? "cloudflare_workers" : "cloudflare_pages",
       provider_account_id: providerAccountId,
       install_command: resolvedInstallCommand,
       build_command: resolvedBuildCommand,
       output_directory: resolvedOutputDirectory,
       run_command: null,
       preview_deployments_enabled: previewDeploymentsEnabled,
-      provider_project_name: providerProject.name || providerProjectName,
+      provider_project_name: providerProject?.name || providerProjectName,
     });
     if (!project) throw new Error("Hosting project could not be saved.");
     savedProjectId = project.id;
@@ -1009,13 +1127,13 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       action: "create",
       resource: "hosting_project",
       resource_id: project.id,
-      metadata: { repository: repository.full_name, provider: "cloudflare_pages" },
+      metadata: { repository: repository.full_name, provider: project.provider },
     });
     scheduleDeployment(c, c.env, db, deployment);
     return c.json({
       project: publicHostingProject(project),
       deployment: deployment ? publicDeployment(deployment) : null,
-      providerUrl: providerProject.subdomain ? `https://${providerProject.subdomain}` : null,
+      providerUrl: providerProject?.subdomain ? `https://${providerProject.subdomain}` : null,
     }, 201);
   } catch (error) {
     if (providerCreated && providerProjectName && accessToken && providerAccountId) {
@@ -1096,7 +1214,18 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   if (!Object.keys(update).length) return c.json(publicHostingProject(project));
   const nextProject = { ...project, ...Object.fromEntries(Object.entries(update).map(([key, value]) => [key, value])) };
   if (nextProject.runtime !== "static") {
-    return c.json({ error: "This provider currently supports static and static-export projects only." }, 422);
+    // A Worker site has no Pages project to reconfigure: its build settings are
+    // stored here and used by the next deployment.
+    const updated = await db.updateHostingProject(project.id, organizationId, update);
+    if (!updated) return c.json({ error: "Hosting project settings could not be saved." }, 502);
+    await db.logActivity({
+      user_id: userId,
+      action: "update",
+      resource: "hosting_project",
+      resource_id: project.id,
+      metadata: { changedFields: Object.keys(update) },
+    });
+    return c.json(publicHostingProject(updated));
   }
 
   try {
@@ -1133,13 +1262,27 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
     // Clear the site out of the account completely: detach its hostnames and
     // remove their DNS records first, so no domain is left aimed at a site that
     // no longer exists.
-    await detachHostedSiteDomains(token, c.env, project.provider_account_id, project.provider_project_name);
-    try {
-      await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
-    } catch (error) {
-      // A Pages project that was already removed upstream must not block
-      // deleting the AfuCloud record the user owns.
-      if (!(error instanceof CloudflareRequestError && error.status === 404)) throw error;
+    if (project.runtime === "worker") {
+      await detachWorkerHostedSiteDomains(
+        token,
+        c.env,
+        project.provider_account_id,
+        project.provider_project_name,
+      );
+      try {
+        await deleteWorkerScript(token, project.provider_account_id, project.provider_project_name);
+      } catch (error) {
+        if (!(error instanceof CloudflareRequestError && error.status === 404)) throw error;
+      }
+    } else {
+      await detachHostedSiteDomains(token, c.env, project.provider_account_id, project.provider_project_name);
+      try {
+        await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
+      } catch (error) {
+        // A Pages project that was already removed upstream must not block
+        // deleting the AfuCloud record the user owns.
+        if (!(error instanceof CloudflareRequestError && error.status === 404)) throw error;
+      }
     }
     await db.deleteHostingProject(project.id, organizationId);
     await db.logActivity({
@@ -1507,22 +1650,16 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
   if (!hostname) return c.json({ error: "Enter a valid fully qualified domain name." }, 400);
   try {
     const token = cloudflareTokenForProject(c.env);
-    const providerDomain = await addPagesDomain(
-      token,
-      project.provider_account_id,
-      project.provider_project_name,
-      hostname,
-    );
-    const state = mapPagesDomain(providerDomain);
+    const attached = await attachProjectDomain(c.env, token, project, hostname);
     const domain = await db.createHostingDomain({
       user_id: userId,
       organization_id: organizationId,
       project_id: project.id,
       hostname,
       verification_token: null,
-      verification_status: state.verificationStatus,
-      ssl_status: state.sslStatus,
-      provider_domain_id: providerDomain.id ?? hostname,
+      verification_status: attached.state.verificationStatus,
+      ssl_status: attached.state.sslStatus,
+      provider_domain_id: attached.providerDomainId,
     });
     if (!domain) throw new Error("The custom domain could not be saved.");
     await db.logActivity({
@@ -1532,12 +1669,7 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
       resource_id: domain.id,
       metadata: { projectId: project.id, hostname },
     });
-    const target = await ensurePlatformHostingTarget(
-      token,
-      c.env,
-      project.provider_account_id,
-      project.provider_project_name,
-    );
+    const target = await projectPlatformTarget(c.env, token, project);
     const addresses = await resolvePlatformAddresses(target);
     const apex = await isApexHostname(hostname);
     // Hosting and DNS are one product: when the domain lives in the connected
@@ -1579,7 +1711,7 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
   if (!domain || domain.project_id !== project.id) return c.json({ error: "Hosting domain not found." }, 404);
   try {
     const token = cloudflareTokenForProject(c.env);
-    const domains = await listPagesDomains(token, project.provider_account_id, project.provider_project_name);
+    const domains = await projectProviderDomains(token, project);
     const providerDomain = domains.find(item => item.name.toLowerCase() === domain.hostname.toLowerCase());
     if (!providerDomain) return c.json({ error: "AfuCloud no longer reports this domain. Remove it and add it again." }, 409);
     const state = mapPagesDomain(providerDomain);
@@ -1590,12 +1722,7 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
       updated_at: new Date().toISOString(),
     });
     if (!updated) throw new Error("Hosting domain status could not be saved.");
-    const target = await ensurePlatformHostingTarget(
-      token,
-      c.env,
-      project.provider_account_id,
-      project.provider_project_name,
-    );
+    const target = await projectPlatformTarget(c.env, token, project);
     return c.json({
       ...publicDomain(updated, await dnsForHostname(updated.hostname, target, await resolvePlatformAddresses(target))),
       checkedAt: new Date().toISOString(),
@@ -1616,7 +1743,7 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
   if (!domain || domain.project_id !== project.id) return c.json({ error: "Hosting domain not found." }, 404);
   try {
     const token = cloudflareTokenForProject(c.env);
-    await deletePagesDomain(token, project.provider_account_id, project.provider_project_name, domain.hostname);
+    await detachProjectDomain(token, project, domain.hostname);
     await db.deleteHostingDomain(domain.id, organizationId);
     // A removed root domain must not keep forwarding to a www host that no
     // longer serves this site.
@@ -1665,6 +1792,30 @@ hosting.post("/builds/callback", async c => {
   update.lease_token_hash = null;
   update.updated_at = now;
   await db.updateHostingDeployment(deploymentId, organizationId, update);
+
+  if (ok) {
+    // A Worker site's platform hostname can only be attached once the Worker
+    // exists, which is right after its first successful deployment. Best-effort:
+    // the workers.dev address keeps the site reachable if it cannot be attached.
+    c.executionCtx.waitUntil((async () => {
+      const deployment = await db.getHostingDeployment(deploymentId, organizationId);
+      const project = deployment
+        ? await db.getHostingProject(deployment.project_id, organizationId)
+        : null;
+      if (
+        !project ||
+        project.runtime !== "worker" ||
+        !project.provider_account_id ||
+        !project.provider_project_name
+      ) return;
+      await ensureWorkerPlatformHostname(
+        getCloudflarePlatformAccessToken(c.env),
+        c.env,
+        project.provider_account_id,
+        project.provider_project_name,
+      );
+    })().catch(() => {}));
+  }
 
   if (typeof body.log === "string" && body.log) {
     // Best-effort: a lost build log line must never fail the callback.
