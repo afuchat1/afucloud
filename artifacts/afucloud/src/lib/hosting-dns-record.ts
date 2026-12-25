@@ -1,7 +1,6 @@
 /**
- * Text the Domains screen copies for a hostname. A root domain carries its www
- * host, so the whole DNS configuration is read and copied as one block instead
- * of one target value at a time.
+ * Text the Domains screen copies for a hostname. Records are copied one at a
+ * time, so a customer pastes each record's target into its own DNS field.
  */
 
 export type DnsRecordSource = {
@@ -16,13 +15,17 @@ export function dnsRecordValues(domain: DnsRecordSource): string[] {
   return domain.dnsRecord.values?.length ? domain.dnsRecord.values : [domain.dnsRecord.value];
 }
 
-/** One line per record: its type, the name to enter, and every target. */
-function recordLine(domain: DnsRecordSource): string {
-  const name = domain.apex ? '@' : domain.dnsRecord.name;
-  return `${domain.dnsRecord.type} ${name} ${dnsRecordValues(domain).join(', ')}`;
+/** The one record this hostname copies, one target per line. */
+export function dnsRecordTargets(domain: DnsRecordSource): string {
+  return dnsRecordValues(domain).join('\n');
 }
 
-/** Every record the site needs, so the whole configuration copies in one go. */
-export function dnsConfigurationText(domain: DnsRecordSource): string {
-  return [domain, ...(domain.www ? [domain.www] : [])].map(recordLine).join('\n');
+/** The name to enter at the DNS provider: `@` for a root domain. */
+export function dnsRecordName(domain: DnsRecordSource): string {
+  return domain.apex ? '@' : domain.dnsRecord.name;
+}
+
+/** The records a domain card lists: the domain itself, then its www host. */
+export function dnsRecords(domain: DnsRecordSource): DnsRecordSource[] {
+  return [domain, ...(domain.www ? [domain.www] : [])];
 }

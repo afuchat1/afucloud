@@ -60,9 +60,11 @@ function stubGitHub(routes) {
 
 test("a monorepo root resolves the workspace app that actually builds", async () => {
   const restore = stubGitHub({
+    // The lockfile is only recognised by name: reading it can exceed the file
+    // reader's size cap, so the root listing decides the package manager.
+    "": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "artifacts", "lib"],
     "package.json": monorepoRootPackage,
     "pnpm-workspace.yaml": pnpmWorkspace,
-    "pnpm-lock.yaml": "lockfileVersion: '9.0'",
     artifacts: ["ajs-remote-jobs", "api-server"],
     "artifacts/ajs-remote-jobs/package.json": viteAppPackage,
     "artifacts/api-server/package.json": JSON.stringify({
@@ -78,6 +80,7 @@ test("a monorepo root resolves the workspace app that actually builds", async ()
     assert.equal(plan.installCommand, "pnpm install");
     assert.equal(plan.buildCommand, "pnpm --filter @workspace/ajs-remote-jobs run build");
     assert.equal(plan.outputDirectory, "artifacts/ajs-remote-jobs/dist");
+    assert.equal(plan.directory, "artifacts/ajs-remote-jobs");
   } finally {
     restore();
   }

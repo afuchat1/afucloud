@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { hostingFetch } from '@/lib/hosting-client';
-import { dnsConfigurationText, dnsRecordValues } from '@/lib/hosting-dns-record';
+import { dnsRecordName, dnsRecords, dnsRecordTargets, dnsRecordValues } from '@/lib/hosting-dns-record';
 import { CheckCircle2, Copy, ExternalLink, Globe, Loader2, Settings2, Trash2 } from 'lucide-react';
 
 export type HostingDomain = {
@@ -152,14 +152,13 @@ export function HostingDomainsTab({ projectId }: Props) {
           />
           <span>
             Serve www too and forward the root domain to it.
-            <span className="block text-white/60">
-              Uncheck to keep www free, for another site or a separate domain of this one.
+            <span className="block text-[11px] leading-relaxed text-white/75">
+              Uncheck to keep www free for another site.
             </span>
           </span>
         </label>
-        <p className="text-xs text-white/80">
-          Add a root domain such as example.com, or a subdomain such as www.example.com. A root domain uses an A
-          record and subdomains use a CNAME, so neither one breaks.
+        <p className="text-[11px] leading-relaxed text-white/75">
+          A root domain needs an A record; subdomains need a CNAME.
         </p>
         {addMutation.error && <p className="text-xs text-[#FF8A82]">{(addMutation.error as Error).message}</p>}
       </form>
@@ -230,45 +229,34 @@ export function HostingDomainsTab({ projectId }: Props) {
 
                   {showConfiguration && (
                     <>
-                      <div className="mt-2 rounded-md bg-white/[0.05] p-2 font-mono text-xs text-white">
-                        <p>
-                          {domain.dnsRecord.type}{' '}
-                          <span className="text-white/80">{domain.apex ? '@' : domain.dnsRecord.name}</span>{' '}
-                          → {dnsRecordValues(domain).join(', ')}
-                        </p>
-                        {domain.www && (
-                          <p>
-                            {domain.www.dnsRecord.type}{' '}
-                            <span className="text-white/80">{domain.www.dnsRecord.name}</span>{' '}
-                            → {dnsRecordValues(domain.www).join(', ')}
-                          </p>
-                        )}
-                        <p className="mt-1 font-sans text-[11px] text-white/70">
+                      <div className="mt-2 space-y-1 rounded-md bg-white/[0.05] p-2">
+                        {dnsRecords(domain).map((record) => (
+                          <div key={record.hostname} className="flex items-start justify-between gap-2">
+                            <p className="min-w-0 break-all font-mono text-xs text-white">
+                              {record.dnsRecord.type}{' '}
+                              <span className="text-white/80">{dnsRecordName(record)}</span>{' '}
+                              → {dnsRecordValues(record).join(', ')}
+                            </p>
+                            <button
+                              type="button"
+                              className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                              onClick={() => copy(dnsRecordTargets(record))}
+                              data-testid={`button-copy-record-${record.hostname}`}
+                            >
+                              <Copy className="h-3 w-3" />
+                              Copy
+                            </button>
+                          </div>
+                        ))}
+                        <p className="font-sans text-[11px] leading-relaxed text-white/75">
                           {domain.apex
                             ? domain.www
-                              ? 'Root domain: an A record points the bare domain at AfuCloud, and www has its own CNAME.'
-                              : 'Root domain: an A record points the bare domain at AfuCloud.'
-                            : 'Subdomain: a CNAME points this name at AfuCloud.'}
+                              ? 'Root: an A record for the bare domain, a CNAME for www.'
+                              : 'Root: an A record for the bare domain.'
+                            : 'Subdomain: a CNAME to AfuCloud.'}
                         </p>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                          onClick={() => copy(dnsRecordValues(domain).join('\n'))}
-                        >
-                          <Copy className="h-3 w-3" />
-                          Copy target
-                        </button>
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                          onClick={() => copy(dnsConfigurationText(domain))}
-                          data-testid={`button-copy-all-${domain.id}`}
-                        >
-                          <Copy className="h-3 w-3" />
-                          Copy all records
-                        </button>
                         {domain.sslStatus && (
                           <span className="text-xs text-white/80">SSL {domain.sslStatus}</span>
                         )}

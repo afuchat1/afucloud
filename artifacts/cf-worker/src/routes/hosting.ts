@@ -49,7 +49,7 @@ import {
   type GitHubRepository,
 } from "@workspace/hosting-core";
 import { CloudflareRequestError } from "@workspace/cloudflare-integration";
-import { detectFramework, frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
+import { frameworkBuildDefaults, resolveBuildPlan } from "../lib/framework-detect";
 import { processHostingDeploymentById, synchronizeProviderDeployment } from "../lib/hosting-jobs";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
@@ -471,10 +471,6 @@ async function configurePagesEnvironment(
   });
 }
 
-function packageFilePath(rootDirectory: string): string {
-  return rootDirectory === "." ? "package.json" : `${rootDirectory}/package.json`;
-}
-
 function nextConfigPath(rootDirectory: string): string {
   return rootDirectory === "." ? "next.config.js" : `${rootDirectory}/next.config.js`;
 }
@@ -763,23 +759,31 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     const rootDirectory = isSafeRelativePath(requestedRoot) ? requestedRoot : ".";
     const token = await installationToken(db, c.get("organizationId")!, c.req.param("installationId"), c.env);
     const repositoryFullName = `${c.req.param("owner")}/${c.req.param("repository")}`;
-    const packageJson = await readGitHubRepositoryFile(token, repositoryFullName, packageFilePath(rootDirectory));
-    const framework = detectFramework(packageJson);
-    const defaults = frameworkBuildDefaults[framework];
+    // A monorepo root has no framework of its own, so the plan comes from the
+    // workspace app that actually builds instead of the raw repository.
+    const plan = await resolveBuildPlan(token, repositoryFullName, rootDirectory);
+    const framework = plan.framework;
+    const appDirectory = plan.directory ?? rootDirectory;
     let staticExportRequired = false;
     if (framework === "nextjs") {
-      const nextConfig = await readGitHubRepositoryFile(token, repositoryFullName, nextConfigPath(rootDirectory));
+      const nextConfig = await readGitHubRepositoryFile(token, repositoryFullName, nextConfigPath(appDirectory));
       staticExportRequired = !nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig);
     }
     return c.json({
       framework,
-      installCommand: defaults?.install ?? null,
-      buildCommand: defaults?.build ?? null,
-      outputDirectory: defaults?.output ?? null,
+      installCommand: plan.installCommand,
+      buildCommand: plan.buildCommand,
+      outputDirectory: plan.outputDirectory,
+      appDirectory: plan.directory,
       staticExportRequired,
     });
   } catch (error) {
     const result = requestError(error);
+    console.error("hosting.build-settings.failed", {
+      repository: `${c.req.param("owner")}/${c.req.param("repository")}`,
+      status: result.status,
+      message: result.message,
+    });
     return c.json({ error: result.message }, result.status as 400 | 401 | 403 | 404 | 409 | 422 | 429 | 500 | 502 | 503);
   }
 });
@@ -903,11 +907,17 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
         installCommand: frameworkBuildDefaults[requestedFramework]?.install ?? null,
         buildCommand: frameworkBuildDefaults[requestedFramework]?.build ?? null,
         outputDirectory: frameworkBuildDefaults[requestedFramework]?.output ?? null,
+        directory: null,
       };
     const detectedFramework = plan.framework;
     let resolvedOutputDirectory = outputDirectory || plan.outputDirectory || null;
     if (detectedFramework === "nextjs") {
-      const nextConfig = await readGitHubRepositoryFile(token, repository.full_name, nextConfigPath(rootDirectory));
+      // The app can live in a workspace folder, so its config is read there.
+      const nextConfig = await readGitHubRepositoryFile(
+        token,
+        repository.full_name,
+        nextConfigPath(plan.directory ?? rootDirectory),
+      );
       if (!nextConfig || !/output\s*:\s*["']export["']/.test(nextConfig)) {
         return c.json({
           error: "Next.js requires static export configuration (output: 'export') for AfuCloud hosting. Server-rendered Next.js apps need a dedicated runtime.",

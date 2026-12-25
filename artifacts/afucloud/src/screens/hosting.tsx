@@ -100,6 +100,8 @@ type BuildSettings = {
   installCommand: string | null;
   buildCommand: string | null;
   outputDirectory: string | null;
+  /** The workspace folder a monorepo site builds from, or null at the root. */
+  appDirectory: string | null;
   staticExportRequired: boolean;
 };
 
@@ -608,6 +610,11 @@ export default function HostingPage() {
                     : buildSettingsQuery.data
                       ? `Detected: ${frameworkLabel(framework)}`
                       : 'Not detected'}
+                </p>
+              )}
+              {buildSettingsQuery.data?.appDirectory && (
+                <p className="text-[11px] text-muted-foreground" data-testid="text-app-directory">
+                  Building the workspace app in {buildSettingsQuery.data.appDirectory}.
                 </p>
               )}
               {buildSettingsQuery.data?.staticExportRequired && (
