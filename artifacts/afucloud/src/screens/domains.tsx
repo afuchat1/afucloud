@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
@@ -15,9 +15,11 @@ import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
+import { DomainTermSelect } from '@/components/domain-term-select';
 import {
-  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
-  saveCartItems, saveCartRegistrant,
+  cartTermTotal, emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
+  rememberCountryCode, rememberedCountryCode,
+  saveCartItems, saveCartRegistrant, withoutCartDomains,
   type CartItem, type CartRegistrant,
 } from '@/lib/domain-cart';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
@@ -86,10 +88,19 @@ function firstYearDiscount(result: SearchResult) {
   return percent > 0 ? percent : null;
 }
 
+/**
+ * The most popular extensions AfuCloud sells, shown under the search bar so the
+ * person can see what is on offer without searching first.
+ */
+const POPULAR_EXTENSIONS = [
+  'com', 'net', 'org', 'io', 'co', 'dev', 'app', 'site', 'online', 'store', 'cloud', 'tech',
+] as const;
+
 export default function DomainsPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [term, setTerm] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -102,6 +113,8 @@ export default function DomainsPage() {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  const [discarding, setDiscarding] = useState(false);
+  const [years, setYears] = useState(1);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -131,15 +144,21 @@ export default function DomainsPage() {
         city: profile.address?.city || '',
         state: profile.address?.state || '',
         postalCode: profile.address?.postalCode || '',
-        countryCode: profile.address?.countryCode || '',
+        // A profile can hold the country as a name ("UGANDA"), which is reduced
+        // to the two-letter code the registrar wants; otherwise the code used on
+        // the last purchase is reused.
+        countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+          rememberedCountryCode(),
       };
     });
   }, [profileQuery.data]);
 
-  const search = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const query = term.trim();
+  const runSearch = async (rawQuery: string) => {
+    // Any extension is dropped before searching: the results come back for the
+    // name across every extension AfuCloud offers, never tied to the one picked.
+    const query = rawQuery.trim().toLowerCase().replace(/\.[a-z0-9-]+$/, '');
     if (!query) return;
+    setTerm(query);
     setBusy(true);
     setError('');
     setResults([]);
@@ -155,6 +174,22 @@ export default function DomainsPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const search = (event: React.FormEvent) => {
+    event.preventDefault();
+    void runSearch(term);
+  };
+
+  // The extension chips double as a shortcut: a typed name is searched straight
+  // away, otherwise the field is just focused to start typing.
+  const pickExtension = (extension: string) => {
+    const keyword = term.trim().toLowerCase().replace(/\.[a-z0-9-]+$/, '');
+    if (!keyword) {
+      searchInputRef.current?.focus();
+      return;
+    }
+    void runSearch(`${keyword}.${extension}`);
   };
 
   const inCart = (domainName: string) => cart.some(item => item.domainName === domainName);
@@ -179,11 +214,6 @@ export default function DomainsPage() {
     setCart(current => current.filter(item => item.domainName !== domainName));
   };
 
-  useEffect(() => {
-    saveCartItems(cart);
-  }, [cart]);
-
-  const cartTotal = Math.round(cart.reduce((total, item) => total + item.retailPrice, 0) * 100) / 100;
   const orders = ordersQuery.data ?? [];
   // Unpaid checkouts are reservations, so they get their own list with a payment
   // link instead of being buried among completed orders.
@@ -193,13 +223,54 @@ export default function DomainsPage() {
   const pastOrders = orders.filter(
     order => order.status !== 'pending_payment' && order.status !== 'creating_checkout',
   );
+
+  // Discarding releases the domain, so the person can clear a reservation they
+  // no longer want instead of waiting for it to expire.
+  const discardReservations = async (orderId?: string) => {
+    setDiscarding(true);
+    const discarded = orderId ? orders.filter(order => order.id === orderId) : reservedOrders;
+    try {
+      await jsonFetch(
+        orderId
+          ? `/v1/domains/registrations/orders/${orderId}`
+          : '/v1/domains/registrations/orders',
+        { method: 'DELETE' },
+      );
+      await queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
+      // The abandoned domain leaves the cart with its reservation, so the person
+      // is not offered a checkout for a name they just released.
+      setCart(current => withoutCartDomains(current, discarded.map(order => order.domainName)));
+      toast({
+        title: orderId ? 'Reservation discarded' : 'Reservations discarded',
+        description: 'The domain is available to anyone again.',
+      });
+    } catch (caught) {
+      toast({
+        title: 'Could not discard the reservation',
+        description: caught instanceof Error ? caught.message : 'Try again in a moment.',
+        variant: 'destructive',
+      });
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  useEffect(() => {
+    saveCartItems(cart);
+  }, [cart]);
+
+  const cartTotal = cartTermTotal(cart, years);
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
   const missingKeys = new Set(registrantMissing.map(field => field.key));
+  // The registrar cannot file a registration without these, so payment waits.
+  const contactComplete = registrantMissing.length === 0;
 
   const setContact = (key: keyof CartRegistrant, value: string) => {
-    setRegistrant(current => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase() : value }));
+    const next = key === 'countryCode' ? value.toUpperCase() : value;
+    if (key === 'countryCode') rememberCountryCode(next);
+    setRegistrant(current => ({ ...current, [key]: next }));
   };
 
   /** Keeps the profile in step with the registrant form. Never blocks checkout. */
@@ -229,6 +300,10 @@ export default function DomainsPage() {
   const startCartCheckout = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!cart.length || !acceptedTerms) return;
+    if (missingRegistrantFields(registrant).length > 0) {
+      setCheckoutError('Fill in the contact details the registrar needs before paying.');
+      return;
+    }
     setCheckoutBusy(true);
     setCheckoutError('');
     try {
@@ -241,7 +316,7 @@ export default function DomainsPage() {
           method: 'POST',
           body: JSON.stringify({
             domains: cart.map(item => item.domainName),
-            registrationYears: 1,
+            registrationYears: years,
             registrant,
             contactExtensions: {},
           }),
@@ -290,6 +365,7 @@ export default function DomainsPage() {
         <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:px-0">
           <Search className="h-5 w-5 shrink-0 text-muted-foreground" />
           <Input
+            ref={searchInputRef}
             value={term}
             onChange={event => setTerm(event.target.value)}
             placeholder="Search for a domain name…"
@@ -310,13 +386,37 @@ export default function DomainsPage() {
         </Button>
       </form>
 
+      <div
+        className="-mt-3 flex flex-wrap items-center gap-2"
+        data-testid="list-popular-extensions"
+      >
+        <span className="text-xs font-medium text-muted-foreground">Extensions we offer</span>
+        {POPULAR_EXTENSIONS.map(extension => (
+          <button
+            key={extension}
+            type="button"
+            onClick={() => pickExtension(extension)}
+            disabled={busy}
+            data-testid={`button-extension-${extension}`}
+            className="inline-flex h-8 items-center rounded-full border border-border bg-card px-3 text-xs font-semibold text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+          >
+            .{extension}
+          </button>
+        ))}
+      </div>
+
       {error && (
         <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
           {error}
         </p>
       )}
 
-      <DomainReservedPanel orders={reservedOrders} />
+      <DomainReservedPanel
+        orders={reservedOrders}
+        onDiscard={orderId => discardReservations(orderId)}
+        onDiscardAll={() => discardReservations()}
+        busy={discarding}
+      />
 
       <section className="overflow-hidden rounded-2xl border border-card-border bg-card">
         {results.length === 0 && (
@@ -368,9 +468,9 @@ export default function DomainsPage() {
                     <>
                       <StatusBadge result={result} />
                       <span className="text-muted-foreground">
-                        {result.reason || (result.availabilityStatus === 'taken'
-                          ? 'Already registered'
-                          : 'Not available through AfuCloud')}
+                        {result.availabilityStatus === 'taken'
+                          ? 'Already registered — search another name'
+                          : result.reason || 'Not available through AfuCloud'}
                       </span>
                     </>
                   )}
@@ -403,6 +503,8 @@ export default function DomainsPage() {
         onOpenChange={setCartOpen}
         items={cart}
         total={cartTotal}
+        years={years}
+        onYearsChange={setYears}
         onRemove={removeFromCart}
         onEmpty={() => {
           setCart([]);
@@ -447,6 +549,15 @@ export default function DomainsPage() {
                   >
                     View order
                   </Link>
+                  {order.status === 'cancelled' && (
+                    <Link
+                      href={`/domains/register?domainName=${encodeURIComponent(order.domainName)}`}
+                      data-testid={`link-buy-again-${order.domainName}`}
+                      className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                    >
+                      Buy again
+                    </Link>
+                  )}
                 </div>
               </div>
             ))}
@@ -469,10 +580,15 @@ export default function DomainsPage() {
               <p className="font-medium">
                 {cart.length} domain{cart.length === 1 ? '' : 's'} · {formatMoney(cartTotal, 'USD')}
               </p>
+              <p className="mt-1 text-xs text-muted-foreground" data-testid="text-cart-term">
+                Registration for {years} year{years === 1 ? '' : 's'}
+              </p>
               <p className="mt-1 break-all text-xs text-muted-foreground">
                 {cart.map(item => item.domainName).join(', ')}
               </p>
             </div>
+
+            <DomainTermSelect years={years} onChange={setYears} disabled={checkoutBusy} />
 
             {profileQuery.isLoading ? (
               <p className="text-sm text-muted-foreground">Loading your account details…</p>
@@ -508,7 +624,8 @@ export default function DomainsPage() {
                   <div className="space-y-2">
                     <p className="text-xs text-muted-foreground">
                       Your account is missing some of the legal details the registrar needs. Add them once — they are
-                      saved to your profile and reused for every purchase.
+                      saved to your profile and reused for every purchase. Payment stays disabled until they are
+                      filled in.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
                       {registrantMissing.map(field => (
@@ -558,7 +675,7 @@ export default function DomainsPage() {
               </Button>
               <Button
                 type="submit"
-                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading}
+                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading || !contactComplete}
                 data-testid="button-pay-domain-cart"
               >
                 {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}

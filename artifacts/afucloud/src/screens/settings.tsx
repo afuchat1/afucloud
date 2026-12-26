@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation } from '@/lib/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '@/components/page-header';
+import { HostingPlanSection } from '@/components/hosting-plan-section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -553,6 +554,11 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 )}
+
+                {/* Hosting is its own product with its own checkout. */}
+                <div className="border-t border-border pt-4">
+                  <HostingPlanSection />
+                </div>
               </>
             )}
           </section>

@@ -621,9 +621,21 @@ export default function ProjectDetailPage() {
       {activeTab === 'images' && (
         <>
           {storageFull && (
-            <p role="alert" className="rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-              Storage full — uploads are paused on all your projects. Delete images or upgrade your plan to free space.
-            </p>
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+            >
+              <span>
+                Storage full — uploads are paused on all your projects. Delete images or upgrade your plan to free
+                space.
+              </span>
+              <Link
+                href="/#pricing"
+                className="inline-flex items-center rounded-md border border-input px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+              >
+                View plans
+              </Link>
+            </div>
           )}
           {/* Toolbar */}
           <div className="space-y-3">

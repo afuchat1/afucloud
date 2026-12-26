@@ -3,7 +3,9 @@ import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAccountAuth, requireAuth, requireProjectAuth } from "../middleware/auth";
 import { dispatchWebhook } from "./webhooks";
-import { BillingError, getEntitlements } from "../lib/billing";
+import { BillingError } from "../lib/billing";
+import { enforceProjectPauses, projectAccess } from "../lib/project-access";
+import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 
 const projects = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -25,6 +27,8 @@ function toProject(project: any) {
     userId: project.user_id,
     createdAt: project.created_at,
     updatedAt: project.updated_at ?? null,
+    pausedAt: project.paused_at ?? null,
+    pauseReason: project.pause_reason ?? null,
   };
 }
 
@@ -36,9 +40,11 @@ async function withStats(db: ReturnType<typeof createDbClient>, project: any) {
 // GET /v1/projects
 projects.get("/", requireAuth, async (c) => {
   const db = createDbClient(c.env);
+  // Opening the dashboard applies the plan, so a lapsed subscription or a
+  // smaller plan pauses what it no longer covers before the list is shown.
   const list = c.get("authKind") === "project_key"
     ? [await db.getProject(c.get("projectId")!, c.get("userId"))].filter(Boolean)
-    : await db.getProjects(c.get("userId"));
+    : (await enforceProjectPauses(db, c.env, c.get("userId"))).projects;
   const withStatsList = await Promise.all(list.map(p => withStats(db, p)));
   return c.json(withStatsList);
 });
@@ -48,20 +54,19 @@ projects.post("/", requireAuth, requireAccountAuth, async (c) => {
   const { name, description } = await c.req.json().catch(() => ({}));
   if (!name) return c.json({ error: "name is required" }, 400);
   const db = createDbClient(c.env);
-  let entitlements;
+  let access;
   try {
-    entitlements = await getEntitlements(db, c.env, c.get("userId"));
+    access = await projectAccess(db, c.env, c.get("userId"));
   } catch (error) {
     const status = error instanceof BillingError ? error.status : 502;
     return c.json({ error: error instanceof Error ? error.message : "Could not verify account plan." }, status as 400);
   }
-  const existingProjects = await db.getProjects(c.get("userId"));
-  if (existingProjects.length >= entitlements.tier.limits.projects) {
+  const activeCount = activeProjects(access.projects).length;
+  if (activeCount >= access.gate.limit) {
     return c.json({
-      error: `Your ${entitlements.tier.name} plan allows up to ${entitlements.tier.limits.projects} projects.`,
+      error: `Your ${access.gate.planName} plan keeps ${access.gate.limit} projects active. Pause one or upgrade to add another.`,
       upgradeRequired: true,
-      limit: entitlements.tier.limits.projects,
-      tier: entitlements.tierKey,
+      limit: access.gate.limit,
     }, 402);
   }
   const project = await db.createProject({ name, slug: slugify(name), description, user_id: c.get("userId") });
@@ -99,6 +104,36 @@ projects.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
   await db.deleteProject(c.req.param("id"));
   await db.logActivity({ user_id: c.get("userId"), action: "delete", resource: "project", resource_id: c.req.param("id") });
   return c.json({ message: "Project deleted" });
+});
+
+// POST /v1/projects/:id/pause
+projects.post("/:id/pause", requireAuth, requireAccountAuth, async (c) => {
+  const db = createDbClient(c.env);
+  const existing = await db.getProject(c.req.param("id"), c.get("userId"));
+  if (!existing) return c.json({ error: "Project not found" }, 404);
+  const updated = await db.updateProject(c.req.param("id"), {
+    paused_at: new Date().toISOString(),
+    pause_reason: "manual",
+  });
+  await db.logActivity({ user_id: c.get("userId"), project_id: existing.id, action: "pause", resource: "project", resource_id: existing.id });
+  return c.json(await withStats(db, updated));
+});
+
+// POST /v1/projects/:id/resume
+// Unpausing is a swap: the plan keeps its number of active projects, so the
+// person has to pause one before another can serve again.
+projects.post("/:id/resume", requireAuth, requireAccountAuth, async (c) => {
+  const db = createDbClient(c.env);
+  const existing = await db.getProject(c.req.param("id"), c.get("userId"));
+  if (!existing) return c.json({ error: "Project not found" }, 404);
+  const access = await projectAccess(db, c.env, c.get("userId"));
+  const blocker = resumeBlocker(access.gate, activeProjects(access.projects).length);
+  if (blocker) {
+    return c.json({ error: blocker, upgradeRequired: true, limit: access.gate.limit }, 402);
+  }
+  const updated = await db.updateProject(c.req.param("id"), { paused_at: null, pause_reason: null });
+  await db.logActivity({ user_id: c.get("userId"), project_id: existing.id, action: "resume", resource: "project", resource_id: existing.id });
+  return c.json(await withStats(db, updated));
 });
 
 // GET /v1/projects/:id/stats

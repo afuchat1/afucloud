@@ -26,6 +26,7 @@ import { cloudflareRoutes, cloudflareDnsRoutes } from "./routes/cloudflare";
 import { runScheduledEmailJobs } from "./lib/email-outbox";
 import { runScheduledHostingJobs } from "./lib/hosting-jobs";
 import { runCloudflareTokenKeepAlive } from "./lib/cloudflare-keepalive";
+import { runProjectPlanSweep } from "./lib/project-plan-sweep";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -162,12 +163,16 @@ export default {
       runScheduledHostingJobs(env, db),
       runCloudflareTokenKeepAlive(env, db),
     ];
-    if (daily) jobs.push(runDomainPaymentSweep(env, db));
+    if (daily) {
+      jobs.push(runDomainPaymentSweep(env, db));
+      jobs.push(runProjectPlanSweep(env, db));
+    }
     ctx.waitUntil(Promise.allSettled(jobs).then((results) => {
       if (results[0].status === "rejected") console.error("[AfuCloud Email] scheduled email work failed");
       if (results[1].status === "rejected") console.error("[AfuCloud Hosting] scheduled deployment work failed");
       if (results[2].status === "rejected") console.error("[AfuCloud Cloudflare] token keep-alive failed");
       if (results[3]?.status === "rejected") console.error("[AfuCloud Domains] reservation sweep failed");
+      if (results[4]?.status === "rejected") console.error("[AfuCloud Plans] project pause sweep failed");
     }));
   },
 };

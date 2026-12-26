@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
+import { rememberedCountryCode } from '@/lib/domain-cart';
 import { Link } from '@/lib/navigation';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
@@ -228,7 +229,6 @@ export function DomainRegistrationPanel({
   const searchRequestId = useRef(0);
   const handledInitialRoute = useRef('');
   const autoSubmittedOrders = useRef(new Set<string>());
-  const prefilledFromProfile = useRef(false);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -245,25 +245,38 @@ export function DomainRegistrationPanel({
     retry: false,
   });
 
+  // Every empty field is filled from the profile as soon as it loads, so the
+  // registrant form arrives complete even when an order was opened first. The
+  // person only corrects what changed instead of typing it all again.
   useEffect(() => {
     const profile = profileQuery.data;
-    if (!profile || prefilledFromProfile.current || order) return;
-    prefilledFromProfile.current = true;
+    if (!profile) return;
+    const fromProfile: Registrant = {
+      email: profile.email || '',
+      name: profile.name || '',
+      phone: profile.phone || '',
+      organization: profile.company || '',
+      street: profile.address?.street || '',
+      city: profile.address?.city || '',
+      state: profile.address?.state || '',
+      postalCode: profile.address?.postalCode || '',
+      // The profile stores the country as typed, so a full name is reduced to
+      // the two-letter code the registrar requires.
+      countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+        rememberedCountryCode(),
+    };
     setRegistrant(current => {
-      if (Object.values(current).some(value => value)) return current;
-      return {
-        email: profile.email || '',
-        name: profile.name || '',
-        phone: profile.phone || '',
-        organization: profile.company || '',
-        street: profile.address?.street || '',
-        city: profile.address?.city || '',
-        state: profile.address?.state || '',
-        postalCode: profile.address?.postalCode || '',
-        countryCode: profile.address?.countryCode || '',
-      };
+      let changed = false;
+      const next = { ...current };
+      for (const key of Object.keys(fromProfile) as Array<keyof Registrant>) {
+        if (!next[key] && fromProfile[key]) {
+          next[key] = fromProfile[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
     });
-  }, [profileQuery.data, order]);
+  }, [profileQuery.data]);
 
   const syncOrder = (next: DomainOrder) => {
     setOrder(next);
@@ -390,7 +403,8 @@ export function DomainRegistrationPanel({
       setRequirements(currentRequirements);
       setRegistrationYears(currentRequirements.allowedYears[0] ?? 1);
       setContactExtensions({});
-      setRegistrant(emptyRegistrant);
+      // The registrant details stay as they are: they come from the profile and
+      // apply to every domain, so a fresh quote must not blank them.
       setSearchTerm(response.domainName);
     } catch (error) {
       if (requestId === searchRequestId.current) {
@@ -949,6 +963,27 @@ export function DomainRegistrationPanel({
               )}
               <Button type="button" variant="outline" size="sm" onClick={() => void loadOrder(order.id)} disabled={busy === 'order'}>
                 {busy === 'order' ? 'Checking…' : 'Check payment'}
+              </Button>
+            </div>
+          )}
+
+          {order.status === 'cancelled' && (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <p className="text-sm text-muted-foreground">
+                This reservation was released, so the domain is available again. Start a fresh checkout to buy it.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setSearchTerm(order.domainName);
+                  void getQuote(order.domainName);
+                }}
+                disabled={busy !== null}
+                data-testid={`button-buy-again-${order.domainName}`}
+              >
+                {busy === `quote:${order.domainName}` ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Buy this domain again
               </Button>
             </div>
           )}

@@ -88,6 +88,7 @@ export const AFUCLOUD_PLAN_NAMES: Record<EcosystemPlanKey | "free", string> = {
   platinum: "Platinum",
 };
 
+
 const TIER_RANK: Record<string, number> = {
   free: 0,
   silver: 1,

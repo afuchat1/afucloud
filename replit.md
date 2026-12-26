@@ -162,6 +162,23 @@ Paid domain registration runs entirely through the production Worker. Before ena
 
 The Replit Whop connector is broker-managed and does not OAuth into an existing Whop account. It cannot be called from the production Cloudflare Worker, so do not use its credentials for this flow. The Worker creates a one-time hosted Whop checkout, verifies payment server-side, rechecks domain availability, and only then submits registration to Cloudflare.
 
+### AfuCloud plans and AfuCloud Hosting (two products)
+
+AfuCloud sells two separate card products in the same Whop account:
+
+- **AfuCloud cloud plans** — `WHOP_PRODUCT_ID` with the monthly `WHOP_PRO_PLAN_ID` ($12) and
+  `WHOP_BUSINESS_PLAN_ID` ($39). A cloud plan covers API projects, storage, custom domains and
+  AfuChat premium.
+- **AfuCloud Hosting** — its own product `WHOP_HOSTING_PRODUCT_ID` with monthly
+  `WHOP_HOSTING_STARTER_PLAN_ID` ($3), `WHOP_HOSTING_BUSINESS_PLAN_ID` ($8) and
+  `WHOP_HOSTING_AGENCY_PLAN_ID` ($20). The plan catalog in
+  `lib/hosting-core/src/hosting-plans.ts` mirrors the Cloud Hosting docs and is exactly what the
+  Worker enforces: active sites, custom domains and builds per month.
+
+The hosting identifiers are non-secret Worker variables in `artifacts/cf-worker/wrangler.toml`, and
+the code falls back to those same public identifiers when a variable is unset, so a deploy needs only
+`WHOP_API_KEY` and `WHOP_COMPANY_ID`.
+
 ### Deploy:
 
 ```bash

@@ -9,6 +9,8 @@ import {
   isTierKey,
   publicSubscription,
 } from "../lib/billing";
+import { createHostingCheckout, getHostingSummary } from "../lib/hosting-billing";
+import { isPaidHostingPlanKey } from "@workspace/hosting-core";
 import { requireAccountAuth, requireAuth } from "../middleware/auth";
 
 const billing = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -59,6 +61,38 @@ async function handleSummary(c: any) {
 
 billing.get("/", handleSummary);
 billing.post("/sync", handleSummary);
+
+// ── AfuCloud Hosting, sold separately from the cloud plans ──────────────────
+async function handleHostingSummary(c: any) {
+  try {
+    const db = createDbClient(c.env);
+    return c.json(await getHostingSummary(db, c.env, c.get("userId")));
+  } catch (error) {
+    const status = error instanceof BillingError ? error.status : 502;
+    return c.json({
+      error: error instanceof Error ? error.message : "Could not verify the AfuCloud Hosting plan.",
+    }, status as 400);
+  }
+}
+
+billing.get("/hosting", handleHostingSummary);
+billing.post("/hosting/sync", handleHostingSummary);
+
+billing.post("/hosting/checkout", async (c) => {
+  const body = await c.req.json().catch(() => ({})) as { planKey?: unknown };
+  if (!isPaidHostingPlanKey(body.planKey)) return c.json({ error: "Choose a valid hosting plan." }, 400);
+
+  try {
+    const db = createDbClient(c.env);
+    const checkout = await createHostingCheckout(db, c.env, c.get("userId"), body.planKey);
+    return c.json(checkout, 201);
+  } catch (error) {
+    const status = error instanceof BillingError ? error.status : 502;
+    return c.json({
+      error: error instanceof Error ? error.message : "Could not start the hosting checkout.",
+    }, status as 400);
+  }
+});
 
 billing.post("/checkout", async (c) => {
   const body = await c.req.json().catch(() => ({})) as { planKey?: unknown };

@@ -2,6 +2,8 @@ import { Router, type IRouter } from "express";
 import { eq, and, sql, isNull, count } from "drizzle-orm";
 import { db, projectsTable, imagesTable, apiRequestsTable } from "@workspace/db";
 import { requireAccountAuth, requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
+import { enforceProjectPauses, projectAccess } from "../lib/project-access";
+import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 
 const router: IRouter = Router();
 
@@ -24,9 +26,11 @@ async function getProjectWithStats(id: string, userId: string) {
 
 // GET /v1/projects
 router.get("/v1/projects", requireAuth, async (req: AuthRequest, res): Promise<void> => {
+  // Opening the dashboard applies the plan, so a lapsed subscription or a
+  // smaller plan pauses what it no longer covers before the list is shown.
   const projects = req.authKind === "project_key"
     ? await db.select().from(projectsTable).where(and(eq(projectsTable.id, req.projectId!), eq(projectsTable.userId, req.userId!)))
-    : await db.select().from(projectsTable).where(eq(projectsTable.userId, req.userId!));
+    : (await enforceProjectPauses(req.userId!)).projects;
   const withStats = await Promise.all(projects.map(async (p) => {
     const [s] = await db.select({
       imageCount: count(imagesTable.id),
@@ -41,6 +45,19 @@ router.get("/v1/projects", requireAuth, async (req: AuthRequest, res): Promise<v
 router.post("/v1/projects", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
   const { name, description } = req.body ?? {};
   if (!name) { res.status(400).json({ error: "name is required" }); return; }
+  const access = await projectAccess(req.userId!);
+  if (activeProjects(access.projects.map(project => ({
+    id: project.id,
+    created_at: project.createdAt ? new Date(project.createdAt).toISOString() : null,
+    paused_at: project.pausedAt ? new Date(project.pausedAt).toISOString() : null,
+  }))).length >= access.gate.limit) {
+    res.status(402).json({
+      error: `Your ${access.gate.planName} plan keeps ${access.gate.limit} projects active. Pause one or upgrade to add another.`,
+      upgradeRequired: true,
+      limit: access.gate.limit,
+    });
+    return;
+  }
   const slug = slugify(name);
   const [project] = await db.insert(projectsTable).values({ name, slug, description, userId: req.userId! }).returning();
   res.status(201).json({ ...project, imageCount: 0, storageUsed: 0 });
@@ -74,6 +91,35 @@ router.delete("/v1/projects/:id", requireAuth, requireAccountAuth, async (req: A
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
   await db.delete(projectsTable).where(eq(projectsTable.id, id));
   res.json({ message: "Project deleted" });
+});
+
+// POST /v1/projects/:id/pause
+router.post("/v1/projects/:id/pause", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+  const id = req.params.id as string;
+  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
+  await db.update(projectsTable).set({ pausedAt: new Date(), pauseReason: "manual" })
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!)));
+  res.json(await getProjectWithStats(id, req.userId!));
+});
+
+// POST /v1/projects/:id/resume
+// Unpausing is a swap: the plan keeps its number of active projects, so the
+// person has to pause one before another can serve again.
+router.post("/v1/projects/:id/resume", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+  const id = req.params.id as string;
+  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
+  const access = await projectAccess(req.userId!);
+  const activeCount = access.projects.filter(project => !project.pausedAt).length;
+  const blocker = resumeBlocker(access.gate, activeCount);
+  if (blocker) {
+    res.status(402).json({ error: blocker, upgradeRequired: true, limit: access.gate.limit });
+    return;
+  }
+  await db.update(projectsTable).set({ pausedAt: null, pauseReason: null })
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!)));
+  res.json(await getProjectWithStats(id, req.userId!));
 });
 
 // GET /v1/projects/:id/stats

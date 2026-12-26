@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { ExternalLink, Eye, Globe, Monitor, RefreshCw, Trash2 } from 'lucide-react';
+import { ExternalLink, Eye, Globe, Monitor, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from '@/lib/navigation';
 import { cn, formatDateTime } from '@/lib/utils';
 import { deploymentStatusLabel, isDeploymentActive, siteUrlFor } from '@/lib/hosting-client';
@@ -37,14 +37,17 @@ const rowActionClass =
 type RowHandlers = {
   canManage: boolean;
   busyProjectId?: string;
+  pausingId?: string;
   deleting?: boolean;
   onDeploy: (projectId: string) => void;
   onOpen: (projectId: string, tab: string) => void;
+  onTogglePause: (project: HostingProject, pause: boolean) => void;
   onDelete: (project: HostingProject) => void;
 };
 
-function RowActions({ project, canManage, busyProjectId, deleting, onDeploy, onOpen, onDelete }: RowHandlers & { project: HostingProject }) {
+function RowActions({ project, canManage, busyProjectId, pausingId, deleting, onDeploy, onOpen, onTogglePause, onDelete }: RowHandlers & { project: HostingProject }) {
   const url = liveUrlFor(project);
+  const paused = Boolean(project.pausedAt);
   return (
     <div className="flex items-center gap-1">
       <button
@@ -58,13 +61,26 @@ function RowActions({ project, canManage, busyProjectId, deleting, onDeploy, onO
       <button
         type="button"
         onClick={() => onDeploy(project.id)}
-        disabled={busyProjectId === project.id || !canManage}
-        title="Deploy now"
+        disabled={busyProjectId === project.id || !canManage || paused}
+        title={paused ? 'Resume the site to deploy' : 'Deploy now'}
         aria-label={`Deploy ${project.name}`}
         data-testid={`button-deploy-${project.id}`}
         className={rowActionClass}
       >
         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={() => onTogglePause(project, !paused)}
+        disabled={pausingId === project.id || !canManage}
+        title={paused ? 'Resume site' : 'Pause site'}
+        aria-label={`${paused ? 'Resume' : 'Pause'} ${project.name}`}
+        data-testid={`button-${paused ? 'resume' : 'pause'}-${project.id}`}
+        className={rowActionClass}
+      >
+        {paused
+          ? <Play className="h-3.5 w-3.5" aria-hidden="true" />
+          : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
       </button>
       <button
         type="button"
@@ -125,6 +141,17 @@ export function HostingStats({ sites, live, building, failed }: { sites: number;
   );
 }
 
+const sitePauseLabels: Record<string, string> = {
+  plan_expired: 'Paused — paid plan ended',
+  plan_limit: "Paused — over the plan's active sites",
+  usage_limit: 'Paused — storage over the plan limit',
+  manual: 'Paused by you',
+};
+
+export function sitePauseLabel(reason: string | null | undefined): string {
+  return sitePauseLabels[reason ?? ''] ?? 'Paused';
+}
+
 export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: HostingProject[] }) {
   return (
     <div className="mt-3 overflow-hidden rounded-lg ring-1 ring-border">
@@ -150,7 +177,13 @@ export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: Ho
                 </div>
               </div>
               <p className="truncate text-[11px] text-muted-foreground">{project.repositoryFullName}</p>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {project.pausedAt && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    <Pause className="h-2.5 w-2.5" aria-hidden="true" />
+                    {sitePauseLabel(project.pauseReason)}
+                  </span>
+                )}
                 <StatusPill status={deployment?.status} />
               </div>
               <p className="font-mono text-[11px] text-muted-foreground">

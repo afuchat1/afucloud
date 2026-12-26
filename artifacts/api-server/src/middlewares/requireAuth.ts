@@ -87,11 +87,23 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         projectId: apiKeysTable.projectId,
         userId: projectsTable.userId,
         scopes: apiKeysTable.scopes,
+        pausedAt: projectsTable.pausedAt,
+        pauseReason: projectsTable.pauseReason,
       }).from(apiKeysTable)
         .innerJoin(projectsTable, eq(projectsTable.id, apiKeysTable.projectId))
         .where(eq(apiKeysTable.keyHash, tokenHash)).limit(1);
       if (!apiKey) {
         res.status(401).json({ error: "Invalid or expired token" });
+        return;
+      }
+      // A paused project answers nothing: the plan that allowed it lapsed, the
+      // account is over its allowance, or the owner paused it by hand.
+      if (apiKey.pausedAt) {
+        res.status(402).json({
+          error: "This project is paused, so it does not answer API requests. Resume it from the dashboard to keep serving.",
+          projectPaused: true,
+          pauseReason: apiKey.pauseReason ?? null,
+        });
         return;
       }
       req.userId = apiKey.userId;

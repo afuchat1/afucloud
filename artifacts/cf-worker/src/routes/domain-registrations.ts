@@ -11,7 +11,9 @@ import {
 import {
   buildDomainSearchResults,
   domainSearchCandidateNames,
+  keywordExtensionCandidates,
   parseDomainSearchInput,
+  SEARCH_EXTENSIONS,
   type DomainSearchQuote,
 } from "../lib/domain-search";
 import { cartDomainNames, cartPlanTitle, cartTotal, MAX_CART_DOMAINS } from "../lib/domain-cart";
@@ -28,6 +30,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How often an unpaid reservation is reminded about, and when it is released. */
 const PAYMENT_REMINDER_INTERVAL_DAYS = 3;
 export const PAYMENT_WINDOW_DAYS = 7;
+/** An order in one of these states still holds a domain nobody has paid for. */
+const RESERVATION_STATUSES = ["pending_payment", "creating_checkout"];
+
+/** Only an unpaid reservation can be discarded; a paid or registering order cannot. */
+export function isDiscardableReservation(status: unknown): boolean {
+  return RESERVATION_STATUSES.includes(String(status));
+}
 
 registrations.use("*", requireAuth, requireAccountAuth);
 
@@ -458,7 +467,14 @@ registrations.get("/search", async (c) => {
       searchError = error;
     }
 
-    const candidateNames = domainSearchCandidateNames(parsed.keyword, suggestions, parsed.exactDomain);
+    // The fixed extension list is always checked alongside the registrar's own
+    // suggestions, so taken names show up as taken instead of vanishing. The
+    // registrar checks at most 20 names at a time, so the familiar extensions
+    // come first and the remaining suggestions fill whatever room is left.
+    const candidateNames = [...new Set([
+      ...keywordExtensionCandidates(parsed.keyword),
+      ...domainSearchCandidateNames(parsed.keyword, suggestions, parsed.exactDomain),
+    ])].slice(0, 20);
     let quotes: DomainSearchQuote[] = [];
     let availabilityCheckFailed = false;
     if (candidateNames.length > 0) {
@@ -478,10 +494,7 @@ registrations.get("/search", async (c) => {
     ]);
     const activeOrders = [...prefixOrders, ...exactOrders];
 
-    if (searchError && suggestions.length === 0 && !parsed.exactDomain && activeOrders.length === 0) {
-      throw searchError;
-    }
-    if (searchError && candidateNames.length === 0 && activeOrders.length === 0) {
+    if (searchError && quotes.length === 0 && activeOrders.length === 0) {
       throw searchError;
     }
 
@@ -494,6 +507,7 @@ registrations.get("/search", async (c) => {
         activeOrders,
         markupPercent: markupPercent(c.env),
         availabilityCheckFailed,
+        extensionOrder: SEARCH_EXTENSIONS,
       }),
     });
   } catch (error) {
@@ -862,6 +876,55 @@ registrations.get("/orders/:orderId", async (c) => {
   } catch (error) {
     const status = error instanceof ProviderError ? error.status : 502;
     return c.json({ error: error instanceof Error ? error.message : "Could not retrieve domain order." }, status as 400);
+  }
+});
+
+/**
+ * Discards an unpaid reservation. The person clears a cart they no longer want
+ * and the domain becomes available to anyone again straight away.
+ */
+async function discardReservation(
+  db: ReturnType<typeof createDbClient>,
+  order: any,
+  userId: string,
+) {
+  return db.updateDomainRegistrationOrder(order.id, userId, {
+    status: "cancelled",
+    error_message: "The reservation was discarded from the dashboard.",
+  }, String(order.status));
+}
+
+registrations.delete("/orders/:orderId", async (c) => {
+  const db = createDbClient(c.env);
+  const userId = c.get("userId");
+  try {
+    const order = await db.getDomainRegistrationOrder(c.req.param("orderId"), userId);
+    if (!order) return c.json({ error: "Domain order not found." }, 404);
+    if (!isDiscardableReservation(order.status)) {
+      return c.json({ error: "Only an unpaid reservation can be discarded." }, 409);
+    }
+    const updated = await discardReservation(db, order, userId);
+    if (!updated) return c.json({ error: "The reservation has already changed. Reload and try again." }, 409);
+    return c.json(apiOrder(updated));
+  } catch {
+    return c.json({ error: "Could not discard the reservation." }, 502);
+  }
+});
+
+registrations.delete("/orders", async (c) => {
+  const db = createDbClient(c.env);
+  const userId = c.get("userId");
+  try {
+    const orders = await db.getDomainRegistrationOrders(userId);
+    const reserved = orders.filter((order: any) => isDiscardableReservation(order.status));
+    let discarded = 0;
+    for (const order of reserved) {
+      const updated = await discardReservation(db, order, userId).catch(() => null);
+      if (updated) discarded += 1;
+    }
+    return c.json({ discarded });
+  } catch {
+    return c.json({ error: "Could not discard your reservations." }, 502);
   }
 });
 

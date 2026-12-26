@@ -1,0 +1,156 @@
+/**
+ * Plan enforcement for hosted sites.
+ *
+ * Hosting is sold separately from the AfuCloud cloud plans, so every limit here
+ * comes from the AfuCloud Hosting plan in `@workspace/hosting-core` — the same
+ * numbers the Cloud Hosting docs and the dashboard pricing show:
+ *
+ *   sites kept active, custom domains, and builds per month.
+ *
+ * `enforceHostingSitePauses` applies the site allowance the same way API
+ * projects work: when the hosting plan lapses or shrinks, only the newest sites
+ * stay active and the rest pause. A paused site keeps its repository, builds and
+ * domains, but refuses new deployments until its owner resumes it.
+ *
+ * Nothing here ever resumes a site on its own — resuming is a person's choice,
+ * so they can swap which site uses an active slot.
+ */
+import { activeProjects, projectsToPause, type PlanGate } from "@workspace/hosting-core";
+import type { Env } from "../types";
+import type { createDbClient } from "./db";
+import { planHasExpired } from "./billing";
+import {
+  hostingEntitlement,
+  resolveHostingSubscription,
+  startOfMonth,
+  type HostingEntitlement,
+} from "./hosting-billing";
+
+type Db = ReturnType<typeof createDbClient>;
+
+export type HostingSite = {
+  id: string;
+  user_id: string;
+  organization_id: string;
+  created_at: string | null;
+  paused_at: string | null;
+};
+
+export type HostingSiteAccess = {
+  gate: PlanGate;
+  sites: HostingSite[];
+  entitlement: HostingEntitlement;
+};
+
+/** A hosting plan limit the account has reached, reported as 402/429 to the dashboard. */
+export class HostingLimitError extends Error {
+  constructor(message: string, readonly status = 402) {
+    super(message);
+  }
+}
+
+/**
+ * The stored hosting subscription, reconciled with Whop only while a checkout is
+ * still settling, so a normal request never waits on the payment provider.
+ */
+async function hostingSubscriptionForAccess(db: Db, env: Env, userId: string) {
+  const stored = await db.getHostingSubscription(userId).catch(() => null);
+  const settling = stored?.status === "pending_payment" || stored?.status === "creating_checkout";
+  if (!settling) return stored;
+  return resolveHostingSubscription(db, env, userId).catch(() => stored);
+}
+
+export async function hostingSiteAccess(db: Db, env: Env, userId: string): Promise<HostingSiteAccess> {
+  const [subscription, sites] = await Promise.all([
+    hostingSubscriptionForAccess(db, env, userId),
+    db.getHostingSitesForUser(userId),
+  ]);
+  const entitlement = hostingEntitlement(subscription);
+  return {
+    gate: {
+      planName: entitlement.plan.name,
+      limit: entitlement.plan.projects,
+      // A lapsed paid plan pauses the sites it no longer covers.
+      expired: Boolean(subscription) && planHasExpired(subscription),
+      // Image storage is a cloud-plan quota; hosted output has its own allowance.
+      overUsage: false,
+    },
+    sites,
+    entitlement,
+  };
+}
+
+/** Pauses every hosted site the current plan no longer allows. Never resumes one. */
+export async function enforceHostingSitePauses(db: Db, env: Env, userId: string) {
+  const access = await hostingSiteAccess(db, env, userId);
+  const toPause = projectsToPause(access.sites, access.gate);
+  const pausedAt = new Date().toISOString();
+  if (toPause.length > 0) {
+    await Promise.all(toPause.map(site =>
+      db.updateHostingSitePause(site.id, userId, { paused_at: pausedAt, pause_reason: site.reason }),
+    ));
+  }
+  // The rows were read before the update, so the pause is applied here too and
+  // the list the dashboard renders already shows what just happened.
+  const reasonById = new Map(toPause.map(site => [site.id, site.reason]));
+  return {
+    ...access,
+    sites: access.sites.map(site =>
+      reasonById.has(site.id)
+        ? { ...site, paused_at: pausedAt, pause_reason: reasonById.get(site.id) ?? null }
+        : site,
+    ),
+    paused: toPause.length,
+  };
+}
+
+function plural(count: number, one: string, many: string) {
+  return count === 1 ? one : many;
+}
+
+/** Refuses a new site once the hosting plan's active site allowance is used up. */
+export async function assertHostingSiteAllowance(db: Db, env: Env, userId: string) {
+  const access = await hostingSiteAccess(db, env, userId);
+  const active = activeProjects(access.sites).length;
+  if (active >= access.gate.limit) {
+    const plan = access.entitlement.plan;
+    throw new HostingLimitError(
+      `Your ${plan.name} hosting plan keeps ${plan.projects} ${plural(plan.projects, "site", "sites")} active. ` +
+        "Pause a site or upgrade your hosting plan to add another.",
+    );
+  }
+  return access;
+}
+
+/** Refuses a custom domain once the hosting plan's domain allowance is used up. */
+export async function assertHostingDomainAllowance(db: Db, env: Env, userId: string, needed = 1) {
+  const [subscription, connected] = await Promise.all([
+    hostingSubscriptionForAccess(db, env, userId),
+    db.countHostingDomainsForUser(userId),
+  ]);
+  const plan = hostingEntitlement(subscription).plan;
+  if (connected + needed > plan.customDomains) {
+    throw new HostingLimitError(
+      `Your ${plan.name} hosting plan includes ${plan.customDomains} custom ` +
+        `${plural(plan.customDomains, "domain", "domains")}. Remove one or upgrade your hosting plan.`,
+    );
+  }
+  return plan;
+}
+
+/** Refuses a build once the hosting plan's monthly build allowance is used up. */
+export async function assertBuildAllowance(db: Db, env: Env, userId: string) {
+  const [subscription, builds] = await Promise.all([
+    hostingSubscriptionForAccess(db, env, userId),
+    db.countHostingDeploymentsForUserSince(userId, startOfMonth()),
+  ]);
+  const plan = hostingEntitlement(subscription).plan;
+  if (builds >= plan.buildsPerMonth) {
+    throw new HostingLimitError(
+      `Your ${plan.name} hosting plan includes ${plan.buildsPerMonth.toLocaleString("en-US")} builds per month. ` +
+        "Upgrade your hosting plan to keep building this month.",
+      429,
+    );
+  }
+  return plan;
+}

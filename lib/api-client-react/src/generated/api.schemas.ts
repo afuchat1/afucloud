@@ -212,6 +212,10 @@ export interface Project {
   createdAt: string;
   /** @nullable */
   updatedAt?: string | null;
+  /** @nullable */
+  pausedAt?: string | null;
+  /** @nullable */
+  pauseReason?: string | null;
 }
 
 export interface ProjectInput {

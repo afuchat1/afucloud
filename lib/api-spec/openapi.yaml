@@ -1361,6 +1361,10 @@ components:
           type: string
         updatedAt:
           type: ["string", "null"]
+        pausedAt:
+          type: ["string", "null"]
+        pauseReason:
+          type: ["string", "null"]
 
     ProjectInput:
       type: object

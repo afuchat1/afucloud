@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button';
 import {
   Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle,
 } from '@/components/ui/drawer';
-import { formatMoney } from '@/lib/domain-cart';
+import { DomainTermSelect } from '@/components/domain-term-select';
+import { cartItemTermPrice, formatMoney } from '@/lib/domain-cart';
 
 export type DomainCartLine = {
   domainName: string;
@@ -17,6 +18,8 @@ type DomainCartDrawerProps = {
   onOpenChange: (open: boolean) => void;
   items: DomainCartLine[];
   total: number;
+  years: number;
+  onYearsChange: (years: number) => void;
   onRemove: (domainName: string) => void;
   onEmpty: () => void;
   onCheckout: () => void;
@@ -34,7 +37,7 @@ function renewalTotal(items: DomainCartLine[]) {
  * bottom of a long results list.
  */
 export function DomainCartDrawer({
-  open, onOpenChange, items, total, onRemove, onEmpty, onCheckout,
+  open, onOpenChange, items, total, years, onYearsChange, onRemove, onEmpty, onCheckout,
 }: DomainCartDrawerProps) {
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
@@ -45,7 +48,8 @@ export function DomainCartDrawer({
             Your cart
           </DrawerTitle>
           <DrawerDescription className="text-xs">
-            {items.length} domain{items.length === 1 ? '' : 's'} · {formatMoney(total, 'USD')} for the first year
+            {items.length} domain{items.length === 1 ? '' : 's'} · {formatMoney(total, 'USD')} for{' '}
+            {years} year{years === 1 ? '' : 's'}
           </DrawerDescription>
         </DrawerHeader>
 
@@ -56,7 +60,8 @@ export function DomainCartDrawer({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{item.domainName}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    {formatMoney(item.retailPrice, item.currency)} first year
+                    {formatMoney(cartItemTermPrice(item, years), item.currency)} for {years} year
+                    {years === 1 ? '' : 's'}
                     {item.renewalRetailPrice !== null
                       ? ` · renews at ${formatMoney(item.renewalRetailPrice, item.currency)}/yr`
                       : ''}
@@ -76,6 +81,7 @@ export function DomainCartDrawer({
         </div>
 
         <DrawerFooter className="gap-2 border-t border-border px-5 pb-5">
+          <DomainTermSelect years={years} onChange={onYearsChange} />
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Renews at</span>
             <span className="font-medium" data-testid="text-cart-renewal-total">

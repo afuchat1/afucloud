@@ -11,6 +11,10 @@ export const projectsTable = afucloudSchema.table("projects", {
   slug: text("slug").notNull(),
   description: text("description"),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
+  // A paused project keeps its data but refuses every API-key request. Plan
+  // enforcement sets the reason; a person pausing by hand leaves it "manual".
+  pausedAt: timestamp("paused_at", { withTimezone: true }),
+  pauseReason: text("pause_reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });

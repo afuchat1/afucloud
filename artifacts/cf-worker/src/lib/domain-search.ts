@@ -74,6 +74,23 @@ export function domainSearchCandidateNames(
   return [...names];
 }
 
+/**
+ * The extensions every keyword is checked against, in the order they are shown.
+ * The registrar's search only suggests names it can sell, so a taken .com would
+ * otherwise never appear; checking this fixed list keeps the familiar
+ * extensions in place, taken or not.
+ */
+export const SEARCH_EXTENSIONS = [
+  "com", "net", "org", "io", "co", "dev", "app", "xyz", "info", "site", "online", "store", "cloud", "tech",
+] as const;
+
+export function keywordExtensionCandidates(
+  keyword: string,
+  extensions: readonly string[] = SEARCH_EXTENSIONS,
+): string[] {
+  return extensions.map(extension => `${keyword}.${extension}`);
+}
+
 function text(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
@@ -160,6 +177,7 @@ export function buildDomainSearchResults(options: {
   activeOrders: ActiveDomainOrder[];
   markupPercent: number;
   availabilityCheckFailed?: boolean;
+  extensionOrder?: readonly string[];
 }): DomainSearchResult[] {
   const results = new Map<string, DomainSearchResult>();
 
@@ -201,17 +219,25 @@ export function buildDomainSearchResults(options: {
     });
   }
 
+  // Results follow the extension order so the list reads .com, .net, .org… and a
+  // taken name keeps its place instead of being pushed out of the way.
+  const extensionRank = new Map((options.extensionOrder ?? []).map((extension, index) => [extension, index]));
+  const extensionOf = (domainName: string) => domainName.slice(domainName.indexOf(".") + 1);
+  const rank: Record<DomainAvailabilityStatus, number> = {
+    available: 0,
+    unknown: 1,
+    unavailable: 2,
+    taken: 3,
+  };
+  const extensionPosition = (domainName: string) =>
+    extensionRank.get(extensionOf(domainName)) ?? Number.MAX_SAFE_INTEGER;
+
   return [...results.values()].sort((left, right) => {
     if (left.domainName === right.domainName) return 0;
     if (left.domainName === options.exactDomain) return -1;
     if (right.domainName === options.exactDomain) return 1;
-    const rank: Record<DomainAvailabilityStatus, number> = {
-      available: 0,
-      unknown: 1,
-      unavailable: 2,
-      taken: 3,
-    };
-    return rank[left.availabilityStatus] - rank[right.availabilityStatus] ||
+    return extensionPosition(left.domainName) - extensionPosition(right.domainName) ||
+      rank[left.availabilityStatus] - rank[right.availabilityStatus] ||
       left.domainName.localeCompare(right.domainName);
   });
 }

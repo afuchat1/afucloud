@@ -33,6 +33,7 @@ import {
   type PagesProject,
 } from "../lib/cloudflare-pages";
 import {
+  activeProjects,
   createGitHubInstallationToken,
   decryptHostingSecret,
   encryptHostingSecret,
@@ -47,6 +48,7 @@ import {
   randomUrlSafeToken,
   readGitHubRepositoryFile,
   redactSecretValues,
+  resumeBlocker,
   userCanAccessGitHubInstallation,
   verifyGitHubWebhookSignature,
   type GitHubRepository,
@@ -67,6 +69,14 @@ import {
   processHostingDeploymentById,
   synchronizeProviderDeployment,
 } from "../lib/hosting-jobs";
+import {
+  assertBuildAllowance,
+  assertHostingDomainAllowance,
+  assertHostingSiteAllowance,
+  enforceHostingSitePauses,
+  HostingLimitError,
+  hostingSiteAccess,
+} from "../lib/hosting-access";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
@@ -115,6 +125,8 @@ function publicHostingProject(project: any) {
     outputDirectory: project.output_directory,
     runCommand: project.run_command,
     previewDeploymentsEnabled: project.preview_deployments_enabled,
+    pausedAt: project.paused_at ?? null,
+    pauseReason: project.pause_reason ?? null,
     createdAt: project.created_at,
     updatedAt: project.updated_at,
   };
@@ -275,6 +287,19 @@ async function rateLimit(
 
 async function ownedProject(db: DbClient, projectId: string, organizationId: string) {
   return db.getHostingProject(projectId, organizationId);
+}
+
+/**
+ * A paused site refuses to publish, exactly like a paused API project refusing
+ * its API keys. The site keeps its history and domains, so resuming restores it.
+ */
+function pausedSite(project: any) {
+  return {
+    error: "This site is paused because your plan no longer covers it. Resume it to deploy.",
+    paused: true,
+    pauseReason: project.pause_reason ?? null,
+    upgradeRequired: true,
+  };
 }
 
 /** Owners and admins change a tenant's hosting resources; members can read. */
@@ -931,6 +956,10 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
     const organizationId = c.get("organizationId")!;
+    // Opening the hosting dashboard applies the plan, so a lapsed subscription
+    // or a smaller plan pauses the sites it no longer covers before the list is
+    // shown.
+    await enforceHostingSitePauses(db, c.env, c.get("userId")).catch(() => undefined);
     const projects = await db.getHostingProjects(organizationId);
     const result = await Promise.all(projects.map(async project => {
       const deployments = await db.getHostingDeployments(project.id, organizationId);
@@ -947,6 +976,25 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
   }
 });
 
+/**
+ * A hosting plan limit reached, answered with the plan's own wording so the
+ * dashboard can offer the hosting upgrade instead of a generic failure.
+ */
+async function hostingLimitResponse(check: Promise<unknown>): Promise<Response | null> {
+  try {
+    await check;
+    return null;
+  } catch (error) {
+    if (error instanceof HostingLimitError) {
+      return Response.json(
+        { error: error.message, upgradeRequired: true, product: "hosting" },
+        { status: error.status },
+      );
+    }
+    throw error;
+  }
+}
+
 hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
@@ -955,6 +1003,12 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   if (!await rateLimit(db, `hosting:create:${userId}`, 10)) {
     return c.json({ error: "Too many hosting projects were created. Try again in a minute." }, 429);
   }
+  // A new site keeps an active slot and immediately runs its first build, so
+  // both hosting allowances are checked before any provider work starts.
+  const siteLimit = await hostingLimitResponse(assertHostingSiteAllowance(db, c.env, userId));
+  if (siteLimit) return siteLimit;
+  const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, userId));
+  if (buildLimit) return buildLimit;
   const input = asRecord(await c.req.json().catch(() => ({})));
   const name = safeText(input?.name, 80);
   const installationId = safeText(input?.installationId, 80);
@@ -1264,6 +1318,56 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   }
 });
 
+// POST /v1/hosting/projects/:projectId/pause
+// A person can pause a site by hand to free an active slot for another site.
+hosting.post("/projects/:projectId/pause", requireAuth, requireAccountAuth, async c => {
+  const db = createDbClient(c.env);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
+  if (!project) return c.json({ error: "Hosting project not found." }, 404);
+  const updated = await db.updateHostingSitePause(project.id, project.user_id, {
+    paused_at: new Date().toISOString(),
+    pause_reason: "manual",
+  });
+  if (!updated) return c.json({ error: "The site could not be paused." }, 502);
+  await db.logActivity({
+    user_id: c.get("userId"),
+    action: "pause",
+    resource: "hosting_project",
+    resource_id: project.id,
+  });
+  return c.json(publicHostingProject(updated));
+});
+
+// POST /v1/hosting/projects/:projectId/resume
+// Resuming is a swap: the plan keeps its number of active sites, so the person
+// has to pause one before another can deploy again.
+hosting.post("/projects/:projectId/resume", requireAuth, requireAccountAuth, async c => {
+  const db = createDbClient(c.env);
+  const organizationId = c.get("organizationId")!;
+  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  const project = await ownedProject(db, c.req.param("projectId"), organizationId);
+  if (!project) return c.json({ error: "Hosting project not found." }, 404);
+  const access = await hostingSiteAccess(db, c.env, project.user_id);
+  const blocker = resumeBlocker(access.gate, activeProjects(access.sites).length);
+  if (blocker) {
+    return c.json({ error: blocker, upgradeRequired: true, limit: access.gate.limit }, 402);
+  }
+  const updated = await db.updateHostingSitePause(project.id, project.user_id, {
+    paused_at: null,
+    pause_reason: null,
+  });
+  if (!updated) return c.json({ error: "The site could not be resumed." }, 502);
+  await db.logActivity({
+    user_id: c.get("userId"),
+    action: "resume",
+    resource: "hosting_project",
+    resource_id: project.id,
+  });
+  return c.json(publicHostingProject(updated));
+});
+
 hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
@@ -1346,6 +1450,9 @@ hosting.post("/projects/:projectId/deployments", requireAuth, requireAccountAuth
   }
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
+  if (project.paused_at) return c.json(pausedSite(project), 402);
+  const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, project.user_id));
+  if (buildLimit) return buildLimit;
   const input = asRecord(await c.req.json().catch(() => ({})));
   const branchName = safeText(input?.branch, 255) ?? project.production_branch;
   try {
@@ -1375,8 +1482,11 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/redeploy", requireA
   if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
+  if (project.paused_at) return c.json(pausedSite(project), 402);
   const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id) return c.json({ error: "Deployment not found." }, 404);
+  const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, project.user_id));
+  if (buildLimit) return buildLimit;
   try {
     const token = await installationToken(db, organizationId, project.github_installation_id, c.env);
     const branch = await getGitHubRepositoryBranch(token, project.repository_full_name, source.branch);
@@ -1405,6 +1515,7 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
   if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
+  if (project.paused_at) return c.json(pausedSite(project), 402);
   const source = await db.getHostingDeployment(c.req.param("deploymentId"), organizationId);
   if (!source || source.project_id !== project.id || source.environment !== "production" ||
       source.status !== "ready") {
@@ -1415,6 +1526,9 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
     // and deployed again, and the current version keeps serving until that
     // build succeeds.
     if (project.runtime === "worker") {
+      // A Worker rollback rebuilds the previous commit, so it spends a build.
+      const buildLimit = await hostingLimitResponse(assertBuildAllowance(db, c.env, project.user_id));
+      if (buildLimit) return buildLimit;
       const deployment = await createDeploymentRow(db, project, {
         environment: "production",
         trigger: "rollback",
@@ -1687,6 +1801,14 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
   const input = asRecord(await c.req.json().catch(() => ({})));
   const hostname = validateHostname(input?.hostname);
   if (!hostname) return c.json({ error: "Enter a valid fully qualified domain name." }, 400);
+  const apex = await isApexHostname(hostname);
+  // A root domain brings its www host along unless the person opts out, so the
+  // plan's domain allowance is charged for both before anything is attached.
+  const forwardWww = apex && input?.forwardWww !== false;
+  const domainLimit = await hostingLimitResponse(
+    assertHostingDomainAllowance(db, c.env, userId, forwardWww ? 2 : 1),
+  );
+  if (domainLimit) return domainLimit;
   try {
     const token = cloudflareTokenForProject(c.env);
     const attached = await attachProjectDomain(c.env, token, project, hostname);
@@ -1710,14 +1832,11 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
     });
     const target = await projectPlatformTarget(c.env, token, project);
     const addresses = await resolvePlatformAddresses(target);
-    const apex = await isApexHostname(hostname);
     // Hosting and DNS are one product: when the domain lives in the connected
     // account, adding it here also points it at the site.
     const dns = await pointHostingDomainAtSite(token, hostname, target, { apex, addresses });
     // A root domain and its www host belong together by default, so the root
-    // forwards to www instead of one of them being left half-configured. The
-    // choice is explicit: skipping it keeps www free for another site.
-    const forwardWww = apex && input?.forwardWww !== false;
+    // forwards to www instead of one of them being left half-configured.
     const www = forwardWww
       ? await attachWwwHostname(db, token, project, organizationId, userId, hostname, target, addresses)
       : null;
@@ -1925,11 +2044,20 @@ hosting.post("/webhooks/github", async c => {
         const installations = (await db.getGithubInstallationRowsByInstallationId(installationId))
           .filter(installation => installation.active);
         for (const installation of installations) {
+          // A paused site does not publish, so a push never queues a build for it.
           const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
+            !project.paused_at &&
             project.github_repository_id === String(repository.id) &&
             (project.production_branch === ref || project.preview_deployments_enabled),
           );
           for (const project of projects) {
+            try {
+              await assertBuildAllowance(db, c.env, project.user_id);
+            } catch {
+              // Over the hosting plan's monthly build allowance: the push is
+              // ignored instead of failing the whole delivery.
+              continue;
+            }
             const production = project.production_branch === ref;
             const deployment = await createDeploymentRow(db, project, {
               environment: production ? "production" : "preview",
@@ -1969,10 +2097,16 @@ hosting.post("/webhooks/github", async c => {
           .filter(installation => installation.active);
         for (const installation of installations) {
           const projects = (await db.getHostingProjects(installation.organization_id)).filter(project =>
+            !project.paused_at &&
             project.github_repository_id === String(repository.id) &&
             project.preview_deployments_enabled,
           );
           for (const project of projects) {
+            try {
+              await assertBuildAllowance(db, c.env, project.user_id);
+            } catch {
+              continue;
+            }
             const deployment = await createDeploymentRow(db, project, {
               environment: "preview",
               trigger: "pull_request",

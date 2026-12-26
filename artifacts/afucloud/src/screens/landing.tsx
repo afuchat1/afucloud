@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { customFetch } from '@workspace/api-client-react';
 import { Link } from '@/lib/navigation';
 import { Image, Database, Globe2, Code2, ArrowRight, Check, Sparkles, Stethoscope, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -37,15 +40,29 @@ const products = [
   },
 ];
 
-const plans = [
+type PricingPlan = {
+  key: 'free' | 'pro' | 'business';
+  name: string;
+  price: string;
+  period: string;
+  trial: string | null;
+  // Cloud plans cover API projects, storage, containers, keys and AfuChat
+  // premium. Hosting is sold separately, on the hosting plans below.
+  features: string[];
+  cta: string;
+  highlight?: boolean;
+};
+
+// AfuCloud cloud plans, plus AfuChat premium. Prices and the 7-day trial match
+// the card plans sold in checkout.
+const plans: PricingPlan[] = [
   {
     key: 'free',
     name: 'Free',
     price: '$0',
     period: 'forever',
     trial: null,
-    description: 'For trying AfuCloud and small projects.',
-    features: ['2 projects', '2 GB storage', '2 storage containers', '3 API keys', '10 MB max file size'],
+    features: ['2 API projects', '2 GB storage', '3 API keys'],
     cta: 'Get started',
   },
   {
@@ -54,9 +71,9 @@ const plans = [
     price: '$12',
     period: '/month',
     trial: '7-day free trial',
-    description: 'For individual developers running production projects.',
-    features: ['10 projects', '100 GB storage', '25 storage containers', '50 API keys', '100 MB max file size', 'AfuChat Pro premium included'],
-    cta: 'Start free trial',
+    features: ['10 API projects', '100 GB storage', '25 storage containers', '50 API keys', 'AfuChat Gold premium included'],
+    cta: 'Choose Pro',
+    highlight: true,
   },
   {
     key: 'business',
@@ -64,10 +81,66 @@ const plans = [
     price: '$39',
     period: '/month',
     trial: '7-day free trial',
-    description: 'For teams managing multiple production projects.',
-    features: ['50 projects', '500 GB storage', '100 storage containers', '250 API keys', '250 MB max file size', 'AfuChat Platinum premium included'],
-    cta: 'Start free trial',
+    features: ['50 API projects', '500 GB storage', '100 storage containers', '250 API keys', 'AfuChat Platinum premium included'],
+    cta: 'Choose Business',
+  },
+];
+
+// AfuCloud Hosting is its own product with its own monthly plans. Prices and
+// limits are the Cloud Hosting docs' plans, and the platform enforces exactly
+// these numbers (sites kept active, custom domains, builds per month).
+type HostingPricingPlan = {
+  key: 'starter' | 'business' | 'agency';
+  name: string;
+  price: string;
+  description: string;
+  features: string[];
+  highlight?: boolean;
+};
+
+const hostingPlans: HostingPricingPlan[] = [
+  {
+    key: 'starter',
+    name: 'Starter',
+    price: '$3',
+    description: 'Developers and small businesses hosting a few websites.',
+    features: [
+      '3 projects',
+      '2 GB storage',
+      'Up to 3 custom domains',
+      'Up to 300 builds per month',
+      'GitHub integration, previews and SSL/HTTPS',
+      'Environment variables and deployment history',
+    ],
+  },
+  {
+    key: 'business',
+    name: 'Business',
+    price: '$8',
+    description: 'Growing businesses managing several projects.',
+    features: [
+      '10 projects',
+      '10 GB storage',
+      'Up to 10 custom domains',
+      'Up to 1,000 builds per month',
+      'Deployment history and rollback',
+      'Analytics and priority support',
+    ],
     highlight: true,
+  },
+  {
+    key: 'agency',
+    name: 'Agency',
+    price: '$20',
+    description: 'Agencies and teams managing sites for multiple clients.',
+    features: [
+      '30 projects',
+      '30 GB storage',
+      'Up to 30 custom domains',
+      'Up to 3,000 builds per month',
+      'Deployment history and rollback',
+      'Client project management and priority support',
+    ],
   },
 ];
 
@@ -75,6 +148,44 @@ export default function LandingPage() {
   const session = useDashboardSessionVisibility();
   const isSignedIn = session === 'authenticated';
   const canShowAccountActions = isSignedIn || session === 'unauthenticated';
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  // Paid plans start the card checkout straight from the pricing cards.
+  const checkoutMutation = useMutation({
+    mutationFn: (planKey: Exclude<PricingPlan['key'], 'free'>) =>
+      customFetch<{ purchaseUrl: string }>('/api/v1/billing/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ planKey }),
+      }),
+    onSuccess: ({ purchaseUrl }) => {
+      window.location.assign(purchaseUrl);
+    },
+    onError: (error: Error) => {
+      setCheckoutError(error.message);
+    },
+  });
+  const startCheckout = (planKey: PricingPlan['key']) => {
+    if (planKey === 'free') return;
+    setCheckoutError(null);
+    checkoutMutation.mutate(planKey);
+  };
+  // Hosting is bought on its own product, so it has its own checkout.
+  const hostingCheckoutMutation = useMutation({
+    mutationFn: (planKey: HostingPricingPlan['key']) =>
+      customFetch<{ purchaseUrl: string }>('/api/v1/billing/hosting/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ planKey }),
+      }),
+    onSuccess: ({ purchaseUrl }) => {
+      window.location.assign(purchaseUrl);
+    },
+    onError: (error: Error) => {
+      setCheckoutError(error.message);
+    },
+  });
+  const startHostingCheckout = (planKey: HostingPricingPlan['key']) => {
+    setCheckoutError(null);
+    hostingCheckoutMutation.mutate(planKey);
+  };
 
   return (
     <div className="min-h-screen bg-background text-foreground font-sans">
@@ -143,7 +254,7 @@ export default function LandingPage() {
             </Button>
           </Link>
         </div>
-        <p className="mt-6 text-xs text-muted-foreground">Free plan available · 2 projects and 2 storage containers</p>
+        <p className="mt-6 text-xs text-muted-foreground">Free plan available · 1 hosted project and 250 MB storage</p>
       </section>
 
       {/* Feature grid */}
@@ -229,9 +340,15 @@ export default function LandingPage() {
       <section id="pricing" className="max-w-6xl mx-auto px-6 py-20">
         <div className="text-center mb-14">
           <h2 className="text-3xl font-bold tracking-tight mb-3">Simple, transparent pricing</h2>
-          <p className="text-muted-foreground">Start free. Upgrade whenever you need more resources.</p>
+          <p className="text-muted-foreground">
+            Two products, sold separately: AfuCloud cloud plans for API projects and storage, and AfuCloud Hosting for
+            the websites you publish.
+          </p>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto">
+        <p className="mx-auto mb-4 max-w-5xl text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          AfuCloud cloud
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 max-w-5xl mx-auto">
           {plans.map((plan) => (
             <div
               key={plan.name}
@@ -263,17 +380,139 @@ export default function LandingPage() {
                 ))}
               </ul>
               {canShowAccountActions && (
-                <Link href={isSignedIn ? (plan.key === 'free' ? '/dashboard' : '/settings') : '/register'}>
-                  <Button className="w-full" variant={plan.highlight ? 'default' : 'outline'} size="sm">
-                    {isSignedIn && plan.key === 'free' ? 'Open dashboard' : plan.cta}
+                plan.key === 'free' ? (
+                  <Link href={isSignedIn ? '/dashboard' : '/register'}>
+                    <Button className="w-full" variant="outline" size="sm">
+                      {isSignedIn ? 'Open dashboard' : plan.cta}
+                    </Button>
+                  </Link>
+                ) : isSignedIn ? (
+                  <Button
+                    className="w-full"
+                    variant={plan.highlight ? 'default' : 'outline'}
+                    size="sm"
+                    disabled={checkoutMutation.isPending}
+                    onClick={() => startCheckout(plan.key)}
+                  >
+                    {checkoutMutation.isPending && checkoutMutation.variables === plan.key
+                      ? 'Opening checkout…'
+                      : plan.cta}
                   </Button>
-                </Link>
+                ) : (
+                  <Link href={`/register?plan=${plan.key}`}>
+                    <Button className="w-full" variant={plan.highlight ? 'default' : 'outline'} size="sm">
+                      {plan.cta}
+                    </Button>
+                  </Link>
+                )
               )}
             </div>
           ))}
         </div>
+        {/* AfuCloud Hosting, sold separately from the cloud plans */}
+        <div className="mt-16">
+          <div className="mx-auto mb-6 max-w-5xl">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">AfuCloud Hosting</p>
+            <h3 className="mt-1 text-xl font-bold tracking-tight">Website hosting, bought on its own</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Connect a GitHub repository and AfuCloud builds and serves your frontend. Every limit below is the limit
+              your account actually gets.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto">
+            <div className="rounded-xl border border-border bg-card p-6 space-y-5">
+              <div>
+                <p className="text-sm font-medium text-muted-foreground">Free</p>
+                <p className="text-3xl font-bold tracking-tight mt-1">
+                  $0
+                  <span className="ml-1 text-sm font-normal text-muted-foreground">forever</span>
+                </p>
+              </div>
+              <ul className="space-y-2 text-sm text-muted-foreground">
+                {[
+                  '1 project',
+                  '250 MB storage',
+                  '1 custom domain',
+                  'Up to 100 builds per month',
+                  'An AfuCloud subdomain',
+                  'Community support',
+                ].map((feature) => (
+                  <li key={feature} className="flex items-center gap-2">
+                    <Check className="h-3.5 w-3.5 text-primary shrink-0" />
+                    {feature}
+                  </li>
+                ))}
+              </ul>
+              {canShowAccountActions && (
+                <Link href={isSignedIn ? '/hosting' : '/register'}>
+                  <Button className="w-full" variant="outline" size="sm">
+                    {isSignedIn ? 'Open hosting' : 'Start free'}
+                  </Button>
+                </Link>
+              )}
+            </div>
+            {hostingPlans.map((plan) => (
+              <div
+                key={plan.key}
+                className={`rounded-xl border p-6 space-y-5 ${
+                  plan.highlight
+                    ? 'border-primary bg-primary/5 ring-1 ring-primary/20'
+                    : 'border-border bg-card'
+                }`}
+              >
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">{plan.name}</p>
+                  <p className="text-3xl font-bold tracking-tight mt-1">
+                    {plan.price}
+                    <span className="ml-1 text-sm font-normal text-muted-foreground">/month</span>
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">{plan.description}</p>
+                </div>
+                <ul className="space-y-2 text-sm text-muted-foreground">
+                  {plan.features.map((feature) => (
+                    <li key={feature} className="flex items-center gap-2">
+                      <Check className="h-3.5 w-3.5 text-primary shrink-0" />
+                      {feature}
+                    </li>
+                  ))}
+                </ul>
+                {canShowAccountActions && (
+                  isSignedIn ? (
+                    <Button
+                      className="w-full"
+                      variant={plan.highlight ? 'default' : 'outline'}
+                      size="sm"
+                      disabled={hostingCheckoutMutation.isPending}
+                      onClick={() => startHostingCheckout(plan.key)}
+                    >
+                      {hostingCheckoutMutation.isPending && hostingCheckoutMutation.variables === plan.key
+                        ? 'Opening checkout…'
+                        : `Choose ${plan.name}`}
+                    </Button>
+                  ) : (
+                    <Link href="/register">
+                      <Button className="w-full" variant={plan.highlight ? 'default' : 'outline'} size="sm">
+                        Choose {plan.name}
+                      </Button>
+                    </Link>
+                  )
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+        {checkoutError && (
+          <p role="alert" className="mx-auto mt-5 max-w-2xl rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-center text-xs text-destructive">
+            Could not start checkout: {checkoutError}
+          </p>
+        )}
         <p className="mx-auto mt-5 max-w-2xl text-center text-xs leading-5 text-muted-foreground">
-          Prices are in US dollars, billed monthly through Whop. Every paid AfuCloud plan also unlocks AfuChat premium: Pro includes AfuChat Pro, Business includes AfuChat Platinum.
+          Cloud plans and hosting plans are billed separately, so you only pay for the product you need. Prices are in
+          US dollars, billed monthly.
+        </p>
+        <p className="mx-auto mt-1.5 flex max-w-2xl flex-wrap items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">Payment method:</span>
+          card payment (Visa, Mastercard, American Express) through our secure checkout.
         </p>
       </section>
 
