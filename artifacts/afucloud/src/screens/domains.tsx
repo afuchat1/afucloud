@@ -4,7 +4,8 @@ import {
   Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
 } from 'lucide-react';
 import { CloudflareResultToast } from '@/components/cloudflare-result';
-import { DomainCartButton, DomainCartDrawer } from '@/components/domain-cart-drawer';
+import { DomainCartButton } from '@/components/domain-cart-drawer';
+import { useDomainCart } from '@/components/domain-cart-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,10 +18,10 @@ import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session'
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import { DomainTermSelect } from '@/components/domain-term-select';
 import {
-  cartTermTotal, emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
+  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, missingRegistrantFields,
   rememberCountryCode, rememberedCountryCode,
-  saveCartItems, saveCartRegistrant, withoutCartDomains,
-  type CartItem, type CartRegistrant,
+  saveCartRegistrant, withoutCartDomains,
+  type CartRegistrant,
 } from '@/lib/domain-cart';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
 import { Link } from '@/lib/navigation';
@@ -104,17 +105,18 @@ export default function DomainsPage() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // The cart is restored from the last visit so an unfinished purchase can be
-  // picked up again.
-  const [cart, setCart] = useState<CartItem[]>(() => loadCartItems());
-  const [cartOpen, setCartOpen] = useState(false);
+  // The cart is shared with the sidebar and survives a refresh: it is restored
+  // from the last visit and only changes when the person edits it.
+  const {
+    items: cart, setItems: setCart, total: cartTotal, years, setYears,
+    open: cartOpen, setOpen: setCartOpen, checkoutRequest,
+  } = useDomainCart();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [discarding, setDiscarding] = useState(false);
-  const [years, setYears] = useState(1);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -210,10 +212,6 @@ export default function DomainsPage() {
     setCartOpen(true);
   };
 
-  const removeFromCart = (domainName: string) => {
-    setCart(current => current.filter(item => item.domainName !== domainName));
-  };
-
   const orders = ordersQuery.data ?? [];
   // Unpaid checkouts are reservations, so they get their own list with a payment
   // link instead of being buried among completed orders.
@@ -255,11 +253,14 @@ export default function DomainsPage() {
     }
   };
 
+  // "Continue to checkout" in the shared cart asks this page to open its form.
   useEffect(() => {
-    saveCartItems(cart);
-  }, [cart]);
+    if (checkoutRequest === 0) return;
+    setCheckoutError('');
+    setAcceptedTerms(false);
+    setCheckoutOpen(true);
+  }, [checkoutRequest]);
 
-  const cartTotal = cartTermTotal(cart, years);
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
@@ -497,26 +498,6 @@ export default function DomainsPage() {
           );
         })}
       </section>
-
-      <DomainCartDrawer
-        open={cartOpen}
-        onOpenChange={setCartOpen}
-        items={cart}
-        total={cartTotal}
-        years={years}
-        onYearsChange={setYears}
-        onRemove={removeFromCart}
-        onEmpty={() => {
-          setCart([]);
-          setCartOpen(false);
-        }}
-        onCheckout={() => {
-          setCartOpen(false);
-          setCheckoutError('');
-          setAcceptedTerms(false);
-          setCheckoutOpen(true);
-        }}
-      />
 
       <DomainCartButton count={cart.length} total={cartTotal} onOpen={() => setCartOpen(true)} />
 

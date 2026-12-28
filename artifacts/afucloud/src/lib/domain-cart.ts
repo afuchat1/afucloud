@@ -138,7 +138,7 @@ export function paymentDeadline(createdAt: string): string | null {
   return new Date(created + PAYMENT_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
 }
 
-const CART_ITEMS_KEY = 'afucloud:domain-cart:items';
+export const CART_ITEMS_KEY = 'afucloud:domain-cart:items';
 
 function isCartItem(value: unknown): value is CartItem {
   if (!value || typeof value !== 'object') return false;

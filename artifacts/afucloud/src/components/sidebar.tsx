@@ -5,6 +5,8 @@ import { clearAuthTokens, dashboardSessionRequest, prepareDashboardCsrf, type Da
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
+import { useDomainCart } from '@/components/domain-cart-context';
+import { formatMoney } from '@/lib/domain-cart';
 import { SidebarSearch, SidebarSearchResults } from '@/components/sidebar-search';
 import { ThemeToggle } from '@/components/theme-toggle';
 import {
@@ -20,6 +22,7 @@ import {
   Map,
   Rocket,
   Settings,
+  ShoppingCart,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -82,6 +85,7 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
   const [location, setLocation] = useLocation();
   const [searchQuery, setSearchQuery] = useState('');
   const searching = searchQuery.trim().length > 0;
+  const cart = useDomainCart();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -194,6 +198,31 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
           </div>
         )}
       </nav>
+
+      {/* Active cart — stays reachable from every page until it is emptied */}
+      {cart.count > 0 && (
+        <div className="shrink-0 px-2 pb-1">
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              cart.setOpen(true);
+            }}
+            data-testid="button-sidebar-domain-cart"
+            aria-label={`Open cart, ${cart.count} domain${cart.count === 1 ? '' : 's'}, ${formatMoney(cart.total, 'USD')}`}
+            className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+          >
+            <ShoppingCart className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+            <span className="truncate">Domain cart</span>
+            <span className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1.5 text-[11px] font-semibold text-primary">
+              {cart.count}
+            </span>
+            <span className="shrink-0 text-[11px] text-sidebar-foreground/70">
+              {formatMoney(cart.total, 'USD')}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Account footer */}
       <div className="shrink-0 border-t border-sidebar-border p-2">
