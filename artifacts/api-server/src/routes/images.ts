@@ -55,6 +55,16 @@ function quotaErrorBody(check: Extract<UploadQuotaCheck, { allowed: false }>) {
   };
 }
 
+/**
+ * A paused project accepts nothing new. Its images are not served and its API
+ * keys answer 402, so an upload into it is refused too, until the owner
+ * unpauses it from the dashboard.
+ */
+const PAUSED_UPLOAD = {
+  error: "This project is paused, so it accepts no uploads. Unpause it from the dashboard to upload again.",
+  paused: true,
+};
+
 /** A project belongs to the organization, so the organization is what scopes the check. */
 async function assertProjectOwner(
   projectId: string,
@@ -68,6 +78,45 @@ async function assertProjectOwner(
     .limit(1);
   if (!p) {
     res.status(404).json({ error: "Project not found" });
+    return false;
+  }
+  return true;
+}
+
+/** Uploads are refused while the project is paused: nothing new enters it. */
+async function assertProjectAcceptsUploads(
+  projectId: string,
+  organizationId: string,
+  res: Parameters<Parameters<typeof router.get>[1]>[1],
+  pending?: { imageId?: unknown; key?: unknown },
+): Promise<boolean> {
+  const [p] = await db
+    .select({ pausedAt: projectsTable.pausedAt })
+    .from(projectsTable)
+    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.organizationId, organizationId)))
+    .limit(1);
+  if (!p) {
+    res.status(404).json({ error: "Project not found" });
+    return false;
+  }
+  if (p.pausedAt) {
+    // The browser may already have PUT the bytes after /upload-url created the
+    // row, so the refusal drops that pending upload instead of leaving orphaned
+    // storage and a stale gallery entry behind.
+    const imageId = typeof pending?.imageId === "string" ? pending.imageId : null;
+    const key = typeof pending?.key === "string" ? pending.key : null;
+    if (imageId && key) {
+      const [row] = await db
+        .select({ id: imagesTable.id, storageKey: imagesTable.storageKey })
+        .from(imagesTable)
+        .where(and(eq(imagesTable.id, imageId), eq(imagesTable.projectId, projectId)))
+        .limit(1);
+      if (row && row.storageKey === key) {
+        await db.delete(imagesTable).where(eq(imagesTable.id, row.id));
+        deleteObject(row.storageKey).catch(() => {});
+      }
+    }
+    res.status(409).json(PAUSED_UPLOAD);
     return false;
   }
   return true;
@@ -197,7 +246,7 @@ router.delete("/v1/projects/:projectId/images/:id/permanent", requireAuth, async
 // ─── Get pre-signed upload URL ────────────────────────────────────────────────
 router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
+  if (!await assertProjectAcceptsUploads(projectId, req.organizationId!, res)) return;
   const { filename, contentType, name, size } = req.body ?? {};
   if (!filename || !contentType) { res.status(400).json({ error: "filename and contentType are required" }); return; }
   let quotaCheck: UploadQuotaCheck;
@@ -222,7 +271,7 @@ router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req
 // ─── Confirm upload ───────────────────────────────────────────────────────────
 router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
+  if (!await assertProjectAcceptsUploads(projectId, req.organizationId!, res, req.body ?? {})) return;
   const { imageId, key, width, height, size, tags, album, originalName, name, contentType, takenAt, origin } = req.body ?? {};
   if (!imageId || !key) { res.status(400).json({ error: "imageId and key are required" }); return; }
   if (size != null && Number(size) <= 0) { res.status(400).json({ error: "Empty file — the image could not be read" }); return; }

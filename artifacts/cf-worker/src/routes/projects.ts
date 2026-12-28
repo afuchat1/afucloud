@@ -11,6 +11,7 @@ import {
 import { dispatchWebhook } from "./webhooks";
 import { BillingError } from "../lib/billing";
 import { enforceProjectPauses, projectAccess } from "../lib/project-access";
+import { setProjectPauseMarker } from "../lib/project-pause-marker";
 import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 
 const projects = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -121,6 +122,8 @@ projects.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
   const existing = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!existing) return c.json({ error: "Project not found" }, 404);
   await db.deleteProject(c.req.param("id"));
+  // The images are gone with the project, so its CDN pause marker must go too.
+  await setProjectPauseMarker(c.env, existing.id, false);
   await db.logActivity({ user_id: c.get("userId"), action: "delete", resource: "project", resource_id: c.req.param("id") });
   return c.json({ message: "Project deleted" });
 });
@@ -135,6 +138,9 @@ projects.post("/:id/pause", requireAuth, requireAccountAuth, async (c) => {
     paused_at: new Date().toISOString(),
     pause_reason: "manual",
   });
+  // A paused project stops serving everywhere: the API refuses its keys and the
+  // CDN refuses its images until it is resumed.
+  await setProjectPauseMarker(c.env, existing.id, true);
   await db.logActivity({ user_id: c.get("userId"), project_id: existing.id, action: "pause", resource: "project", resource_id: existing.id });
   return c.json(await withStats(db, updated));
 });
@@ -153,6 +159,7 @@ projects.post("/:id/resume", requireAuth, requireAccountAuth, async (c) => {
     return c.json({ error: blocker, upgradeRequired: true, limit: access.gate.limit }, 402);
   }
   const updated = await db.updateProject(c.req.param("id"), { paused_at: null, pause_reason: null });
+  await setProjectPauseMarker(c.env, existing.id, false);
   await db.logActivity({ user_id: c.get("userId"), project_id: existing.id, action: "resume", resource: "project", resource_id: existing.id });
   return c.json(await withStats(db, updated));
 });

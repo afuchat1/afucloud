@@ -17,7 +17,8 @@ import { HostingBuildsTab } from '@/components/hosting-builds-tab';
 import { HostingPreviewTab } from '@/components/hosting-preview-tab';
 import { HostingDomainsTab } from '@/components/hosting-domains-tab';
 import { HostingSettingsTab } from '@/components/hosting-settings-tab';
-import { AlertCircle, Check, Clock, Copy, ExternalLink, Loader2, Trash2 } from 'lucide-react';
+import { AlertCircle, Check, Clock, Copy, ExternalLink, Loader2, Play, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 
 export { statusStyles };
 
@@ -62,6 +63,8 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   onDeploy: (projectId: string) => void;
   deploying: boolean;
+  onResume?: (projectId: string) => void;
+  resuming?: boolean;
   onDelete?: () => void;
 };
 
@@ -90,7 +93,17 @@ function MetaRow({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-export function HostingProjectPanel({ project, open, initialTab, onOpenChange, onDeploy, deploying, onDelete }: Props) {
+export function HostingProjectPanel({
+  project,
+  open,
+  initialTab,
+  onOpenChange,
+  onDeploy,
+  deploying,
+  onResume,
+  resuming,
+  onDelete,
+}: Props) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState('builds');
@@ -227,7 +240,7 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                 className="flex flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 text-[12px] font-medium text-foreground sm:px-6"
               >
                 <span>
-                  This site is paused, so it will not build or deploy until you resume it from the hosting list.
+                  This site is paused, so it is not serving: its address answers with a paused page until you resume it.
                 </span>
                 {(project.pauseReason === 'plan_limit' || project.pauseReason === 'plan_expired') && (
                   <a
@@ -236,6 +249,19 @@ export function HostingProjectPanel({ project, open, initialTab, onOpenChange, o
                   >
                     View plans
                   </a>
+                )}
+                {onResume && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 gap-1.5 px-2.5 text-[11px]"
+                    onClick={() => onResume(project.id)}
+                    disabled={resuming}
+                    data-testid="button-panel-resume-site"
+                  >
+                    {resuming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                    {resuming ? 'Resuming…' : 'Resume site'}
+                  </Button>
                 )}
               </div>
             )}

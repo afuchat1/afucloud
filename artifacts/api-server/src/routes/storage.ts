@@ -5,6 +5,8 @@
  * single `:key` parameter.
  */
 import express, { Router, type IRouter } from "express";
+import { eq } from "drizzle-orm";
+import { db, projectsTable } from "@workspace/db";
 import {
   generateSignedGetUrl,
   generateSignedDownloadUrl,
@@ -42,6 +44,16 @@ router.put(
   },
 );
 
+/**
+ * Image keys are `{userId}/{projectId}/{imageId}.{ext}`; container objects live
+ * under `containers/…` and are not part of a project.
+ */
+function imageProjectIdFromKey(key: string): string | null {
+  const segments = key.split("/");
+  if (segments.length < 3 || segments[0] === "containers") return null;
+  return segments[1] || null;
+}
+
 router.get("/v1/storage/:key", async (req, res): Promise<void> => {
   const rawKey = req.params.key as string;
   if (!rawKey) {
@@ -51,6 +63,21 @@ router.get("/v1/storage/:key", async (req, res): Promise<void> => {
 
   // The key was encoded with encodeURIComponent; Express auto-decodes params.
   const key = rawKey;
+
+  // A paused project serves nothing, and this redirect would otherwise hand out
+  // a signed URL that skips the CDN's own pause check.
+  const projectId = imageProjectIdFromKey(key);
+  if (projectId) {
+    const [project] = await db.select({ pausedAt: projectsTable.pausedAt }).from(projectsTable)
+      .where(eq(projectsTable.id, projectId)).limit(1);
+    if (project?.pausedAt) {
+      res.status(402).json({
+        error: "This project is paused, so its images are not served. Resume it from the dashboard.",
+        projectPaused: true,
+      });
+      return;
+    }
+  }
 
   try {
     if (!hasCredentials()) {

@@ -10,6 +10,7 @@ import {
   type AuthRequest,
 } from "../middlewares/requireAuth";
 import { enforceProjectPauses, projectAccess } from "../lib/project-access";
+import { setProjectPauseMarker } from "../lib/project-pause-marker";
 import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 
 const router: IRouter = Router();
@@ -110,6 +111,8 @@ router.delete("/v1/projects/:id", requireAuth, requireAccountAuth, async (req: A
     .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).limit(1);
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
   await db.delete(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId)));
+  // The images are gone with the project, so its CDN pause marker must go too.
+  await setProjectPauseMarker(id, false);
   res.json({ message: "Project deleted" });
 });
 
@@ -123,6 +126,9 @@ router.post("/v1/projects/:id/pause", requireAuth, requireAccountAuth, async (re
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
   await db.update(projectsTable).set({ pausedAt: new Date(), pauseReason: "manual" })
     .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId)));
+  // A paused project stops serving everywhere: the API refuses its keys and the
+  // CDN refuses its images until it is resumed.
+  await setProjectPauseMarker(id, true);
   res.json(await getProjectWithStats(id, organizationId));
 });
 
@@ -145,6 +151,7 @@ router.post("/v1/projects/:id/resume", requireAuth, requireAccountAuth, async (r
   }
   await db.update(projectsTable).set({ pausedAt: null, pauseReason: null })
     .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId)));
+  await setProjectPauseMarker(id, false);
   res.json(await getProjectWithStats(id, organizationId));
 });
 

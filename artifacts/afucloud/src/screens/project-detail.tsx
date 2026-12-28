@@ -8,6 +8,8 @@ import {
   useListImages,
   useToggleImageFavorite,
   getListImagesQueryKey,
+  getGetProjectQueryKey,
+  getListProjectsQueryKey,
   getGetProjectStatsQueryKey,
 } from '@workspace/api-client-react';
 import { Button } from '@/components/ui/button';
@@ -24,7 +26,9 @@ import {
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
   CloudUpload, X, CheckCircle2, AlertCircle, RotateCcw,
   RefreshCw, Check, Tag, FolderOpen, Layers,
+  Loader2, PauseCircle, Play,
 } from 'lucide-react';
+import { projectPauseLabel } from '@/lib/pause';
 import type { Image } from '@workspace/api-client-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -188,6 +192,45 @@ export default function ProjectDetailPage() {
 
   const toggleFavoriteMutation = useToggleImageFavorite();
 
+  // ── Paused project ────────────────────────────────────────────────────────
+  const [resuming, setResuming] = useState(false);
+
+  // A paused project serves nothing: its images are refused by the CDN and its
+  // API keys answer 402, so the page says so and resumes it from here.
+  async function handleResumeProject() {
+    setResuming(true);
+    try {
+      const res = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/resume`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getGetProjectQueryKey(projectId) }),
+        queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() }),
+      ]);
+      toast({ title: 'Project awake', description: 'It is serving its images and answering its API again.' });
+    } catch (error) {
+      toast({
+        title: 'Could not wake the project up',
+        description: (error as Error).message,
+        variant: 'destructive',
+      });
+    } finally {
+      setResuming(false);
+    }
+  }
+
+  // A paused project accepts nothing new: clicking upload, dropping a file or
+  // pasting one says so and points at the unpause action instead.
+  const showPausedNotice = useCallback(() => {
+    toast({
+      title: 'This project is paused',
+      description: 'Nothing can be uploaded while it is paused. Unpause it above to upload again.',
+    });
+  }, [toast]);
+
   // ── Derived ───────────────────────────────────────────────────────────────
   const allImages = imagesData?.images ?? [];
 
@@ -204,6 +247,7 @@ export default function ProjectDetailPage() {
   }, [allImages, albumFilter]);
 
   const trashImages = trashData?.images ?? [];
+  const projectPaused = Boolean(project?.pausedAt);
   const pendingUploads = uploadQueue.filter(it => it.status !== 'done').length;
   const storageUsed = billing?.usage.storageBytes ?? stats?.storageUsed ?? 0;
   const storageLimit = billing?.limits.storageBytes ?? 0;
@@ -281,6 +325,10 @@ export default function ProjectDetailPage() {
   }, [projectId, queryClient, updateQueueItem]);
 
   const addFiles = useCallback(async (files: File[] | FileList) => {
+    if (projectPaused) {
+      showPausedNotice();
+      return;
+    }
     if (storageFull) {
       toast({
         title: 'Storage full',
@@ -320,9 +368,15 @@ export default function ProjectDetailPage() {
       });
     }
     newItems.filter(item => !item.broken).forEach(item => uploadFile(item));
-  }, [uploadFile, toast, storageFull]);
+  }, [uploadFile, toast, storageFull, projectPaused, showPausedNotice]);
 
-  const retryUpload = useCallback((item: UploadItem) => { if (!item.broken) uploadFile(item); }, [uploadFile]);
+  const retryUpload = useCallback((item: UploadItem) => {
+    if (projectPaused) {
+      showPausedNotice();
+      return;
+    }
+    if (!item.broken) uploadFile(item);
+  }, [uploadFile, projectPaused, showPausedNotice]);
   const dismissDoneItems = () => setUploadQueue(prev => prev.filter(it => it.status !== 'done'));
 
   // ── Clipboard paste ───────────────────────────────────────────────────────
@@ -549,6 +603,39 @@ export default function ProjectDetailPage() {
         Projects
       </Link>
 
+      {project.pausedAt && (
+        <div
+          data-testid="banner-project-paused"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2">
+            <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-foreground" data-testid="text-project-paused-title">
+                {resuming
+                  ? 'Waking this project up…'
+                  : `This project is paused — ${projectPauseLabel(project.pauseReason)}`}
+              </p>
+              <p className="text-sm text-muted-foreground" data-testid="text-project-paused-detail">
+                {resuming
+                  ? 'It was asleep, so it is starting again. Its images and API requests come back in a moment.'
+                  : 'While it is paused its images are not served from the CDN, its API keys answer 402 and it accepts no uploads. Unpause it to use it again.'}
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0 gap-2"
+            onClick={handleResumeProject}
+            disabled={resuming}
+            data-testid="button-resume-project"
+          >
+            {resuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+            {resuming ? 'Waking up…' : 'Unpause project'}
+          </Button>
+        </div>
+      )}
+
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-2">
           <h1 className="break-words text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">{project.name}</h1>
@@ -659,9 +746,15 @@ export default function ProjectDetailPage() {
                 <Layers className="h-4 w-4" />
               </Button>
               <Button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={storageFull}
-                title={storageFull ? 'Storage full — delete files or upgrade your plan' : undefined}
+                onClick={() => (projectPaused ? showPausedNotice() : fileInputRef.current?.click())}
+                disabled={storageFull && !projectPaused}
+                title={
+                  projectPaused
+                    ? 'Paused — unpause this project to upload'
+                    : storageFull
+                      ? 'Storage full — delete files or upgrade your plan'
+                      : undefined
+                }
                 className="h-10 shrink-0 gap-2 px-4"
               >
                 <Upload className="h-4 w-4" />
@@ -767,8 +860,17 @@ export default function ProjectDetailPage() {
           >
             {isDragOver && (
               <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl bg-background/85">
-                <CloudUpload className="mb-2 h-8 w-8 text-primary" strokeWidth={1.5} />
-                <p className="text-sm font-semibold text-primary">Drop to upload</p>
+                {projectPaused ? (
+                  <>
+                    <PauseCircle className="mb-2 h-8 w-8 text-amber-600" strokeWidth={1.5} />
+                    <p className="text-sm font-semibold text-foreground">Paused — unpause to upload</p>
+                  </>
+                ) : (
+                  <>
+                    <CloudUpload className="mb-2 h-8 w-8 text-primary" strokeWidth={1.5} />
+                    <p className="text-sm font-semibold text-primary">Drop to upload</p>
+                  </>
+                )}
               </div>
             )}
 
@@ -840,10 +942,15 @@ export default function ProjectDetailPage() {
                   <ImageIcon className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
                 </div>
                 <p className="text-base font-semibold text-foreground">No images yet</p>
-                <p className="mt-1 text-sm text-muted-foreground">Upload images to start this gallery.</p>
-                <Button className="mt-5 gap-2" onClick={() => fileInputRef.current?.click()}>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {projectPaused ? 'Unpause this project to upload images.' : 'Upload images to start this gallery.'}
+                </p>
+                <Button
+                  className="mt-5 gap-2"
+                  onClick={() => (projectPaused ? showPausedNotice() : fileInputRef.current?.click())}
+                >
                   <Upload className="h-4 w-4" />
-                  Upload images
+                  {projectPaused ? 'Unpause to upload' : 'Upload images'}
                 </Button>
               </div>
             )}

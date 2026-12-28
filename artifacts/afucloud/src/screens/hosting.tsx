@@ -291,8 +291,8 @@ export default function HostingPage() {
       toast({
         title: variables.pause ? 'Site paused' : 'Site resumed',
         description: variables.pause
-          ? 'The site keeps its data and stops deploying until you resume it.'
-          : 'The site can deploy again.',
+          ? 'The site stops serving: its address answers with a paused page until you resume it.'
+          : 'The site is serving again.',
       });
     },
     onError: (error: Error) => {
@@ -498,9 +498,9 @@ export default function HostingPage() {
                     ))}
                   </ul>
                   <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">
-                    Your hosting plan keeps a limited number of sites active. A paused site stops building and
-                    deploying until you resume it — pause another site to swap the active slot, or upgrade your
-                    hosting plan, paid by card.
+                    Your hosting plan keeps a limited number of sites active. A paused site stops serving — its
+                    address answers with a paused page until you resume it. Pause another site to swap the active
+                    slot, or upgrade your hosting plan, paid by card.
                   </p>
                   <a
                     href="/#pricing"
@@ -552,6 +552,8 @@ export default function HostingPage() {
         }}
         onDeploy={(projectId) => deployMutation.mutate(projectId)}
         deploying={deployMutation.isPending}
+        onResume={(projectId) => pauseMutation.mutate({ projectId, pause: false })}
+        resuming={pauseMutation.isPending}
         onDelete={() => {
           if (activeProject) setDeleteTarget(activeProject);
         }}

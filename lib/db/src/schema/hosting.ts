@@ -76,6 +76,8 @@ export const hostingProjectsTable = afucloudSchema.table("hosting_projects", {
   /** Set when the plan no longer allows the site to keep deploying. */
   pausedAt: timestamp("paused_at", { withTimezone: true }),
   pauseReason: text("pause_reason"),
+  /** Set when the paused site's addresses were replaced by the paused page. */
+  servingPausedAt: timestamp("serving_paused_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({

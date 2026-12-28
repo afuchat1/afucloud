@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from '@/lib/navigation';
 import {
   getGetAnalyticsOverviewQueryKey,
@@ -9,13 +10,15 @@ import {
 } from '@workspace/api-client-react';
 import { PageHeader } from '@/components/page-header';
 import { StatCard } from '@/components/stat-card';
+import { CreateProjectDialog } from '@/components/create-project-dialog';
 import { formatBytes, formatNumber, formatDateTime } from '@/lib/utils';
 import { describeActivity } from '@/lib/activity';
 import { liveQueryOptions } from '@/lib/live-query';
-import { Database, HardDrive, Activity as ActivityIcon, Zap, ArrowRight, FolderOpen } from 'lucide-react';
+import { Database, HardDrive, Activity as ActivityIcon, Zap, ArrowRight, FolderOpen, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export default function DashboardPage() {
+  const [createOpen, setCreateOpen] = useState(false);
   const { data: overview, isLoading: overviewLoading } = useGetAnalyticsOverview({
     query: liveQueryOptions(getGetAnalyticsOverviewQueryKey()),
   });
@@ -119,7 +122,19 @@ export default function DashboardPage() {
             ) : (
               <div className="p-8 text-center">
                 <FolderOpen className="h-10 w-10 text-muted-foreground mx-auto mb-3" strokeWidth={1.5} />
-                <p className="text-sm text-muted-foreground">No projects yet</p>
+                <p className="text-sm font-medium text-card-foreground">No projects yet</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Create a project to start storing and serving images.
+                </p>
+                <Button
+                  className="mt-4 gap-1.5"
+                  size="sm"
+                  onClick={() => setCreateOpen(true)}
+                  data-testid="button-dashboard-create-project"
+                >
+                  <Plus className="h-4 w-4" />
+                  Create Project
+                </Button>
               </div>
             )}
           </div>
@@ -173,6 +188,8 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
   );
 }

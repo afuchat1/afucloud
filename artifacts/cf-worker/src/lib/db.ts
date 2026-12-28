@@ -786,15 +786,15 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows.length;
     },
-    async getBillingSubscription(userId: string) {
-      const r = await request(`/billing_subscriptions?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getBillingSubscription(organizationId: string) {
+      const r = await request(`/billing_subscriptions?organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       if (!r.ok) throw new Error(`Billing subscription lookup failed: HTTP ${r.status}`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
     async upsertBillingSubscription(data: Record<string, unknown>) {
       const r = await request(
-        "/billing_subscriptions?on_conflict=user_id",
+        "/billing_subscriptions?on_conflict=organization_id",
         "POST",
         data,
         { Prefer: "resolution=merge-duplicates,return=representation" },
@@ -1268,8 +1268,8 @@ export function createDbClient(env: Env) {
     },
     /** Every hosted site a person created, across the organizations they belong to. */
     async getHostingSitesForUser(userId: string) {
-      return fetchAllRows<{ id: string; user_id: string; organization_id: string; created_at: string | null; paused_at: string | null }>(
-        `/hosting_projects?select=id,user_id,organization_id,created_at,paused_at&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`,
+      return fetchAllRows<{ id: string; user_id: string; organization_id: string; created_at: string | null; paused_at: string | null; serving_paused_at: string | null }>(
+        `/hosting_projects?select=id,user_id,organization_id,created_at,paused_at,serving_paused_at&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`,
       );
     },
     async getHostingSitesForPlanSweep() {
