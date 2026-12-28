@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAccountAuth, requireAuth } from "../middleware/auth";
+import { hasOrganizationPermission, requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
 import {
   detachHostedSiteDomains,
@@ -302,12 +302,11 @@ function pausedSite(project: any) {
   };
 }
 
-/** Owners and admins change a tenant's hosting resources; members can read. */
-function canManageHosting(role: string | undefined): boolean {
-  return role === "owner" || role === "admin";
-}
-
-const manageDenied = { error: "Only organization owners and admins can change hosting settings." };
+/**
+ * Hosting changes need the organization's permission for that part of hosting;
+ * members can always read. `hasOrganizationPermission` holds owners exempt.
+ */
+const manageDenied = { error: "Your organization has not given you permission to change this hosting setting." };
 
 async function installationToken(
   db: DbClient,
@@ -638,7 +637,7 @@ function asGitHubRepository(value: GitHubRepository) {
 hosting.post("/github/install", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.github")) return c.json(manageDenied, 403);
   if (!await rateLimit(db, `hosting:github-install:${c.get("userId")}`, 10)) {
     return c.json({ error: "Too many GitHub connection attempts. Try again in a minute." }, 429);
   }
@@ -999,7 +998,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.projects")) return c.json(manageDenied, 403);
   if (!await rateLimit(db, `hosting:create:${userId}`, 10)) {
     return c.json({ error: "Too many hosting projects were created. Try again in a minute." }, 429);
   }
@@ -1227,7 +1226,7 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.projects")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
@@ -1323,7 +1322,7 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
 hosting.post("/projects/:projectId/pause", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.projects")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const updated = await db.updateHostingSitePause(project.id, project.user_id, {
@@ -1346,7 +1345,7 @@ hosting.post("/projects/:projectId/pause", requireAuth, requireAccountAuth, asyn
 hosting.post("/projects/:projectId/resume", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.projects")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const access = await hostingSiteAccess(db, c.env, project.user_id);
@@ -1371,7 +1370,7 @@ hosting.post("/projects/:projectId/resume", requireAuth, requireAccountAuth, asy
 hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.projects")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
@@ -1444,7 +1443,7 @@ hosting.post("/projects/:projectId/deployments", requireAuth, requireAccountAuth
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.deploy")) return c.json(manageDenied, 403);
   if (!await rateLimit(db, `hosting:deploy:${userId}`, 30)) {
     return c.json({ error: "Too many deployment requests. Try again in a minute." }, 429);
   }
@@ -1479,7 +1478,7 @@ hosting.post("/projects/:projectId/deployments", requireAuth, requireAccountAuth
 hosting.post("/projects/:projectId/deployments/:deploymentId/redeploy", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.deploy")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   if (project.paused_at) return c.json(pausedSite(project), 402);
@@ -1512,7 +1511,7 @@ hosting.post("/projects/:projectId/deployments/:deploymentId/rollback", requireA
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.deploy")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   if (project.paused_at) return c.json(pausedSite(project), 402);
@@ -1668,7 +1667,7 @@ hosting.put("/projects/:projectId/environment-variables", requireAuth, requireAc
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.environment")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
@@ -1734,7 +1733,7 @@ hosting.delete("/projects/:projectId/environment-variables/:variableId", require
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.environment")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   try {
@@ -1795,7 +1794,7 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
   const db = createDbClient(c.env);
   const userId = c.get("userId");
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.domains")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const input = asRecord(await c.req.json().catch(() => ({})));
@@ -1862,7 +1861,7 @@ hosting.post("/projects/:projectId/domains", requireAuth, requireAccountAuth, as
 hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.domains")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const domain = await db.getHostingDomain(c.req.param("domainId"), organizationId);
@@ -1894,7 +1893,7 @@ hosting.post("/projects/:projectId/domains/:domainId/verify", requireAuth, requi
 hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAccountAuth, async c => {
   const db = createDbClient(c.env);
   const organizationId = c.get("organizationId")!;
-  if (!canManageHosting(c.get("organizationRole"))) return c.json(manageDenied, 403);
+  if (!hasOrganizationPermission(c, "hosting.domains")) return c.json(manageDenied, 403);
   const project = await ownedProject(db, c.req.param("projectId"), organizationId);
   if (!project) return c.json({ error: "Hosting project not found." }, 404);
   const domain = await db.getHostingDomain(c.req.param("domainId"), organizationId);

@@ -1,15 +1,17 @@
 import { Router, type IRouter, type Response } from "express";
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import {
+  apiKeysTable,
   db,
   hostingDeploymentLogsTable,
   hostingDeploymentsTable,
   hostingProjectsTable,
   projectsTable,
+  storageContainersTable,
 } from "@workspace/db";
 import { platformSiteUrl } from "@workspace/hosting-core";
 import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
-import { getBillingSummary } from "../lib/billing";
+import { getOrganizationBillingSummary } from "../lib/billing";
 import {
   AI_MODELS,
   AiUnavailableError,
@@ -40,26 +42,31 @@ function aiFailure(res: Response, error: unknown): void {
   res.status(502).json({ error: message });
 }
 
-/** Account facts the Copilot may use; every lookup soft-fails so a missing
+/** Organization facts the Copilot may use; every lookup soft-fails so a missing
  * table never takes the assistant down. */
-async function buildSnapshot(userId: string): Promise<AccountSnapshot> {
-  const [summary, projects, hosting] = await Promise.all([
-    getBillingSummary(userId).catch(() => null),
+async function buildSnapshot(organizationId: string): Promise<AccountSnapshot> {
+  const [summary, projects, containers, apiKeyCounts, hosting] = await Promise.all([
+    getOrganizationBillingSummary(organizationId).catch(() => null),
     db.select({ name: projectsTable.name, description: projectsTable.description })
-      .from(projectsTable).where(eq(projectsTable.userId, userId)).limit(12).catch(() => []),
+      .from(projectsTable).where(eq(projectsTable.organizationId, organizationId)).catch(() => []),
+    db.select({ id: storageContainersTable.id })
+      .from(storageContainersTable).where(eq(storageContainersTable.organizationId, organizationId)).catch(() => []),
+    db.select({ value: count() }).from(apiKeysTable)
+      .innerJoin(projectsTable, eq(apiKeysTable.projectId, projectsTable.id))
+      .where(eq(projectsTable.organizationId, organizationId)).catch(() => []),
     db.select({
       name: hostingProjectsTable.name,
       repository: hostingProjectsTable.repositoryFullName,
       providerProjectName: hostingProjectsTable.providerProjectName,
-    }).from(hostingProjectsTable).where(eq(hostingProjectsTable.userId, userId)).limit(12).catch(() => []),
+    }).from(hostingProjectsTable).where(eq(hostingProjectsTable.organizationId, organizationId)).limit(12).catch(() => []),
   ]);
 
   return {
     plan: summary ? { name: summary.currentTier, limits: {} } : null,
     usage: {
-      projects: summary?.usage.projects ?? projects.length,
-      storageContainers: summary?.usage.storageContainers ?? 0,
-      apiKeys: summary?.usage.apiKeys ?? 0,
+      projects: projects.length,
+      storageContainers: containers.length,
+      apiKeys: Number(apiKeyCounts[0]?.value ?? 0),
     },
     ecosystem: {
       subscription: summary?.ecosystem?.subscription
@@ -71,7 +78,7 @@ async function buildSnapshot(userId: string): Promise<AccountSnapshot> {
         : null,
       products: (summary?.ecosystem?.products ?? []).map(product => product.name),
     },
-    projects: projects.map(project => ({ name: project.name, description: project.description ?? null })),
+    projects: projects.slice(0, 12).map(project => ({ name: project.name, description: project.description ?? null })),
     hosting: hosting.map(project => ({
       name: project.name,
       repository: project.repository,
@@ -91,7 +98,7 @@ router.post("/v1/assistant/copilot", requireAuth, requireAccountAuth, async (req
   const question = history[history.length - 1].content;
   const model = resolveModel(req.body?.model, "copilot", question);
   try {
-    const snapshot = await buildSnapshot(req.userId!);
+    const snapshot = await buildSnapshot(req.organizationId!);
     const messages: AiMessage[] = copilotMessages(snapshot, history, page);
     // The model may answer, or ask for one platform action at a time. Its
     // result comes back as a summary only, so secrets stay in the app.
@@ -103,7 +110,11 @@ router.post("/v1/assistant/copilot", requireAuth, requireAccountAuth, async (req
         res.json({ reply: text, model, action });
         return;
       }
-      action = await executeCopilotAction(request, { userId: req.userId!, sessionId: req.sessionId });
+      action = await executeCopilotAction(request, {
+        userId: req.userId!,
+        organizationId: req.organizationId!,
+        sessionId: req.sessionId,
+      });
       messages.push(
         { role: "assistant", content: text },
         { role: "user", content: `Result of ${request.action}: ${action.summary}` },
@@ -128,14 +139,20 @@ router.post("/v1/assistant/deploy-doctor", requireAuth, requireAccountAuth, asyn
   }
 
   const [deployment] = await db.select().from(hostingDeploymentsTable)
-    .where(and(eq(hostingDeploymentsTable.id, deploymentId), eq(hostingDeploymentsTable.userId, req.userId!)))
+    .where(and(
+      eq(hostingDeploymentsTable.id, deploymentId),
+      eq(hostingDeploymentsTable.organizationId, req.organizationId!),
+    ))
     .limit(1);
   if (!deployment) {
     res.status(404).json({ error: "Deployment not found." });
     return;
   }
   const [project] = await db.select().from(hostingProjectsTable)
-    .where(eq(hostingProjectsTable.id, deployment.projectId)).limit(1);
+    .where(and(
+      eq(hostingProjectsTable.id, deployment.projectId),
+      eq(hostingProjectsTable.organizationId, req.organizationId!),
+    )).limit(1);
   if (!project) {
     res.status(404).json({ error: "Hosting project not found." });
     return;

@@ -22,6 +22,7 @@ import {
   refreshTokenExpiresAt,
 } from "../lib/auth";
 import { generatePlatformUsername, normalizeUsername, usernameError } from "../lib/username";
+import { ensureAccountOrganization } from "../lib/organization-context";
 import {
   DASHBOARD_ACCESS_COOKIE,
   DASHBOARD_CSRF_COOKIE,
@@ -449,6 +450,13 @@ auth.post("/register", rejectDeveloperCredential, requireCsrf, async (c) => {
     if (confirmationRequired) return c.json({ confirmationRequired: true, email }, 202);
     return c.json({ error: "Your account was created, but setup could not finish. Please sign in shortly." }, 503);
   }
+  // Every account owns an organization the moment it exists, so the dashboard
+  // never starts on an account without one.
+  try {
+    await ensureAccountOrganization(db, user.user_id);
+  } catch {
+    console.error("[AfuCloud Auth] organization provisioning deferred after signup");
+  }
   await db.logActivity({ user_id: user.user_id, action: "register", resource: "user", resource_id: user.user_id });
   // A brand-new account's first address is recorded silently: the owner does not
   // need an alert about the sign-up they just made.
@@ -668,6 +676,9 @@ auth.post("/confirm-email", rejectDeveloperCredential, requireCsrf, async (c) =>
   const db = createDbClient(c.env);
   try {
     const profile = await ensureAfuCloudProfile(db, authUser);
+    // A confirmed account owns its organization too, whether or not it signed
+    // in before confirming.
+    await ensureAccountOrganization(db, authUser.id).catch(() => null);
     if (authUser.email_confirmed_at && profile.email_verified) {
       try {
         await enqueueEmailForUser(db, {
@@ -720,6 +731,8 @@ auth.post("/login", rejectDeveloperCredential, requireCsrf, async (c) => {
   }
   if (!sharedAuthUser) return c.json({ error: "Invalid credentials" }, 401);
   const user = await ensureAfuCloudProfile(db, sharedAuthUser);
+  // Accounts created before organizations existed get theirs on this sign-in.
+  await ensureAccountOrganization(db, sharedAuthUser.id).catch(() => null);
   try {
     await recordAfuCloudSignIn(
       db,

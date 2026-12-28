@@ -5,6 +5,7 @@ import type { Env, AuthVariables } from "../types";
 import { verifyAccessToken, extractBearerToken, hashToken } from "../lib/auth";
 import { createDbClient } from "../lib/db";
 import { resolveAccountOrganization } from "../lib/organization-context";
+import { hasOrganizationPermission as hasPermission, type OrganizationPermission } from "../lib/organization-permissions";
 
 export const DASHBOARD_ACCESS_COOKIE = "afucloud_dashboard_access";
 export const DASHBOARD_REFRESH_COOKIE = "afucloud_dashboard_refresh";
@@ -105,6 +106,9 @@ export const requireAuth = createMiddleware<{
     c.set("userId", personalToken.user_id);
     c.set("email", "");
     c.set("authKind", "personal_token");
+    // The token belongs to an organization; account routes keep that tenant
+    // unless the caller names another one they belong to.
+    if (personalToken.organization_id) c.set("organizationId", personalToken.organization_id);
     c.set("scopes", personalToken.scopes?.length ? personalToken.scopes : ["account:*"]);
     await db.touchPersonalToken(personalToken.id);
     await next();
@@ -129,6 +133,10 @@ export const requireAuth = createMiddleware<{
   c.set("email", "");
   c.set("authKind", "project_key");
   c.set("projectId", apiKey.project_id);
+  // A project key acts inside the project's organization, so the project-scoped
+  // routes (images, analytics, webhooks, keys) resolve the same tenant as the
+  // dashboard that owns the project.
+  if (project.organization_id) c.set("organizationId", project.organization_id);
   c.set("scopes", apiKey.scopes ?? []);
   await db.touchApiKey(apiKey.id);
   await next();
@@ -173,7 +181,9 @@ export const requireAccountAuth = createMiddleware<{
 
   const resolution = await resolveAccountOrganization(createDbClient(c.env), {
     userId: c.get("userId"),
-    requested: c.req.header("x-afu-organization"),
+    // A token already names its organization; the header overrides it only when
+    // the caller belongs to the one it asks for.
+    requested: c.req.header("x-afu-organization") ?? c.get("organizationId"),
   });
   if ("error" in resolution) {
     return c.json({ error: resolution.error.message }, resolution.error.status);
@@ -181,14 +191,45 @@ export const requireAccountAuth = createMiddleware<{
 
   c.set("organizationId", resolution.membership.organization_id);
   c.set("organizationRole", resolution.membership.role);
+  c.set("organizationPermissions", resolution.membership.permissions);
   await next();
 });
 
-/** Owners and admins change a tenant's sites; members have read access. */
-export function canManageOrganization(c: AuthContext): boolean {
-  const role = c.get("organizationRole");
-  return role === "owner" || role === "admin";
+/**
+ * The organization a request acts in, for routes a project key may also reach.
+ * A project key already carries its project's organization; a dashboard request
+ * resolves it from the header or the caller's first membership.
+ */
+export const requireOrganization = createMiddleware<{
+  Bindings: Env;
+  Variables: AuthVariables;
+}>(async (c, next) => {
+  if (!c.get("organizationId")) {
+    const resolution = await resolveAccountOrganization(createDbClient(c.env), {
+      userId: c.get("userId"),
+      requested: c.req.header("x-afu-organization"),
+    });
+    if ("error" in resolution) {
+      return c.json({ error: resolution.error.message }, resolution.error.status);
+    }
+    c.set("organizationId", resolution.membership.organization_id);
+    c.set("organizationRole", resolution.membership.role);
+    c.set("organizationPermissions", resolution.membership.permissions);
+  }
+  await next();
+});
+
+/**
+ * What this request's organization granted the caller. Owners hold every
+ * permission; everyone else holds exactly what the organization chose for them.
+ */
+export function hasOrganizationPermission(
+  c: AuthContext,
+  permission: OrganizationPermission,
+): boolean {
+  return hasPermission(c.get("organizationRole"), c.get("organizationPermissions"), permission);
 }
+
 
 export const requireProjectAuth = createMiddleware<{
   Bindings: Env;

@@ -298,9 +298,14 @@ router.delete("/v1/domains/:id", requireAuth, async (req: AuthRequest, res): Pro
   if (!domain) { res.status(404).json({ error: "Domain not found" }); return; }
   const domainHostnames = await db.select({ id: hostnamesTable.id }).from(hostnamesTable)
     .where(and(eq(hostnamesTable.domainId, domain.id), eq(hostnamesTable.userId, req.userId!)));
+  // Containers belong to the organization, so any of its containers may hold
+  // this hostname — not only the ones the caller created.
   const [linked] = domainHostnames.length > 0
     ? await db.select({ id: storageContainersTable.id }).from(storageContainersTable)
-      .where(and(eq(storageContainersTable.userId, req.userId!), inArray(storageContainersTable.cdnHostnameId, domainHostnames.map(h => h.id)))).limit(1)
+      .where(and(
+        eq(storageContainersTable.organizationId, req.organizationId!),
+        inArray(storageContainersTable.cdnHostnameId, domainHostnames.map(h => h.id)),
+      )).limit(1)
     : [];
   if (linked) {
     res.status(409).json({ error: "Disconnect this domain from its storage containers before removing it" });

@@ -6,6 +6,7 @@ import {
   BillingError,
   createSubscriptionCheckout,
   getEntitlements,
+  getOrganizationEntitlements,
   isTierKey,
   publicSubscription,
 } from "../lib/billing";
@@ -16,14 +17,16 @@ import { requireAccountAuth, requireAuth } from "../middleware/auth";
 const billing = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 billing.use("*", requireAuth, requireAccountAuth);
 
-async function billingSummary(env: Env, userId: string) {
+async function billingSummary(env: Env, organizationId: string) {
   const db = createDbClient(env);
-  const entitlements = await getEntitlements(db, env, userId);
+  // The plan belongs to the organization that pays for it, and its usage is
+  // everything inside that organization.
+  const entitlements = await getOrganizationEntitlements(db, env, organizationId);
   const [projects, containers, apiKeys, storageBytes] = await Promise.all([
-    db.getProjects(userId),
-    db.getStorageContainers(userId),
-    db.getApiKeyCountForUser(userId),
-    db.getAccountStorageUsed(userId),
+    db.getProjects(organizationId),
+    db.getStorageContainers(organizationId),
+    db.getApiKeyCountForOrganization(organizationId),
+    db.getAccountStorageUsed(organizationId),
   ]);
 
   return {
@@ -50,7 +53,7 @@ async function billingSummary(env: Env, userId: string) {
 
 async function handleSummary(c: any) {
   try {
-    return c.json(await billingSummary(c.env, c.get("userId")));
+    return c.json(await billingSummary(c.env, c.get("organizationId")!));
   } catch (error) {
     const status = error instanceof BillingError ? error.status : 502;
     return c.json({

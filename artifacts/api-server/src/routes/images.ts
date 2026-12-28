@@ -1,14 +1,15 @@
 import { Router, type IRouter } from "express";
 import { eq, and, isNull, isNotNull, sql, desc } from "drizzle-orm";
 import { db, imagesTable, projectsTable } from "@workspace/db";
-import { requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
+import { requireAuth, requireOrganization, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject } from "../lib/storage";
+import { BillingError } from "../lib/billing";
 import { checkUploadQuota, type UploadQuotaCheck } from "../lib/storage-quota";
 import crypto from "crypto";
 
 const router: IRouter = Router();
 
-router.use("/v1/projects/:projectId/images", requireAuth, requireProjectAuth);
+router.use("/v1/projects/:projectId/images", requireAuth, requireProjectAuth, requireOrganization);
 
 function toApiImage(img: typeof imagesTable.$inferSelect) {
   const downloadName = `afuchat-${(img.originalName || img.name || "image").split(/[\\/]/).pop()!.replace(/["\\\r\n]/g, "_")}`;
@@ -54,15 +55,16 @@ function quotaErrorBody(check: Extract<UploadQuotaCheck, { allowed: false }>) {
   };
 }
 
+/** A project belongs to the organization, so the organization is what scopes the check. */
 async function assertProjectOwner(
   projectId: string,
-  userId: string,
+  organizationId: string,
   res: Parameters<Parameters<typeof router.get>[1]>[1],
 ): Promise<boolean> {
   const [p] = await db
     .select()
     .from(projectsTable)
-    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.userId, userId)))
+    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.organizationId, organizationId)))
     .limit(1);
   if (!p) {
     res.status(404).json({ error: "Project not found" });
@@ -74,7 +76,7 @@ async function assertProjectOwner(
 // ─── List images ──────────────────────────────────────────────────────────────
 router.get("/v1/projects/:projectId/images", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const { search, tag, album, format, favorite, page = "1", limit = "50" } = req.query as Record<string, string>;
   const pg = Math.max(1, parseInt(page, 10) || 1);
   const lim = Math.min(200, parseInt(limit, 10) || 50);
@@ -96,7 +98,7 @@ router.get("/v1/projects/:projectId/images", requireAuth, async (req: AuthReques
 // NOTE: must come BEFORE /:id to avoid "trash" matching as an image ID
 router.get("/v1/projects/:projectId/images/trash", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const images = await db
     .select()
     .from(imagesTable)
@@ -108,7 +110,7 @@ router.get("/v1/projects/:projectId/images/trash", requireAuth, async (req: Auth
 // ─── Trash: empty (bulk permanent delete) ─────────────────────────────────────
 router.delete("/v1/projects/:projectId/images/trash", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const deleted = await db
     .delete(imagesTable)
     .where(and(eq(imagesTable.projectId, projectId), isNotNull(imagesTable.deletedAt)))
@@ -121,7 +123,7 @@ router.delete("/v1/projects/:projectId/images/trash", requireAuth, async (req: A
 // ─── Get single image ─────────────────────────────────────────────────────────
 router.get("/v1/projects/:projectId/images/:id", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [img] = await db.select().from(imagesTable).where(and(eq(imagesTable.id, id), eq(imagesTable.projectId, projectId))).limit(1);
   if (!img) { res.status(404).json({ error: "Image not found" }); return; }
   res.json(toApiImage(img));
@@ -130,7 +132,7 @@ router.get("/v1/projects/:projectId/images/:id", requireAuth, async (req: AuthRe
 // ─── Update image ─────────────────────────────────────────────────────────────
 router.patch("/v1/projects/:projectId/images/:id", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [img] = await db.select().from(imagesTable).where(and(eq(imagesTable.id, id), eq(imagesTable.projectId, projectId))).limit(1);
   if (!img) { res.status(404).json({ error: "Image not found" }); return; }
   const { name, tags, album } = req.body ?? {};
@@ -145,7 +147,7 @@ router.patch("/v1/projects/:projectId/images/:id", requireAuth, async (req: Auth
 // ─── Soft delete ──────────────────────────────────────────────────────────────
 router.delete("/v1/projects/:projectId/images/:id", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [updated] = await db
     .update(imagesTable)
     .set({ deletedAt: new Date() })
@@ -158,7 +160,7 @@ router.delete("/v1/projects/:projectId/images/:id", requireAuth, async (req: Aut
 // ─── Toggle favorite ──────────────────────────────────────────────────────────
 router.patch("/v1/projects/:projectId/images/:id/favorite", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [img] = await db.select().from(imagesTable).where(and(eq(imagesTable.id, id), eq(imagesTable.projectId, projectId))).limit(1);
   if (!img) { res.status(404).json({ error: "Image not found" }); return; }
   const [updated] = await db.update(imagesTable).set({ favorite: !img.favorite }).where(eq(imagesTable.id, id)).returning();
@@ -168,7 +170,7 @@ router.patch("/v1/projects/:projectId/images/:id/favorite", requireAuth, async (
 // ─── Restore from trash ───────────────────────────────────────────────────────
 router.post("/v1/projects/:projectId/images/:id/restore", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [updated] = await db
     .update(imagesTable)
     .set({ deletedAt: null })
@@ -181,7 +183,7 @@ router.post("/v1/projects/:projectId/images/:id/restore", requireAuth, async (re
 // ─── Permanent delete (hard delete from R2 + DB) ──────────────────────────────
 router.delete("/v1/projects/:projectId/images/:id/permanent", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [img] = await db
     .delete(imagesTable)
     .where(and(eq(imagesTable.id, id), eq(imagesTable.projectId, projectId)))
@@ -195,10 +197,17 @@ router.delete("/v1/projects/:projectId/images/:id/permanent", requireAuth, async
 // ─── Get pre-signed upload URL ────────────────────────────────────────────────
 router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const { filename, contentType, name, size } = req.body ?? {};
   if (!filename || !contentType) { res.status(400).json({ error: "filename and contentType are required" }); return; }
-  const quotaCheck = await checkUploadQuota(req.userId!, Number(size) || 0);
+  let quotaCheck: UploadQuotaCheck;
+  try {
+    quotaCheck = await checkUploadQuota(req.organizationId!, Number(size) || 0);
+  } catch (error) {
+    const status = error instanceof BillingError ? error.status : 502;
+    res.status(status).json({ error: error instanceof Error ? error.message : "Could not verify account plan." });
+    return;
+  }
   if (!quotaCheck.allowed) { res.status(quotaCheck.status).json(quotaErrorBody(quotaCheck)); return; }
   const originalFilename = String(filename).split(/[\\/]/).pop()!.trim();
   const ext = originalFilename.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
@@ -213,7 +222,7 @@ router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req
 // ─── Confirm upload ───────────────────────────────────────────────────────────
 router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const { imageId, key, width, height, size, tags, album, originalName, name, contentType, takenAt, origin } = req.body ?? {};
   if (!imageId || !key) { res.status(400).json({ error: "imageId and key are required" }); return; }
   if (size != null && Number(size) <= 0) { res.status(400).json({ error: "Empty file — the image could not be read" }); return; }
@@ -225,9 +234,16 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
   const capture = captureMetadata(takenAt, origin);
   const [existing] = await db.select().from(imagesTable)
     .where(and(eq(imagesTable.id, imageId), eq(imagesTable.projectId, projectId))).limit(1);
-  // The account quota is checked again here, against the confirmed size. A
-  // retried confirmation only adds what the existing row does not already hold.
-  const quotaCheck = await checkUploadQuota(req.userId!, Number(size ?? 0) - Number(existing?.size ?? 0));
+  // The organization's quota is checked again here, against the confirmed size.
+  // A retried confirmation only adds what the existing row does not already hold.
+  let quotaCheck: UploadQuotaCheck;
+  try {
+    quotaCheck = await checkUploadQuota(req.organizationId!, Number(size ?? 0) - Number(existing?.size ?? 0));
+  } catch (error) {
+    const status = error instanceof BillingError ? error.status : 502;
+    res.status(status).json({ error: error instanceof Error ? error.message : "Could not verify account plan." });
+    return;
+  }
   if (!quotaCheck.allowed) {
     // The object is already in storage but never becomes an image; drop it so a
     // rejected upload does not sit there using space.

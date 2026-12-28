@@ -1,19 +1,18 @@
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAccountAuth, requireAuth, requireProjectAuth } from "../middleware/auth";
+import { requireAccountAuth, requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
 
 const analytics = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 // GET /v1/analytics/overview
 analytics.get("/overview", requireAuth, requireAccountAuth, async (c) => {
   const db = createDbClient(c.env);
-  const userId = c.get("userId");
-  const projects = await db.getProjects(userId);
+  const projects = await db.getProjects(c.get("organizationId")!);
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const [projectStats, uploadEvents] = await Promise.all([
     Promise.all(projects.map((project: any) => db.getImageStats(project.id))),
-    db.getImageUploadEvents(userId, projects.map((project: any) => project.id), sevenDaysAgo),
+    db.getImageUploadEvents(projects.map((project: any) => project.id), sevenDaysAgo),
   ]);
   const totalImages = projectStats.reduce((sum, stats) => sum + stats.totalImages, 0);
   const totalStorageUsed = projectStats.reduce((sum, stats) => sum + stats.storageUsed, 0);
@@ -30,10 +29,10 @@ analytics.get("/overview", requireAuth, requireAccountAuth, async (c) => {
 });
 
 // GET /v1/analytics/projects/:projectId
-analytics.get("/projects/:projectId", requireAuth, requireProjectAuth, async (c) => {
+analytics.get("/projects/:projectId", requireAuth, requireProjectAuth, requireOrganization, async (c) => {
   const projectId = c.req.param("projectId");
   const db = createDbClient(c.env);
-  const project = await db.getProject(projectId, c.get("userId"));
+  const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
 
   const period = c.req.query("period") ?? "30d";
@@ -43,7 +42,7 @@ analytics.get("/projects/:projectId", requireAuth, requireProjectAuth, async (c)
   const periodStart = new Date();
   periodStart.setUTCHours(0, 0, 0, 0);
   periodStart.setUTCDate(periodStart.getUTCDate() - (days - 1));
-  const uploadEvents = await db.getImageUploadEvents(c.get("userId"), [projectId], periodStart);
+  const uploadEvents = await db.getImageUploadEvents([projectId], periodStart);
   const uploadsByDate = new Map<string, number>();
   for (const event of uploadEvents) {
     const date = new Date(event.created_at).toISOString().slice(0, 10);

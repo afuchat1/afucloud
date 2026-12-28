@@ -1,51 +1,64 @@
 import { Router, type IRouter } from "express";
 import { eq, and, sql, isNull, count } from "drizzle-orm";
 import { db, projectsTable, imagesTable, apiRequestsTable } from "@workspace/db";
-import { requireAccountAuth, requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
+import {
+  hasOrganizationPermission,
+  requireAccountAuth,
+  requireAuth,
+  requireOrganization,
+  requireProjectAuth,
+  type AuthRequest,
+} from "../middlewares/requireAuth";
 import { enforceProjectPauses, projectAccess } from "../lib/project-access";
 import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 
 const router: IRouter = Router();
 
+/** Image projects are changed only with the organization's cloud.projects permission. */
+const manageDenied = { error: "Your organization has not given you permission to change image projects." };
+
 function slugify(name: string): string {
   return name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 60) + "-" + Math.random().toString(36).slice(2, 6);
 }
 
-async function getProjectWithStats(id: string, userId: string) {
-  const [project] = await db.select().from(projectsTable)
-    .where(and(eq(projectsTable.id, id), eq(projectsTable.userId, userId))).limit(1);
-  if (!project) return null;
-
+/** A project row plus the image totals the dashboard shows next to it. */
+async function withProjectStats(project: typeof projectsTable.$inferSelect) {
   const [statsRow] = await db.select({
     imageCount: count(imagesTable.id),
     storageUsed: sql<number>`coalesce(sum(${imagesTable.size}), 0)`,
-  }).from(imagesTable).where(and(eq(imagesTable.projectId, id), isNull(imagesTable.deletedAt)));
+  }).from(imagesTable).where(and(eq(imagesTable.projectId, project.id), isNull(imagesTable.deletedAt)));
 
   return { ...project, imageCount: Number(statsRow?.imageCount ?? 0), storageUsed: Number(statsRow?.storageUsed ?? 0) };
 }
 
+/** A project belongs to the organization, so the organization is what scopes the read. */
+async function getProjectWithStats(id: string, organizationId: string) {
+  const [project] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).limit(1);
+  if (!project) return null;
+  return withProjectStats(project);
+}
+
 // GET /v1/projects
-router.get("/v1/projects", requireAuth, async (req: AuthRequest, res): Promise<void> => {
+router.get("/v1/projects", requireAuth, requireOrganization, async (req: AuthRequest, res): Promise<void> => {
+  const organizationId = req.organizationId!;
   // Opening the dashboard applies the plan, so a lapsed subscription or a
   // smaller plan pauses what it no longer covers before the list is shown.
   const projects = req.authKind === "project_key"
-    ? await db.select().from(projectsTable).where(and(eq(projectsTable.id, req.projectId!), eq(projectsTable.userId, req.userId!)))
-    : (await enforceProjectPauses(req.userId!)).projects;
-  const withStats = await Promise.all(projects.map(async (p) => {
-    const [s] = await db.select({
-      imageCount: count(imagesTable.id),
-      storageUsed: sql<number>`coalesce(sum(${imagesTable.size}), 0)`,
-    }).from(imagesTable).where(and(eq(imagesTable.projectId, p.id), isNull(imagesTable.deletedAt)));
-    return { ...p, imageCount: Number(s?.imageCount ?? 0), storageUsed: Number(s?.storageUsed ?? 0) };
-  }));
+    ? await db.select().from(projectsTable)
+      .where(and(eq(projectsTable.id, req.projectId!), eq(projectsTable.organizationId, organizationId)))
+    : (await enforceProjectPauses(organizationId)).projects;
+  const withStats = await Promise.all(projects.map(withProjectStats));
   res.json(withStats);
 });
 
 // POST /v1/projects
 router.post("/v1/projects", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+  if (!hasOrganizationPermission(req, "cloud.projects")) { res.status(403).json(manageDenied); return; }
   const { name, description } = req.body ?? {};
   if (!name) { res.status(400).json({ error: "name is required" }); return; }
-  const access = await projectAccess(req.userId!);
+  const organizationId = req.organizationId!;
+  const access = await projectAccess(organizationId);
   if (activeProjects(access.projects.map(project => ({
     id: project.id,
     created_at: project.createdAt ? new Date(project.createdAt).toISOString() : null,
@@ -59,13 +72,14 @@ router.post("/v1/projects", requireAuth, requireAccountAuth, async (req: AuthReq
     return;
   }
   const slug = slugify(name);
-  const [project] = await db.insert(projectsTable).values({ name, slug, description, userId: req.userId! }).returning();
+  // The organization owns the project; user_id keeps who created it.
+  const [project] = await db.insert(projectsTable).values({ name, slug, description, organizationId, userId: req.userId! }).returning();
   res.status(201).json({ ...project, imageCount: 0, storageUsed: 0 });
 });
 
 // GET /v1/projects/:id
-router.get("/v1/projects/:id", requireAuth, requireProjectAuth, async (req: AuthRequest, res): Promise<void> => {
-  const project = await getProjectWithStats(req.params.id as string, req.userId!);
+router.get("/v1/projects/:id", requireAuth, requireProjectAuth, requireOrganization, async (req: AuthRequest, res): Promise<void> => {
+  const project = await getProjectWithStats(req.params.id as string, req.organizationId!);
   if (!project) { res.status(404).json({ error: "Project not found" }); return; }
   res.json(project);
 });
@@ -73,44 +87,56 @@ router.get("/v1/projects/:id", requireAuth, requireProjectAuth, async (req: Auth
 // PATCH /v1/projects/:id
 router.patch("/v1/projects/:id", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
   const id = req.params.id as string;
-  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  const organizationId = req.organizationId!;
+  const [existing] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).limit(1);
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
+  if (!hasOrganizationPermission(req, "cloud.projects")) { res.status(403).json(manageDenied); return; }
   const { name, description } = req.body ?? {};
   const updates: Record<string, unknown> = {};
   if (name != null) updates.name = name;
   if (description !== undefined) updates.description = description;
-  const [updated] = await db.update(projectsTable).set(updates).where(eq(projectsTable.id, id)).returning();
-  const project = await getProjectWithStats(updated.id, req.userId!);
-  res.json(project);
+  const [updated] = await db.update(projectsTable).set(updates)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).returning();
+  res.json(await withProjectStats(updated));
 });
 
 // DELETE /v1/projects/:id
 router.delete("/v1/projects/:id", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+  if (!hasOrganizationPermission(req, "cloud.projects")) { res.status(403).json(manageDenied); return; }
   const id = req.params.id as string;
-  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  const organizationId = req.organizationId!;
+  const [existing] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).limit(1);
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
-  await db.delete(projectsTable).where(eq(projectsTable.id, id));
+  await db.delete(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId)));
   res.json({ message: "Project deleted" });
 });
 
 // POST /v1/projects/:id/pause
 router.post("/v1/projects/:id/pause", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+  if (!hasOrganizationPermission(req, "cloud.projects")) { res.status(403).json(manageDenied); return; }
   const id = req.params.id as string;
-  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  const organizationId = req.organizationId!;
+  const [existing] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).limit(1);
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
   await db.update(projectsTable).set({ pausedAt: new Date(), pauseReason: "manual" })
-    .where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!)));
-  res.json(await getProjectWithStats(id, req.userId!));
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId)));
+  res.json(await getProjectWithStats(id, organizationId));
 });
 
 // POST /v1/projects/:id/resume
 // Unpausing is a swap: the plan keeps its number of active projects, so the
 // person has to pause one before another can serve again.
 router.post("/v1/projects/:id/resume", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
+  if (!hasOrganizationPermission(req, "cloud.projects")) { res.status(403).json(manageDenied); return; }
   const id = req.params.id as string;
-  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  const organizationId = req.organizationId!;
+  const [existing] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId))).limit(1);
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
-  const access = await projectAccess(req.userId!);
+  const access = await projectAccess(organizationId);
   const activeCount = access.projects.filter(project => !project.pausedAt).length;
   const blocker = resumeBlocker(access.gate, activeCount);
   if (blocker) {
@@ -118,14 +144,15 @@ router.post("/v1/projects/:id/resume", requireAuth, requireAccountAuth, async (r
     return;
   }
   await db.update(projectsTable).set({ pausedAt: null, pauseReason: null })
-    .where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!)));
-  res.json(await getProjectWithStats(id, req.userId!));
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, organizationId)));
+  res.json(await getProjectWithStats(id, organizationId));
 });
 
 // GET /v1/projects/:id/stats
-router.get("/v1/projects/:id/stats", requireAuth, requireProjectAuth, async (req: AuthRequest, res): Promise<void> => {
+router.get("/v1/projects/:id/stats", requireAuth, requireProjectAuth, requireOrganization, async (req: AuthRequest, res): Promise<void> => {
   const id = req.params.id as string;
-  const [existing] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, id), eq(projectsTable.userId, req.userId!))).limit(1);
+  const [existing] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, id), eq(projectsTable.organizationId, req.organizationId!))).limit(1);
   if (!existing) { res.status(404).json({ error: "Project not found" }); return; }
   const [s] = await db.select({
     imageCount: count(imagesTable.id),

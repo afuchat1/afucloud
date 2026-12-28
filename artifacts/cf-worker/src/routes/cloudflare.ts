@@ -3,7 +3,7 @@ import type { DbClient, Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
 import { enqueueDomainEmail } from "../lib/email-outbox";
 import { describeCloudflareConnection, getCloudflareUserAccessToken } from "../lib/cloudflare-account-token";
-import { canManageOrganization, requireAccountAuth, requireAuth } from "../middleware/auth";
+import { hasOrganizationPermission, requireAccountAuth, requireAuth } from "../middleware/auth";
 import {
   assertCloudflareId,
   buildDnsRecordPayload,
@@ -353,8 +353,8 @@ cloudflare.post("/connect", requireAuth, requireAccountAuth, async c => {
       ? body.returnPath
       : "/domains";
     const organizationScope = body?.scope === "organization";
-    if (organizationScope && !canManageOrganization(c)) {
-      return c.json({ error: "Only organization owners and admins can connect Cloudflare for a tenant." }, 403);
+    if (organizationScope && !hasOrganizationPermission(c, "hosting.domains")) {
+      return c.json({ error: "Your organization has not given you permission to connect Cloudflare for it." }, 403);
     }
     const secret = oauthStateSecret(c.env);
     const state = await createOAuthState(

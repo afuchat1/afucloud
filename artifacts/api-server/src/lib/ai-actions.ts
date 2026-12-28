@@ -1,4 +1,4 @@
-// Platform actions the Copilot may take on the signed-in user's behalf.
+// Platform actions the Copilot may take inside the signed-in user's organization.
 //
 // The Engagera chat API has no function calling, so actions travel as a JSON
 // object the model may return instead of prose. The route executes the action
@@ -7,7 +7,7 @@
 //
 // Mirrored in artifacts/cf-worker/src/lib/ai-actions.ts; keep both in sync.
 
-import { and, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, sql } from "drizzle-orm";
 import {
   apiKeysTable,
   db,
@@ -17,7 +17,7 @@ import {
   storageContainersTable,
 } from "@workspace/db";
 import { generateTokenWithPrefix } from "./auth";
-import { getBillingSummary } from "./billing";
+import { getOrganizationBillingSummary } from "./billing";
 import { AFUCLOUD_PLAN_LIMITS, AFUCLOUD_PLAN_NAMES } from "./ecosystem-plans";
 import type { CopilotActionRequest } from "./ai";
 
@@ -101,42 +101,56 @@ function describeDevice(device: SignedInDevice): string {
   return `${device.device}${where} (${when})`;
 }
 
-async function findProject(userId: string, reference: string) {
+/** Projects are looked up inside the organization, whoever created them. */
+async function findProject(organizationId: string, reference: string) {
   if (reference) {
     const [byName] = await db.select().from(projectsTable)
-      .where(and(eq(projectsTable.userId, userId), ilike(projectsTable.name, reference))).limit(1);
+      .where(and(eq(projectsTable.organizationId, organizationId), ilike(projectsTable.name, reference))).limit(1);
     if (byName) return byName;
     const [bySlug] = await db.select().from(projectsTable)
-      .where(and(eq(projectsTable.userId, userId), eq(projectsTable.slug, reference))).limit(1);
+      .where(and(eq(projectsTable.organizationId, organizationId), eq(projectsTable.slug, reference))).limit(1);
     if (bySlug) return bySlug;
   }
   // One project and no name given: that is clearly the one meant.
-  const projects = await db.select().from(projectsTable).where(eq(projectsTable.userId, userId)).limit(2);
+  const projects = await db.select().from(projectsTable)
+    .where(eq(projectsTable.organizationId, organizationId)).limit(2);
   return !reference && projects.length === 1 ? projects[0] : null;
 }
 
-async function planUsage(userId: string) {
-  const summary = await getBillingSummary(userId);
+/** API keys belong to a project, so they count toward the organization's plan. */
+async function apiKeyCountForOrganization(organizationId: string): Promise<number> {
+  const [row] = await db.select({ value: count() }).from(apiKeysTable)
+    .innerJoin(projectsTable, eq(apiKeysTable.projectId, projectsTable.id))
+    .where(eq(projectsTable.organizationId, organizationId));
+  return Number(row?.value ?? 0);
+}
+
+/** The plan belongs to the organization the Copilot is acting inside. */
+async function planUsage(organizationId: string) {
+  const [summary, apiKeys] = await Promise.all([
+    getOrganizationBillingSummary(organizationId),
+    apiKeyCountForOrganization(organizationId),
+  ]);
   return {
     tier: AFUCLOUD_PLAN_NAMES[summary.currentTier],
     limits: AFUCLOUD_PLAN_LIMITS[summary.currentTier],
-    usage: summary.usage,
+    usage: { ...summary.usage, apiKeys },
   };
 }
 
-/** Runs one platform action for the user and describes what happened. */
+/** Runs one platform action inside the organization and describes what happened. */
 export async function executeCopilotAction(
   request: CopilotActionRequest,
-  ctx: { userId: string; sessionId?: string },
+  ctx: { userId: string; organizationId: string; sessionId?: string },
 ): Promise<CopilotActionResult> {
-  const { userId, sessionId } = ctx;
+  const { userId, organizationId, sessionId } = ctx;
   const args = request.args;
 
   switch (request.action) {
     case "create_project": {
       const name = text(args.name, 80);
       if (!name) return { ok: false, kind: "create_project", summary: "A project name is required." };
-      const { tier, limits, usage } = await planUsage(userId);
+      const { tier, limits, usage } = await planUsage(organizationId);
       if (usage.projects >= limits.projects) {
         return {
           ok: false,
@@ -145,10 +159,11 @@ export async function executeCopilotAction(
         };
       }
       const [project] = await db.insert(projectsTable).values({
+        organizationId,
+        userId,
         name,
         slug: slugify(name),
         description: text(args.description, 300) || null,
-        userId,
       }).returning();
       return {
         ok: true,
@@ -160,7 +175,7 @@ export async function executeCopilotAction(
 
     case "list_projects": {
       const projects = await db.select({ id: projectsTable.id, name: projectsTable.name })
-        .from(projectsTable).where(eq(projectsTable.userId, userId)).limit(20);
+        .from(projectsTable).where(eq(projectsTable.organizationId, organizationId)).limit(20);
       return {
         ok: true,
         kind: "list_projects",
@@ -172,7 +187,7 @@ export async function executeCopilotAction(
     }
 
     case "create_api_key": {
-      const project = await findProject(userId, text(args.project, 120));
+      const project = await findProject(organizationId, text(args.project, 120));
       if (!project) {
         return {
           ok: false,
@@ -182,7 +197,7 @@ export async function executeCopilotAction(
             : "Name the project the key should belong to.",
         };
       }
-      const { tier, limits, usage } = await planUsage(userId);
+      const { tier, limits, usage } = await planUsage(organizationId);
       if (usage.apiKeys >= limits.apiKeys) {
         return {
           ok: false,
@@ -219,7 +234,7 @@ export async function executeCopilotAction(
     }
 
     case "list_api_keys": {
-      const project = await findProject(userId, text(args.project, 120));
+      const project = await findProject(organizationId, text(args.project, 120));
       if (!project) {
         return { ok: false, kind: "list_api_keys", summary: "Name the project whose API keys you want to list." };
       }
@@ -241,7 +256,7 @@ export async function executeCopilotAction(
     case "create_storage_container": {
       const name = text(args.name, 60);
       if (!name) return { ok: false, kind: "create_storage_container", summary: "A container name is required." };
-      const { tier, limits, usage } = await planUsage(userId);
+      const { tier, limits, usage } = await planUsage(organizationId);
       if (usage.storageContainers >= limits.storageContainers) {
         return {
           ok: false,
@@ -250,6 +265,7 @@ export async function executeCopilotAction(
         };
       }
       const [container] = await db.insert(storageContainersTable).values({
+        organizationId,
         userId,
         name,
         slug: slugify(name),
@@ -265,7 +281,7 @@ export async function executeCopilotAction(
 
     case "list_storage_containers": {
       const containers = await db.select({ id: storageContainersTable.id, name: storageContainersTable.name })
-        .from(storageContainersTable).where(eq(storageContainersTable.userId, userId)).limit(20);
+        .from(storageContainersTable).where(eq(storageContainersTable.organizationId, organizationId)).limit(20);
       return {
         ok: true,
         kind: "list_storage_containers",

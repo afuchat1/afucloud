@@ -1,15 +1,15 @@
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAuth, requireProjectAuth } from "../middleware/auth";
+import { requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject } from "../lib/storage";
 import { dispatchWebhook } from "./webhooks";
-import { BillingError, getEntitlements } from "../lib/billing";
+import { BillingError, getEntitlements, getOrganizationEntitlements } from "../lib/billing";
 import { formatStorageSize } from "../lib/ecosystem-plans";
 
 const images = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
-images.use("*", requireAuth, requireProjectAuth);
+images.use("*", requireAuth, requireProjectAuth, requireOrganization);
 
 function toApiImage(img: any, env: Env) {
   return {
@@ -34,8 +34,12 @@ function toApiImage(img: any, env: Env) {
   };
 }
 
-async function assertProjectOwner(db: ReturnType<typeof createDbClient>, projectId: string, userId: string): Promise<boolean> {
-  const project = await db.getProject(projectId, userId);
+async function assertProjectOwner(
+  db: ReturnType<typeof createDbClient>,
+  projectId: string,
+  organizationId: string,
+): Promise<boolean> {
+  const project = await db.getProject(projectId, organizationId);
   return !!project;
 }
 
@@ -45,12 +49,12 @@ async function assertProjectOwner(db: ReturnType<typeof createDbClient>, project
  */
 async function storageQuotaError(
   db: ReturnType<typeof createDbClient>,
-  userId: string,
+  organizationId: string,
   entitlements: Awaited<ReturnType<typeof getEntitlements>>,
   incomingBytes: number,
 ) {
   const limitBytes = entitlements.tier.limits.storageBytes;
-  const usedBytes = await db.getAccountStorageUsed(userId);
+  const usedBytes = await db.getAccountStorageUsed(organizationId);
   const size = Number.isFinite(incomingBytes) ? Math.max(0, incomingBytes) : 0;
   if (usedBytes + size <= limitBytes) return null;
   return {
@@ -66,7 +70,7 @@ async function storageQuotaError(
 images.get("/", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const query = Object.fromEntries(new URL(c.req.url).searchParams);
   const result = await db.getImages(projectId, query);
   return c.json({ images: result.images.map(img => toApiImage(img, c.env)), total: result.total, page: parseInt(query.page ?? "1"), limit: parseInt(query.limit ?? "50") });
@@ -76,7 +80,7 @@ images.get("/", requireAuth, async (c) => {
 images.get("/trash", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const deleted = await db.getDeletedImages(projectId);
   return c.json({ images: deleted.map(img => toApiImage(img, c.env)), total: deleted.length });
 });
@@ -85,7 +89,7 @@ images.get("/trash", requireAuth, async (c) => {
 images.delete("/trash", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const deleted = await db.emptyTrash(projectId);
   Promise.allSettled(deleted.map((img: any) => deleteObject(img.storage_key, c.env)));
   if (deleted.length > 0) {
@@ -104,7 +108,7 @@ images.delete("/trash", requireAuth, async (c) => {
 images.post("/upload-url", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const { filename, contentType, name, size } = await c.req.json().catch(() => ({}));
   if (!filename || !contentType) return c.json({ error: "filename and contentType are required" }, 400);
   if (size !== undefined && (!Number.isFinite(Number(size)) || Number(size) < 0)) {
@@ -112,7 +116,7 @@ images.post("/upload-url", requireAuth, async (c) => {
   }
   let entitlements;
   try {
-    entitlements = await getEntitlements(db, c.env, c.get("userId"));
+    entitlements = await getOrganizationEntitlements(db, c.env, c.get("organizationId")!);
   } catch (error) {
     const status = error instanceof BillingError ? error.status : 502;
     return c.json({ error: error instanceof Error ? error.message : "Could not verify account plan." }, status as 400);
@@ -125,7 +129,7 @@ images.post("/upload-url", requireAuth, async (c) => {
       tier: entitlements.tierKey,
     }, 413);
   }
-  const quotaError = await storageQuotaError(db, c.get("userId"), entitlements, Number(size) || 0);
+  const quotaError = await storageQuotaError(db, c.get("organizationId")!, entitlements, Number(size) || 0);
   if (quotaError) return c.json(quotaError, 403);
   const ext = filename.split(".").pop()?.toLowerCase() ?? "jpg";
   const imageId = crypto.randomUUID();
@@ -139,14 +143,14 @@ images.post("/upload-url", requireAuth, async (c) => {
 images.post("/confirm-upload", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const { imageId, key, width, height, tags, album, takenAt, origin } = await c.req.json().catch(() => ({}));
   if (!imageId || !key) return c.json({ error: "imageId and key are required" }, 400);
   const image = await db.getImage(imageId, projectId);
   if (!image || image.storage_key !== key) return c.json({ error: "Image upload was not found" }, 404);
   let entitlements;
   try {
-    entitlements = await getEntitlements(db, c.env, c.get("userId"));
+    entitlements = await getOrganizationEntitlements(db, c.env, c.get("organizationId")!);
   } catch (error) {
     const status = error instanceof BillingError ? error.status : 502;
     return c.json({ error: error instanceof Error ? error.message : "Could not verify account plan." }, status as 400);
@@ -190,7 +194,7 @@ images.get("/:id", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const id = c.req.param("id")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const img = await db.getImage(id, projectId);
   if (!img) return c.json({ error: "Image not found" }, 404);
   return c.json(toApiImage(img, c.env));
@@ -201,7 +205,7 @@ images.patch("/:id", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const id = c.req.param("id")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const { name, tags, album } = await c.req.json().catch(() => ({}));
   const updates: Record<string, unknown> = {};
   if (name != null) updates.name = name;
@@ -219,7 +223,7 @@ images.delete("/:id", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const id = c.req.param("id")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const img = await db.softDeleteImage(id);
   if (!img) return c.json({ error: "Image not found" }, 404);
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "delete", resource: "image", resource_id: id });
@@ -232,7 +236,7 @@ images.patch("/:id/favorite", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const id = c.req.param("id")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const current = await db.getImage(id, projectId);
   if (!current) return c.json({ error: "Image not found" }, 404);
   const img = await db.updateImage(id, { favorite: !current.favorite });
@@ -253,7 +257,7 @@ images.post("/:id/restore", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const id = c.req.param("id")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const img = await db.restoreImage(id);
   if (!img) return c.json({ error: "Image not found" }, 404);
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "restore", resource: "image", resource_id: id });
@@ -266,7 +270,7 @@ images.delete("/:id/permanent", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const id = c.req.param("id")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("userId"))) return c.json({ error: "Project not found" }, 404);
+  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
   const img = await db.hardDeleteImage(id);
   if (!img) return c.json({ error: "Image not found" }, 404);
   await db.logActivity({

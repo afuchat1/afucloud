@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAuth, requireProjectAuth } from "../middleware/auth";
+import { requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
 
 const webhooks = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
-webhooks.use("*", requireAuth, requireProjectAuth);
+webhooks.use("*", requireAuth, requireProjectAuth, requireOrganization);
 
 // PostgREST rows are snake_case; the dashboard expects camelCase (and never
 // the signing secret), so every webhook response goes through this mapper.
@@ -24,7 +24,7 @@ function toWebhook(w: any) {
 webhooks.get("/", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  const project = await db.getProject(projectId, c.get("userId"));
+  const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
   const list = await db.getWebhooks(projectId);
   return c.json(list.map(toWebhook));
@@ -34,7 +34,7 @@ webhooks.get("/", requireAuth, async (c) => {
 webhooks.post("/", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  const project = await db.getProject(projectId, c.get("userId"));
+  const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
   const { url, events = [], secret, active = true } = await c.req.json().catch(() => ({}));
   if (!url) return c.json({ error: "url is required" }, 400);
@@ -48,7 +48,7 @@ webhooks.patch("/:whId", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const whId = c.req.param("whId")!;
   const db = createDbClient(c.env);
-  const project = await db.getProject(projectId, c.get("userId"));
+  const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
   const body = await c.req.json().catch(() => ({}));
   const updates: Record<string, unknown> = {};
@@ -65,7 +65,7 @@ webhooks.delete("/:whId", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const whId = c.req.param("whId")!;
   const db = createDbClient(c.env);
-  const project = await db.getProject(projectId, c.get("userId"));
+  const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
   await db.deleteWebhook(whId, projectId);
   return c.json({ message: "Webhook deleted" });

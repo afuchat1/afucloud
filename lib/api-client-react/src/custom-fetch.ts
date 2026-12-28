@@ -11,6 +11,10 @@ export type AuthTokenGetter = () => Promise<string | null> | string | null;
 const NO_BODY_STATUS = new Set([204, 205, 304]);
 const DEFAULT_JSON_ACCEPT = "application/json, application/problem+json";
 
+// Where the dashboard stores the organization it is acting in (see
+// artifacts/afucloud/src/lib/active-organization.ts).
+const ACTIVE_ORGANIZATION_STORAGE_KEY = "afucloud.activeOrganization";
+
 // ---------------------------------------------------------------------------
 // Module-level configuration
 // ---------------------------------------------------------------------------
@@ -440,6 +444,18 @@ export async function customFetchResponse(
 
   const hasDeveloperCredential = headers.has("authorization");
   const credentials = init.credentials ?? (hasDeveloperCredential ? "omit" : "include");
+
+  // The dashboard acts inside one organization. Image projects, storage and API
+  // tokens belong to it, so every dashboard request names the organization the
+  // person picked in the sidebar (same key as lib/active-organization).
+  if (
+    typeof window !== "undefined" &&
+    !hasDeveloperCredential &&
+    !headers.has("x-afu-organization")
+  ) {
+    const organizationId = window.localStorage.getItem(ACTIVE_ORGANIZATION_STORAGE_KEY);
+    if (organizationId) headers.set("x-afu-organization", organizationId);
+  }
   if (
     typeof window !== "undefined" &&
     !hasDeveloperCredential &&

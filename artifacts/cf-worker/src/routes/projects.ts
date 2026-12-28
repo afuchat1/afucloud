@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAccountAuth, requireAuth, requireProjectAuth } from "../middleware/auth";
+import {
+  hasOrganizationPermission,
+  requireAccountAuth,
+  requireAuth,
+  requireOrganization,
+  requireProjectAuth,
+} from "../middleware/auth";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError } from "../lib/billing";
 import { enforceProjectPauses, projectAccess } from "../lib/project-access";
@@ -10,6 +16,9 @@ import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 const projects = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 projects.use("/:id", requireAuth, requireProjectAuth);
+
+/** Image projects are changed only with the organization's cloud.projects permission. */
+const manageDenied = { error: "Your organization has not given you permission to change image projects." };
 
 function slugify(name: string): string {
   return name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 60)
@@ -24,6 +33,7 @@ function toProject(project: any) {
     name: project.name,
     slug: project.slug,
     description: project.description ?? null,
+    organizationId: project.organization_id,
     userId: project.user_id,
     createdAt: project.created_at,
     updatedAt: project.updated_at ?? null,
@@ -38,25 +48,26 @@ async function withStats(db: ReturnType<typeof createDbClient>, project: any) {
 }
 
 // GET /v1/projects
-projects.get("/", requireAuth, async (c) => {
+projects.get("/", requireAuth, requireOrganization, async (c) => {
   const db = createDbClient(c.env);
   // Opening the dashboard applies the plan, so a lapsed subscription or a
   // smaller plan pauses what it no longer covers before the list is shown.
   const list = c.get("authKind") === "project_key"
-    ? [await db.getProject(c.get("projectId")!, c.get("userId"))].filter(Boolean)
-    : (await enforceProjectPauses(db, c.env, c.get("userId"))).projects;
+    ? [await db.getProject(c.get("projectId")!, c.get("organizationId")!)].filter(Boolean)
+    : (await enforceProjectPauses(db, c.env, c.get("organizationId")!)).projects;
   const withStatsList = await Promise.all(list.map(p => withStats(db, p)));
   return c.json(withStatsList);
 });
 
 // POST /v1/projects
 projects.post("/", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const { name, description } = await c.req.json().catch(() => ({}));
   if (!name) return c.json({ error: "name is required" }, 400);
   const db = createDbClient(c.env);
   let access;
   try {
-    access = await projectAccess(db, c.env, c.get("userId"));
+    access = await projectAccess(db, c.env, c.get("organizationId")!);
   } catch (error) {
     const status = error instanceof BillingError ? error.status : 502;
     return c.json({ error: error instanceof Error ? error.message : "Could not verify account plan." }, status as 400);
@@ -69,16 +80,22 @@ projects.post("/", requireAuth, requireAccountAuth, async (c) => {
       limit: access.gate.limit,
     }, 402);
   }
-  const project = await db.createProject({ name, slug: slugify(name), description, user_id: c.get("userId") });
+  const project = await db.createProject({
+    name,
+    slug: slugify(name),
+    description,
+    user_id: c.get("userId"),
+    organization_id: c.get("organizationId")!,
+  });
   await db.logActivity({ user_id: c.get("userId"), project_id: project.id, action: "create", resource: "project", resource_id: project.id });
   c.executionCtx.waitUntil(dispatchWebhook(project.id, "project.created", project, c.env));
   return c.json({ ...toProject(project), imageCount: 0, storageUsed: 0 }, 201);
 });
 
 // GET /v1/projects/:id
-projects.get("/:id", requireAuth, async (c) => {
+projects.get("/:id", requireAuth, requireOrganization, async (c) => {
   const db = createDbClient(c.env);
-  const project = await db.getProject(c.req.param("id"), c.get("userId"));
+  const project = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
   return c.json(await withStats(db, project));
 });
@@ -86,8 +103,9 @@ projects.get("/:id", requireAuth, async (c) => {
 // PATCH /v1/projects/:id
 projects.patch("/:id", requireAuth, requireAccountAuth, async (c) => {
   const db = createDbClient(c.env);
-  const existing = await db.getProject(c.req.param("id"), c.get("userId"));
+  const existing = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!existing) return c.json({ error: "Project not found" }, 404);
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const { name, description } = await c.req.json().catch(() => ({}));
   const updates: Record<string, unknown> = {};
   if (name != null) updates.name = name;
@@ -98,8 +116,9 @@ projects.patch("/:id", requireAuth, requireAccountAuth, async (c) => {
 
 // DELETE /v1/projects/:id
 projects.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
-  const existing = await db.getProject(c.req.param("id"), c.get("userId"));
+  const existing = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!existing) return c.json({ error: "Project not found" }, 404);
   await db.deleteProject(c.req.param("id"));
   await db.logActivity({ user_id: c.get("userId"), action: "delete", resource: "project", resource_id: c.req.param("id") });
@@ -108,8 +127,9 @@ projects.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
 
 // POST /v1/projects/:id/pause
 projects.post("/:id/pause", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
-  const existing = await db.getProject(c.req.param("id"), c.get("userId"));
+  const existing = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!existing) return c.json({ error: "Project not found" }, 404);
   const updated = await db.updateProject(c.req.param("id"), {
     paused_at: new Date().toISOString(),
@@ -123,10 +143,11 @@ projects.post("/:id/pause", requireAuth, requireAccountAuth, async (c) => {
 // Unpausing is a swap: the plan keeps its number of active projects, so the
 // person has to pause one before another can serve again.
 projects.post("/:id/resume", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
-  const existing = await db.getProject(c.req.param("id"), c.get("userId"));
+  const existing = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!existing) return c.json({ error: "Project not found" }, 404);
-  const access = await projectAccess(db, c.env, c.get("userId"));
+  const access = await projectAccess(db, c.env, c.get("organizationId")!);
   const blocker = resumeBlocker(access.gate, activeProjects(access.projects).length);
   if (blocker) {
     return c.json({ error: blocker, upgradeRequired: true, limit: access.gate.limit }, 402);
@@ -137,9 +158,9 @@ projects.post("/:id/resume", requireAuth, requireAccountAuth, async (c) => {
 });
 
 // GET /v1/projects/:id/stats
-projects.get("/:id/stats", requireAuth, async (c) => {
+projects.get("/:id/stats", requireAuth, requireOrganization, async (c) => {
   const db = createDbClient(c.env);
-  const project = await db.getProject(c.req.param("id"), c.get("userId"));
+  const project = await db.getProject(c.req.param("id"), c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
   return c.json(await db.getImageStats(c.req.param("id")));
 });

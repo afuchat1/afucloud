@@ -40,7 +40,7 @@ import {
 } from '@/components/hosting-console';
 import { getActiveOrganizationId, organizationHeaders, setActiveOrganizationId } from '@/lib/active-organization';
 import {
-  canManageOrganization,
+  holdsPermission,
   organizationsFetch,
   type Organization,
 } from '@/lib/organizations-client';
@@ -147,7 +147,8 @@ export default function HostingPage() {
   });
   const organizations = organizationsQuery.data ?? [];
   const activeOrganization = organizations.find((organization) => organization.id === organizationId) ?? null;
-  const canManage = canManageOrganization(activeOrganization?.role);
+  const canManage = holdsPermission(activeOrganization?.role, activeOrganization?.permissions, 'hosting.projects');
+  const canConnectGithub = holdsPermission(activeOrganization?.role, activeOrganization?.permissions, 'hosting.github');
 
   useEffect(() => {
     if (organizations.length === 0) return;
@@ -409,8 +410,8 @@ export default function HostingPage() {
             <button
               type="button"
               onClick={() => connectMutation.mutate()}
-              disabled={connectMutation.isPending || !canManage}
-              title={canManage ? undefined : 'Only organization owners and admins can connect GitHub'}
+              disabled={connectMutation.isPending || !canConnectGithub}
+              title={canConnectGithub ? undefined : 'Your organization has not given you permission to connect GitHub'}
               data-testid="button-connect-github"
               className="inline-flex items-center gap-1.5 rounded-md border border-input px-2.5 py-1.5 text-[13px] font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50"
             >
@@ -421,7 +422,7 @@ export default function HostingPage() {
               type="button"
               onClick={() => setOpen(true)}
               disabled={installations.length === 0 || !canManage}
-              title={canManage ? undefined : 'Only organization owners and admins can create sites'}
+              title={canManage ? undefined : 'Your organization has not given you permission to create sites'}
               data-testid="button-new-site"
               className="inline-flex items-center gap-1.5 rounded-md bg-[#07965B] px-3 py-1.5 text-[13px] font-bold text-white transition-colors hover:bg-[#068A53] disabled:opacity-50"
             >

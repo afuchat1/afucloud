@@ -3,14 +3,15 @@
  *
  * Enforcement also runs whenever a person opens their projects, but a lapsed
  * subscription has to stop serving even when nobody is looking, so the cron
- * applies every account's plan once a day — to API projects and hosted sites.
+ * applies every plan once a day — to the API projects of every organization and
+ * to every account's hosted sites.
  */
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { enforceProjectPauses } from "./project-access";
 import { enforceHostingSitePauses } from "./hosting-access";
 
-/** Bounds one cron run; the next run continues with the remaining accounts. */
+/** Bounds one cron run; the next run continues with the remaining tenants. */
 const MAX_ACCOUNTS_PER_RUN = 500;
 
 export async function runProjectPlanSweep(env: Env, db: ReturnType<typeof createDbClient>) {
@@ -18,17 +19,19 @@ export async function runProjectPlanSweep(env: Env, db: ReturnType<typeof create
     db.getProjectsForPlanSweep(),
     db.getHostingSitesForPlanSweep().catch(() => []),
   ]);
-  const userIds = [...new Set([
-    ...projectRows.map(row => row.user_id),
-    ...siteRows.map(row => row.user_id),
-  ])].slice(0, MAX_ACCOUNTS_PER_RUN);
+  // API projects are counted per organization; hosted sites still belong to the
+  // account that deployed them.
+  const organizationIds = [...new Set(projectRows.map(row => row.organization_id).filter(Boolean))]
+    .slice(0, MAX_ACCOUNTS_PER_RUN);
+  const userIds = [...new Set(siteRows.map(row => row.user_id))].slice(0, MAX_ACCOUNTS_PER_RUN);
   let paused = 0;
-  for (const userId of userIds) {
-    const [projects, sites] = await Promise.all([
-      enforceProjectPauses(db, env, userId).catch(() => null),
-      enforceHostingSitePauses(db, env, userId).catch(() => null),
-    ]);
-    paused += (projects?.paused ?? 0) + (sites?.paused ?? 0);
+  for (const organizationId of organizationIds) {
+    const projects = await enforceProjectPauses(db, env, organizationId).catch(() => null);
+    paused += projects?.paused ?? 0;
   }
-  return { accounts: userIds.length, paused };
+  for (const userId of userIds) {
+    const sites = await enforceHostingSitePauses(db, env, userId).catch(() => null);
+    paused += sites?.paused ?? 0;
+  }
+  return { organizations: organizationIds.length, accounts: userIds.length, paused };
 }

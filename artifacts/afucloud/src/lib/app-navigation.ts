@@ -2,6 +2,7 @@ import {
   Activity,
   BarChart3,
   BookOpen,
+  Building2,
   FolderOpen,
   Globe2,
   HardDrive,
@@ -102,6 +103,13 @@ export const appNavigationItems: AppNavigationItem[] = [
     icon: BookOpen,
     section: 'Resources',
     keywords: ['documentation', 'guides', 'api reference', 'help'],
+  },
+  {
+    name: 'Organization',
+    href: '/organization',
+    icon: Building2,
+    section: 'Account',
+    keywords: ['team', 'members', 'permissions', 'access', 'roles', 'billing', 'tenant'],
   },
   {
     name: 'Settings',

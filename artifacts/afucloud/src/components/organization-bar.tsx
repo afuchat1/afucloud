@@ -1,19 +1,14 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
-import { Building2, Trash2, UserPlus, Users } from 'lucide-react';
-import {
-  canManageOrganization,
-  organizationsFetch,
-  type Organization,
-  type OrganizationMember,
-  type OrganizationRole,
-} from '@/lib/organizations-client';
+import { Link } from '@/lib/navigation';
+import { Building2, Settings2, UserPlus } from 'lucide-react';
+import { organizationsFetch, type Organization, type OrganizationRole } from '@/lib/organizations-client';
 
 type Props = {
   organizations: Organization[];
@@ -28,28 +23,17 @@ const roleLabels: Record<OrganizationRole, string> = {
   member: 'Member',
 };
 
+/**
+ * The organization strip above a product page: which organization this page
+ * acts in, the access this account holds there, and a way into its settings.
+ */
 export function OrganizationBar({ organizations, activeId, onSelect, onChanged }: Props) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
-  const [teamOpen, setTeamOpen] = useState(false);
   const [name, setName] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<OrganizationRole>('member');
 
   const active = organizations.find((organization) => organization.id === activeId) ?? null;
-  const canManage = canManageOrganization(active?.role);
-
-  const membersQuery = useQuery({
-    queryKey: ['organizations', activeId, 'members'],
-    queryFn: () => organizationsFetch<OrganizationMember[]>(`/v1/organizations/${activeId}/members`),
-    enabled: teamOpen && Boolean(activeId),
-  });
-
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['organizations'] });
-    onChanged();
-  };
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -61,54 +45,12 @@ export function OrganizationBar({ organizations, activeId, onSelect, onChanged }
       toast({ title: 'Organization created', description: `${organization.name} is ready.` });
       setCreateOpen(false);
       setName('');
+      void queryClient.invalidateQueries({ queryKey: ['organizations'] });
       onSelect(organization.id);
-      refresh();
+      onChanged();
     },
     onError: (error: Error) => {
       toast({ title: 'Could not create the organization', description: error.message, variant: 'destructive' });
-    },
-  });
-
-  const inviteMutation = useMutation({
-    mutationFn: () =>
-      organizationsFetch<OrganizationMember[]>(`/v1/organizations/${activeId}/members`, {
-        method: 'POST',
-        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
-      }),
-    onSuccess: (members) => {
-      queryClient.setQueryData(['organizations', activeId, 'members'], members);
-      toast({ title: 'Member added', description: `${inviteEmail} can now open this organization.` });
-      setInviteEmail('');
-      setInviteRole('member');
-    },
-    onError: (error: Error) => {
-      toast({ title: 'Could not add the member', description: error.message, variant: 'destructive' });
-    },
-  });
-
-  const roleMutation = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: OrganizationRole }) =>
-      organizationsFetch<OrganizationMember[]>(`/v1/organizations/${activeId}/members/${userId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ role }),
-      }),
-    onSuccess: (members) => queryClient.setQueryData(['organizations', activeId, 'members'], members),
-    onError: (error: Error) => {
-      toast({ title: 'Could not change the role', description: error.message, variant: 'destructive' });
-    },
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: (userId: string) =>
-      organizationsFetch<OrganizationMember[]>(`/v1/organizations/${activeId}/members/${userId}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (members) => {
-      queryClient.setQueryData(['organizations', activeId, 'members'], members);
-      refresh();
-    },
-    onError: (error: Error) => {
-      toast({ title: 'Could not remove the member', description: error.message, variant: 'destructive' });
     },
   });
 
@@ -138,16 +80,11 @@ export function OrganizationBar({ organizations, activeId, onSelect, onChanged }
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1.5"
-          onClick={() => setTeamOpen(true)}
-          disabled={!active}
-          data-testid="button-organization-team"
-        >
-          <Users className="h-3.5 w-3.5" />
-          Team
+        <Button variant="outline" size="sm" className="gap-1.5" asChild>
+          <Link href="/organization" data-testid="link-organization-settings">
+            <Settings2 className="h-3.5 w-3.5" />
+            Organization settings
+          </Link>
         </Button>
         <Button
           variant="ghost"
@@ -184,7 +121,8 @@ export function OrganizationBar({ organizations, activeId, onSelect, onChanged }
                 data-testid="input-organization-name"
               />
               <p className="text-xs text-muted-foreground">
-                Sites, builds, previews and domains in this organization are shared with its members.
+                Sites, projects and domains belong to the organization. Adding another one costs nothing — you pay for the
+                projects inside it.
               </p>
             </div>
             <div className="flex justify-end gap-2">
@@ -196,109 +134,6 @@ export function OrganizationBar({ organizations, activeId, onSelect, onChanged }
               </Button>
             </div>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={teamOpen} onOpenChange={setTeamOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{active ? `${active.name} members` : 'Members'}</DialogTitle>
-          </DialogHeader>
-
-          {canManage && (
-            <form
-              className="space-y-2 rounded-md border border-border p-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                inviteMutation.mutate();
-              }}
-            >
-              <Label htmlFor="member-email">Add a member</Label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  id="member-email"
-                  type="email"
-                  value={inviteEmail}
-                  onChange={(event) => setInviteEmail(event.target.value)}
-                  placeholder="teammate@company.com"
-                  required
-                  data-testid="input-member-email"
-                />
-                <select
-                  value={inviteRole}
-                  onChange={(event) => setInviteRole(event.target.value as OrganizationRole)}
-                  aria-label="Member role"
-                  className="h-10 rounded-md border border-input bg-background px-2 text-sm"
-                  data-testid="select-member-role"
-                >
-                  <option value="member">Member</option>
-                  <option value="admin">Admin</option>
-                  {active?.role === 'owner' && <option value="owner">Owner</option>}
-                </select>
-                <Button type="submit" disabled={inviteMutation.isPending} data-testid="button-add-member">
-                  {inviteMutation.isPending ? 'Adding…' : 'Add'}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Members can view builds and previews. Admins can also deploy and change settings.
-              </p>
-            </form>
-          )}
-
-          <div className="space-y-2">
-            {membersQuery.isLoading ? (
-              <p className="text-sm text-muted-foreground">Loading members…</p>
-            ) : (
-              (membersQuery.data ?? []).map((member) => (
-                <div
-                  key={member.userId}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{member.name || member.email || 'Member'}</p>
-                    {member.name && member.email && (
-                      <p className="truncate text-xs text-muted-foreground">{member.email}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {canManage ? (
-                      <select
-                        value={member.role}
-                        onChange={(event) =>
-                          roleMutation.mutate({ userId: member.userId, role: event.target.value as OrganizationRole })
-                        }
-                        aria-label={`Role for ${member.email ?? member.userId}`}
-                        className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                        data-testid={`select-role-${member.userId}`}
-                      >
-                        <option value="member">Member</option>
-                        <option value="admin">Admin</option>
-                        {active?.role === 'owner' && <option value="owner">Owner</option>}
-                      </select>
-                    ) : (
-                      <Badge variant="outline" className="text-xs">{roleLabels[member.role]}</Badge>
-                    )}
-                    {canManage && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => removeMutation.mutate(member.userId)}
-                        disabled={removeMutation.isPending}
-                        aria-label={`Remove ${member.email ?? member.userId}`}
-                        data-testid={`button-remove-${member.userId}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-            {membersQuery.error && (
-              <p className="text-sm text-destructive">{(membersQuery.error as Error).message}</p>
-            )}
-          </div>
         </DialogContent>
       </Dialog>
     </div>

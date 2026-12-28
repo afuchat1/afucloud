@@ -1,14 +1,16 @@
 import { Router, type IRouter } from "express";
 import { eq, and } from "drizzle-orm";
 import { db, webhooksTable, projectsTable } from "@workspace/db";
-import { requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
+import { requireAuth, requireOrganization, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
 
-router.use("/v1/projects/:projectId/webhooks", requireAuth, requireProjectAuth);
+router.use("/v1/projects/:projectId/webhooks", requireAuth, requireProjectAuth, requireOrganization);
 
-async function assertProjectOwner(projectId: string, userId: string, res: Parameters<Parameters<typeof router.get>[1]>[1]): Promise<boolean> {
-  const [p] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, projectId), eq(projectsTable.userId, userId))).limit(1);
+/** A project belongs to the organization, so the organization is what scopes the check. */
+async function assertProjectOwner(projectId: string, organizationId: string, res: Parameters<Parameters<typeof router.get>[1]>[1]): Promise<boolean> {
+  const [p] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.organizationId, organizationId))).limit(1);
   if (!p) { res.status(404).json({ error: "Project not found" }); return false; }
   return true;
 }
@@ -23,7 +25,7 @@ function toWebhook(w: typeof webhooksTable.$inferSelect) {
 // GET /v1/projects/:projectId/webhooks
 router.get("/v1/projects/:projectId/webhooks", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const webhooks = await db.select().from(webhooksTable).where(eq(webhooksTable.projectId, projectId));
   res.json(webhooks.map(toWebhook));
 });
@@ -31,7 +33,7 @@ router.get("/v1/projects/:projectId/webhooks", requireAuth, async (req: AuthRequ
 // POST /v1/projects/:projectId/webhooks
 router.post("/v1/projects/:projectId/webhooks", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const { url, events, secret } = req.body ?? {};
   if (!url || !events) { res.status(400).json({ error: "url and events are required" }); return; }
   const [webhook] = await db.insert(webhooksTable).values({ projectId, url, events, secret }).returning();
@@ -41,7 +43,7 @@ router.post("/v1/projects/:projectId/webhooks", requireAuth, async (req: AuthReq
 // PATCH /v1/projects/:projectId/webhooks/:id
 router.patch("/v1/projects/:projectId/webhooks/:id", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const { url, events, active, secret } = req.body ?? {};
   const updates: Record<string, unknown> = {};
   if (url != null) updates.url = url;
@@ -56,7 +58,7 @@ router.patch("/v1/projects/:projectId/webhooks/:id", requireAuth, async (req: Au
 // DELETE /v1/projects/:projectId/webhooks/:id
 router.delete("/v1/projects/:projectId/webhooks/:id", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { projectId, id } = req.params as { projectId: string; id: string };
-  if (!await assertProjectOwner(projectId, req.userId!, res)) return;
+  if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
   const [deleted] = await db.delete(webhooksTable).where(and(eq(webhooksTable.id, id), eq(webhooksTable.projectId, projectId))).returning();
   if (!deleted) { res.status(404).json({ error: "Webhook not found" }); return; }
   res.json({ message: "Webhook deleted" });

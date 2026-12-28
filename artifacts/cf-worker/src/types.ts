@@ -80,6 +80,8 @@ export interface AuthVariables {
   // header or the caller's first membership.
   organizationId?: string;
   organizationRole?: "owner" | "admin" | "member";
+  // What the organization granted this member; owners hold every permission.
+  organizationPermissions?: string[];
   scopes: string[];
 }
 
