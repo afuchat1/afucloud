@@ -1,6 +1,8 @@
 /**
  * The registrar wants a phone number as "+<calling code>.<national number>".
- * People rarely type the dot, so it is put in for them while they type.
+ * The form never inserts that dot while the person types — rewriting the field
+ * on every keystroke moved the caret to the end — so the number is kept exactly
+ * as typed and the dot is added only when it is sent to the registrar.
  */
 
 /** ISO 3166-1 alpha-2 country code → international calling code. */
@@ -251,45 +253,82 @@ const CALLING_CODES: Record<string, string> = {
   ZW: '263',
 };
 
+const CALLING_CODE_SET = new Set(Object.values(CALLING_CODES));
+
+function callingCodeFor(countryCode: string): string {
+  return CALLING_CODES[countryCode.trim().toUpperCase()] ?? '';
+}
+
+/** The longest calling code the digits start with, if any. */
+function leadingCallingCode(digits: string): string {
+  for (const length of [3, 2, 1]) {
+    const prefix = digits.slice(0, length);
+    if (prefix.length === length && CALLING_CODE_SET.has(prefix)) return prefix;
+  }
+  return '';
+}
+
 /**
  * Writes a typed phone number in the registrar's dotted form: the calling code,
  * a dot, then the national number. A leading trunk zero ("0700…") is dropped in
  * favour of the country's calling code, and a dot typed by hand wins over the
  * country's own code.
  */
-export function formatRegistrantPhone(value: string, countryCode = ''): string {  const digits = value.replace(/\D/g, '');
-  if (!digits) return value.trim().startsWith('+') ? '+' : '';
-
-  const mapped = CALLING_CODES[countryCode.trim().toUpperCase()] ?? '';
+export function formatRegistrantPhone(value: string, countryCode = ''): string {
   const typed = value.trim();
-  if (!typed.startsWith('+') && mapped && digits.startsWith('0')) {
+  const digits = typed.replace(/\D/g, '');
+  if (!digits) return typed.startsWith('+') ? '+' : '';
+  const mapped = callingCodeFor(countryCode);
+
+  // No "+" yet: the digits are a national number for the chosen country.
+  if (!typed.startsWith('+')) {
     const national = digits.replace(/^0+/, '');
-    return national ? `+${mapped}.${national}` : `+${mapped}`;
+    if (mapped) return national ? `+${mapped}.${national}` : `+${mapped}`;
+    const callingCode = digits.slice(0, Math.min(digits.length, 3));
+    const rest = digits.slice(callingCode.length);
+    return rest ? `+${callingCode}.${rest}` : `+${callingCode}`;
   }
 
   const dot = typed.indexOf('.');
-  const beforeDot = dot > 0 ? typed.slice(0, dot).replace(/\D/g, '').length : 0;
-  const callingCodeLength = beforeDot > 0
-    ? Math.min(beforeDot, 3)
-    : mapped
-      ? mapped.length
-      : Math.min(digits.length, 3);
-  const callingCode = digits.slice(0, callingCodeLength);
-  const national = digits.slice(callingCodeLength);
+  let callingCode = dot > 0 ? typed.slice(0, dot).replace(/\D/g, '').slice(0, 3) : '';
+  if (!callingCode) {
+    callingCode = mapped && digits.startsWith(mapped) ? mapped : leadingCallingCode(digits);
+  }
+  if (!callingCode) callingCode = digits.slice(0, Math.min(digits.length, 3));
+  const national = digits.slice(callingCode.length);
   return national ? `+${callingCode}.${national}` : `+${callingCode}`;
 }
 
-/** Moves an existing number to another country's calling code. */
-export function withCountryCallingCode(value: string, countryCode: string): string {
-  const callingCode = CALLING_CODES[countryCode.trim().toUpperCase()] ?? '';
-  const dot = value.indexOf('.');
+/**
+ * The same number as the field shows it: the calling code and the digits with no
+ * dot, so nothing is rewritten under the caret while the person types.
+ */
+export function phoneForInput(value: string, countryCode = ''): string {
+  return formatRegistrantPhone(value, countryCode).replace('.', '');
+}
+
+/**
+ * Moves an existing number to another country's calling code. The national
+ * digits stay, the old calling code is replaced, and the field still shows no dot.
+ */
+export function withCountryCallingCode(value: string, countryCode: string, fromCountryCode = ''): string {
+  const callingCode = callingCodeFor(countryCode);
   if (!callingCode) return value;
-  if (dot < 0) {
-    // Nothing typed yet: the field starts with the new calling code ready.
-    return value.replace(/\D/g, '') ? formatRegistrantPhone(value, countryCode) : `+${callingCode}`;
+  const digits = value.replace(/\D/g, '');
+  if (!digits) return `+${callingCode}`;
+  const from = callingCodeFor(fromCountryCode);
+  const dot = value.indexOf('.');
+  let national: string;
+  if (dot >= 0) {
+    national = value.slice(dot + 1).replace(/\D/g, '');
+  } else if (from && digits.startsWith(from)) {
+    national = digits.slice(from.length);
+  } else if (value.trim().startsWith('+')) {
+    national = digits.slice((leadingCallingCode(digits) || digits.slice(0, 3)).length);
+  } else {
+    national = digits.replace(/^0+/, '');
   }
-  const national = value.slice(dot + 1).replace(/\D/g, '');
-  return national ? `+${callingCode}.${national}` : `+${callingCode}`;
+  return national ? `+${callingCode}${national}` : `+${callingCode}`;
 }
 
 let regionNames: Intl.DisplayNames | null = null;

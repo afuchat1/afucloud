@@ -22,7 +22,7 @@ import {
   saveCartRegistrant, withoutCartDomains,
   type CartRegistrant, type RegistrantField,
 } from '@/lib/domain-cart';
-import { formatRegistrantPhone, withCountryCallingCode } from '@/lib/phone';
+import { formatRegistrantPhone, phoneForInput, withCountryCallingCode } from '@/lib/phone';
 import { CountrySelect } from '@/components/country-select';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
 import { Link } from '@/lib/navigation';
@@ -151,9 +151,9 @@ export default function DomainsPage() {
       return {
         email: profile.email || '',
         name: profile.name || '',
-        // The registrar wants "+256.700000000"; a profile phone without the dot
-        // is written in that form here instead of being asked for again.
-        phone: formatRegistrantPhone(profile.phone || '', countryCode),
+        // The field shows the calling code and the digits with no dot, so the
+        // number can still be corrected without the caret jumping about.
+        phone: phoneForInput(profile.phone || '', countryCode),
         organization: profile.company || '',
         street: profile.address?.street || '',
         city: profile.address?.city || '',
@@ -230,6 +230,13 @@ export default function DomainsPage() {
   const pastOrders = orders.filter(
     order => order.status !== 'pending_payment' && order.status !== 'creating_checkout',
   );
+  // A cart whose domains are already reserved has a payment link waiting, so the
+  // cart offers that link instead of failing with "already waiting for payment".
+  const reservedCheckoutUrl = cart.length > 0 &&
+    cart.every(item => reservedOrders.some(order => order.domainName === item.domainName && order.purchaseUrl))
+    ? reservedOrders.find(order => order.purchaseUrl && cart.some(item => item.domainName === order.domainName))
+      ?.purchaseUrl ?? null
+    : null;
 
   // Discarding releases the domain, so the person can clear a reservation they
   // no longer want instead of waiting for it to expire.
@@ -296,7 +303,9 @@ export default function DomainsPage() {
     if (key === 'countryCode') rememberCountryCode(value.toUpperCase());
     setRegistrant(current => {
       if (key === 'countryCode') return { ...current, countryCode: value.toUpperCase() };
-      if (key === 'phone') return { ...current, phone: formatRegistrantPhone(value, current.countryCode) };
+      // The field keeps exactly what was typed; the dot the registrar wants is
+      // added when the number is sent on, so the caret never moves.
+      if (key === 'phone') return { ...current, phone: value.replace(/\./g, '') };
       return { ...current, [key]: value };
     });
   };
@@ -307,9 +316,15 @@ export default function DomainsPage() {
     setRegistrant(current => ({
       ...current,
       countryCode,
-      phone: withCountryCallingCode(current.phone, countryCode),
+      phone: withCountryCallingCode(current.phone, countryCode, current.countryCode),
     }));
   };
+
+  /** The registrant in the dotted form the registrar stores and validates. */
+  const registrarRegistrant = (person: CartRegistrant): CartRegistrant => ({
+    ...person,
+    phone: formatRegistrantPhone(person.phone, person.countryCode),
+  });
 
   /** Keeps the profile in step with the registrant form. Never blocks checkout. */
   const persistRegistrantToProfile = async (person: CartRegistrant) => {
@@ -338,16 +353,21 @@ export default function DomainsPage() {
   const startCartCheckout = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!cart.length || !acceptedTerms) return;
+    if (reservedCheckoutUrl) {
+      window.location.assign(reservedCheckoutUrl);
+      return;
+    }
     if (missingRegistrantFields(registrant).length > 0) {
       setCheckoutError('Fill in the contact details the registrar needs before paying.');
       return;
     }
     setCheckoutBusy(true);
     setCheckoutError('');
+    const forRegistrar = registrarRegistrant(registrant);
     try {
       // Any detail filled in here has to reach the profile first: the order files
       // the account's own registrant details, not the request body.
-      await persistRegistrantToProfile(registrant);
+      await persistRegistrantToProfile(forRegistrar);
       const response = await jsonFetch<{ groupId: string; purchaseUrl: string }>(
         '/v1/domains/registrations/cart-checkout',
         {
@@ -355,12 +375,12 @@ export default function DomainsPage() {
           body: JSON.stringify({
             domains: cart.map(item => item.domainName),
             registrationYears: years,
-            registrant,
+            registrant: forRegistrar,
             contactExtensions: {},
           }),
         },
       );
-      const saved = saveCartRegistrant(response.groupId, registrant);
+      const saved = saveCartRegistrant(response.groupId, forRegistrar);
       void queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
       if (!saved) {
         toast({
@@ -666,7 +686,8 @@ export default function DomainsPage() {
                               value={registrant[field.key]}
                               onChange={event => setContact(field.key, event.target.value)}
                               placeholder={field.placeholder}
-                              maxLength={120}
+                              inputMode={field.key === 'phone' ? 'tel' : undefined}
+                              maxLength={field.key === 'phone' ? 24 : 120}
                               className="mt-1"
                               required
                             />
@@ -692,6 +713,13 @@ export default function DomainsPage() {
               </span>
             </label>
 
+            {reservedCheckoutUrl && (
+              <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                This domain is already reserved for your account and is waiting for payment. Complete the payment to
+                register it.
+              </p>
+            )}
+
             {checkoutError && (
               <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                 {checkoutError}
@@ -702,14 +730,20 @@ export default function DomainsPage() {
               <Button type="button" variant="outline" onClick={() => setCheckoutOpen(false)} disabled={checkoutBusy}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading || !contactComplete}
-                data-testid="button-pay-domain-cart"
-              >
-                {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
-                Pay {formatMoney(cartTotal, 'USD')}
-              </Button>
+              {reservedCheckoutUrl ? (
+                <Button asChild data-testid="link-complete-cart-payment">
+                  <a href={reservedCheckoutUrl}>Complete payment</a>
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading || !contactComplete}
+                  data-testid="button-pay-domain-cart"
+                >
+                  {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Pay {formatMoney(cartTotal, 'USD')}
+                </Button>
+              )}
             </DialogFooter>
           </form>
         </DialogContent>

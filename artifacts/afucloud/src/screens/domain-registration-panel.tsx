@@ -9,7 +9,8 @@ import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import { rememberedCountryCode } from '@/lib/domain-cart';
-import { formatRegistrantPhone } from '@/lib/phone';
+import { formatRegistrantPhone, phoneForInput, withCountryCallingCode } from '@/lib/phone';
+import { CountrySelect } from '@/components/country-select';
 import { Link } from '@/lib/navigation';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
@@ -258,7 +259,7 @@ export function DomainRegistrationPanel({
     const fromProfile: Registrant = {
       email: profile.email || '',
       name: profile.name || '',
-      phone: formatRegistrantPhone(profile.phone || '', countryCode),
+      phone: phoneForInput(profile.phone || '', countryCode),
       organization: profile.company || '',
       street: profile.address?.street || '',
       city: profile.address?.city || '',
@@ -413,7 +414,7 @@ export function DomainRegistrationPanel({
         body: JSON.stringify({
           domainName: quote.domainName,
           registrationYears,
-          registrant,
+          registrant: { ...registrant, phone: formatRegistrantPhone(registrant.phone, registrant.countryCode) },
           contactExtensions,
         }),
       });
@@ -449,7 +450,10 @@ export function DomainRegistrationPanel({
     try {
       const updated = await jsonFetch<DomainOrder>(`/v1/domains/registrations/orders/${encodeURIComponent(order.id)}/register`, {
         method: 'POST',
-        body: JSON.stringify({ registrant, contactExtensions }),
+        body: JSON.stringify({
+          registrant: { ...registrant, phone: formatRegistrantPhone(registrant.phone, registrant.countryCode) },
+          contactExtensions,
+        }),
       });
       syncOrder(updated);
       await persistRegistrantToProfile(registrant);
@@ -480,7 +484,8 @@ export function DomainRegistrationPanel({
         method: 'PATCH',
         body: JSON.stringify({
           name: person.name,
-          phone: person.phone,
+          // The field shows no dot; the profile keeps the registrar's form.
+          phone: formatRegistrantPhone(person.phone, person.countryCode),
           company: person.organization,
           address: {
             street: person.street,
@@ -501,10 +506,19 @@ export function DomainRegistrationPanel({
   const setContact = (field: keyof Registrant, value: string) => {
     setRegistrant(current => {
       if (field === 'countryCode') return { ...current, countryCode: value.toUpperCase() };
-      // The registrar wants "+256.700000000", so the dot is put in as they type.
-      if (field === 'phone') return { ...current, phone: formatRegistrantPhone(value, current.countryCode) };
+      // The field keeps exactly what was typed; the dot the registrar wants is
+      // added when the number is sent on, so the caret never moves.
+      if (field === 'phone') return { ...current, phone: value.replace(/\./g, '') };
       return { ...current, [field]: value };
     });
+  };
+  /** Picking a country sets the calling code in front of the phone number. */
+  const chooseCountry = (countryCode: string) => {
+    setRegistrant(current => ({
+      ...current,
+      countryCode,
+      phone: withCountryCallingCode(current.phone, countryCode, current.countryCode),
+    }));
   };
   const setExtensionContact = (name: string, value: unknown) => {
     setContactExtensions(current => {
@@ -549,15 +563,23 @@ export function DomainRegistrationPanel({
           ['name', 'Full legal name', 'Jane Doe'],
           ['organization', 'Organization (optional)', ''],
           ['email', 'Email', 'name@example.com'],
-          ['phone', 'Phone (+country.number)', '+256.700000000'],
+          ['phone', 'Phone (+country code and number)', '+256700000000'],
           ['street', 'Street address', '123 Main Street'],
           ['city', 'City', 'Kampala'],
           ['state', 'State / region', 'Central Region'],
           ['postalCode', 'Postal code', ''],
-          ['countryCode', 'Country code (2 letters)', 'UG'],
+          ['countryCode', 'Country', ''],
         ] as const).map(([field, title, placeholder]) => (
           <div key={field} className="space-y-1.5">
             <Label htmlFor={`registrant-${field}`}>{title}</Label>
+            {field === 'countryCode' ? (
+              <CountrySelect
+                id={`registrant-${field}`}
+                value={registrant.countryCode}
+                onChange={chooseCountry}
+                required
+              />
+            ) : (
             <Input
               id={`registrant-${field}`}
               data-testid={`input-registrant-${field}`}
@@ -573,13 +595,14 @@ export function DomainRegistrationPanel({
                         : field === 'city' ? 'address-level2'
                           : field === 'state' ? 'address-level1'
                             : field === 'postalCode' ? 'postal-code'
-                              : field === 'countryCode' ? 'country-name'
-                                : undefined
+                              : undefined
               }
-              pattern={field === 'phone' ? '[+][1-9][0-9]{0,2}[.][0-9]{4,14}' : field === 'countryCode' ? '[A-Za-z]{2}' : undefined}
+              pattern={field === 'phone' ? '[+]?[0-9][0-9 ()-]{5,24}' : undefined}
+              inputMode={field === 'phone' ? 'tel' : undefined}
               required={!['organization', 'state'].includes(field)}
-              maxLength={field === 'countryCode' ? 2 : 250}
+              maxLength={field === 'phone' ? 24 : 250}
             />
+            )}
           </div>
         ))}
       </div>

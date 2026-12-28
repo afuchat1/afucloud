@@ -75,8 +75,16 @@ export type RegistrantField = {
 };
 
 const REGISTRANT_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Cloudflare writes a phone as a calling code, a dot, then the national number.
-const REGISTRANT_PHONE = /^\+[1-9]\d{0,2}\.\d{4,14}$/;
+
+/**
+ * The phone field keeps the number as it was typed — with the calling code but
+ * no dot — and the registrar's "+256.700000000" form is written when the number
+ * is sent on. Only the digits matter here: the exact form is checked then.
+ */
+function phoneIsComplete(value: string): boolean {
+  const digits = value.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 15;
+}
 
 /**
  * The account details the registrar still needs. The purchase files the signed-in
@@ -88,8 +96,8 @@ export function missingRegistrantFields(person: CartRegistrant): RegistrantField
   if (!REGISTRANT_EMAIL.test(person.email.trim())) {
     missing.push({ key: 'email', label: 'Email', placeholder: 'name@example.com', type: 'email' });
   }
-  if (!REGISTRANT_PHONE.test(person.phone.trim())) {
-    missing.push({ key: 'phone', label: 'Phone', placeholder: '+256.700000000', type: 'tel' });
+  if (!phoneIsComplete(person.phone)) {
+    missing.push({ key: 'phone', label: 'Phone', placeholder: '+256700000000', type: 'tel' });
   }
   if (!person.street.trim()) missing.push({ key: 'street', label: 'Street address', placeholder: '1 Main Street' });
   if (!person.city.trim()) missing.push({ key: 'city', label: 'City', placeholder: 'Kampala' });
