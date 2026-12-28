@@ -50,6 +50,20 @@ test("new sign-in alerts are AfuCloud branded and show the address, device, loca
   assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
 });
 
+test("a billing pause email names the site and the plan problem", () => {
+  const email = renderTransactionalEmail(
+    "site_paused",
+    { site: "amkaweesi-2cbeb7", reason: "plan_limit" },
+    "Alex",
+  );
+
+  assert.match(email.subject, /amkaweesi-2cbeb7 was paused on AfuCloud/);
+  assert.match(email.html, /does not cover every site it hosts/);
+  assert.match(email.html, /Renew or upgrade to a paid hosting plan/);
+  assert.match(email.html, /https:\/\/cloud\.afuchat\.com\/hosting/);
+  assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
+});
+
 test("password reset emails link only to AfuCloud's own reset page", () => {
   const email = renderTransactionalEmail(
     "password_reset",

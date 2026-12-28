@@ -113,7 +113,11 @@ export function hostingCnameDomain(env: { AFU_HOSTING_CNAME_DOMAIN?: string }): 
 export function platformHostingTarget(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   providerProjectName: string,
+  platformHostname?: string | null,
 ): string {
+  // The address stored on the site is the one people already share, so it wins
+  // over anything derived from the internal provider project name.
+  if (platformHostname) return normalizeTarget(platformHostname);
   return platformSiteHostname(providerProjectName, hostingCnameDomain(env));
 }
 
@@ -128,9 +132,10 @@ export async function ensurePlatformHostingTarget(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   accountId: string,
   providerProjectName: string,
+  platformHostname?: string | null,
 ): Promise<string> {
   const providerTarget = `${providerProjectName}.pages.dev`;
-  const target = platformHostingTarget(env, providerProjectName);
+  const target = platformHostingTarget(env, providerProjectName, platformHostname);
   try {
     const domains = await listPagesDomains(accessToken, accountId, providerProjectName);
     if (!domains.some(domain => normalizeTarget(domain.name) === target)) {
@@ -353,9 +358,10 @@ export async function detachHostedSiteDomains(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   accountId: string,
   providerProjectName: string,
+  platformHostname?: string | null,
 ): Promise<void> {
   const providerHost = normalizeTarget(`${providerProjectName}.pages.dev`);
-  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName));
+  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName, platformHostname));
   const addresses = await resolvePlatformAddresses(platformHost);
   let domains: Array<{ name: string }>;
   try {
@@ -388,9 +394,10 @@ export async function releasePlatformHostnameFromPages(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   accountId: string,
   providerProjectName: string,
+  platformHostname?: string | null,
 ): Promise<void> {
   const providerHost = normalizeTarget(`${providerProjectName}.pages.dev`);
-  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName));
+  const platformHost = normalizeTarget(platformHostingTarget(env, providerProjectName, platformHostname));
   let domains: Array<{ name: string }>;
   try {
     domains = await listPagesDomains(accessToken, accountId, providerProjectName);

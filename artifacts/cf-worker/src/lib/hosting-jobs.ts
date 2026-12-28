@@ -3,7 +3,6 @@ import {
   createGitHubInstallationToken,
   hashText,
   listGitHubRepositoryFiles,
-  platformSiteUrl,
   randomUrlSafeToken,
 } from "@workspace/hosting-core";
 import {
@@ -13,7 +12,11 @@ import {
   verifyPreview,
 } from "./hosting-preview-check";
 import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
-import { ensurePlatformHostingTarget, hostingCnameDomain, releasePlatformHostnameFromPages } from "./hosting-dns";
+import {
+  ensurePlatformHostingTarget,
+  platformHostingTarget,
+  releasePlatformHostnameFromPages,
+} from "./hosting-dns";
 import { ensureWorkerPlatformHostname } from "./cloudflare-workers";
 import {
   createDirectUploadPagesDeployment,
@@ -25,6 +28,14 @@ import {
 } from "./cloudflare-pages";
 import { buildRunnerUrl, dispatchSiteBuild, runnerTarget } from "./build-dispatch";
 import { CLOUDFLARE_GITHUB_LINK_MESSAGE, isGitHubLinkError } from "./hosting-errors";
+
+/**
+ * The address a site is published on: its stored AfuCloud hostname, or the one
+ * derived from the provider project name for a row that has none yet.
+ */
+function platformSiteUrlFor(env: Env, project: any): string {
+  return `https://${platformHostingTarget(env, project.provider_project_name, project.platform_hostname)}`;
+}
 
 async function installationToken(env: Env, installationId: string): Promise<string> {
   if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
@@ -447,10 +458,7 @@ export async function synchronizeProviderDeployment(env: Env, db: DbClient, depl
     // and the dashboard previews the platform hostname, which only serves the
     // production deployment. The deployment only counts as ready once the URLs
     // the customer loads actually answer.
-    const platformUrl = platformSiteUrl(
-      project.provider_project_name,
-      hostingCnameDomain(env),
-    );
+    const platformUrl = platformSiteUrlFor(env, project);
     let status = providerStatus;
     let errorCode = providerStatus === "failed" ? "provider_build_failed" : null;
     let errorMessage = providerStatus === "failed"
@@ -552,7 +560,7 @@ export async function finalizeRunnerDeployment(
   }
   if (!project || !project.provider_account_id || !project.provider_project_name) return;
 
-  const platformUrl = platformSiteUrl(project.provider_project_name, hostingCnameDomain(env));
+  const platformUrl = platformSiteUrlFor(env, project);
   const accessToken = getCloudflarePlatformAccessToken(env);
   try {
     if (project.runtime === "worker") {
@@ -563,12 +571,14 @@ export async function finalizeRunnerDeployment(
         env,
         project.provider_account_id,
         project.provider_project_name,
+        project.platform_hostname,
       ).catch(() => {});
       await ensureWorkerPlatformHostname(
         accessToken,
         env,
         project.provider_account_id,
         project.provider_project_name,
+        project.platform_hostname,
       );
     } else {
       await ensurePlatformHostingTarget(
@@ -576,6 +586,7 @@ export async function finalizeRunnerDeployment(
         env,
         project.provider_account_id,
         project.provider_project_name,
+        project.platform_hostname,
       );
     }
   } catch {

@@ -11,7 +11,8 @@ export type EmailTemplateKey =
   | "domain_expiry_reminder"
   | "domain_expired"
   | "new_login_ip"
-  | "password_reset";
+  | "password_reset"
+  | "site_paused";
 
 export interface EmailOutboxMessage {
   id: string;
@@ -54,6 +55,24 @@ function decodeHtmlText(value: string): string {
 function cleanText(value: unknown, fallback: string, maxLength = 200): string {
   if (typeof value !== "string") return fallback;
   return value.replace(/[\r\n\t]+/g, " ").trim().slice(0, maxLength) || fallback;
+}
+
+/**
+ * The plan problem behind a billing pause, phrased for the sentence
+ * "<site> stopped serving because …". The reason is stored on the site row by
+ * the plan enforcement, so a pause a person made by hand never reaches here.
+ */
+function pauseReasonClause(value: unknown): string {
+  switch (cleanText(value, "", 40)) {
+    case "plan_expired":
+      return "the hosting fees that keep it online were not renewed, so its plan ended";
+    case "plan_limit":
+      return "the hosting plan on the account does not cover every site it hosts";
+    case "usage_limit":
+      return "the account is using more storage than its hosting plan pays for";
+    default:
+      return "its hosting plan no longer covers it";
+  }
 }
 
 function formatDate(value: unknown): string | null {
@@ -257,6 +276,21 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
           "If this was you, no action is needed. If it was not, change your password in Account settings right away.",
         ],
         action: { label: "Review account security", url: `${SITE_URL}/settings` },
+      };
+    }
+    case "site_paused": {
+      // Only the reason stored on the site is used, so the email says what the
+      // account has to fix instead of blaming the owner for a billing pause.
+      const site = escapeHtml(cleanText(payload.site, "Your site", 120));
+      return {
+        subject: `${cleanText(payload.site, "Your site", 180)} was paused on AfuCloud`,
+        preheader: "AfuCloud paused this site because of your plan.",
+        title: "Your site was paused",
+        paragraphs: [
+          `${site} stopped serving because ${pauseReasonClause(payload.reason)}.`,
+          "Renew or upgrade to a paid hosting plan in AfuCloud Hosting, then resume the site — it starts serving again as soon as the plan is active.",
+        ],
+        action: { label: "Open AfuCloud Hosting", url: `${SITE_URL}/hosting` },
       };
     }
     case "domain_expired":

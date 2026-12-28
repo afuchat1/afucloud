@@ -42,7 +42,40 @@ test("a paused site answers with the paused page, not its content", () => {
   const html = new TextDecoder().decode(files[0].content);
   assert.equal(html, PAUSED_SITE_HTML);
   assert.match(html, /This site is paused/);
-  assert.match(html, /resumed from the dashboard/);
+  assert.match(html, /resumed from the AfuCloud dashboard/);
+});
+
+test("a billing pause blames the unpaid hosting fees, not the owner or a quota", () => {
+  const decode = reason => new TextDecoder().decode(pausedSiteFiles(reason)[0].content);
+
+  for (const reason of ["plan_expired", "plan_limit", "usage_limit"]) {
+    const html = decode(reason);
+    assert.match(html, /hosting fees that keep it online are not paid/);
+    assert.doesNotMatch(html, /owner paused this site/);
+    // The visitor is told to contact the developer, the developer to upgrade.
+    assert.match(html, /If you are the client or customer:[\s\S]*contact the developer/);
+    assert.match(html, /If you are the developer:[\s\S]*renew or upgrade to a paid hosting plan/);
+  }
+
+  assert.match(decode("plan_expired"), /hosting plan that paid for this site ended and was not renewed/);
+  assert.match(decode("plan_limit"), /does not cover every site it hosts/);
+  assert.match(decode("usage_limit"), /more storage than its hosting plan pays for/);
+
+  // Only a pause a person made by hand blames the owner, and it has no billing steps.
+  const manual = decode("manual");
+  assert.match(manual, /The owner paused this site on AfuCloud/);
+  assert.doesNotMatch(manual, /What happens next/);
+});
+
+test("the paused page carries AfuCloud's real product footer", () => {
+  const html = new TextDecoder().decode(pausedSiteFiles("plan_expired")[0].content);
+
+  assert.match(html, /https:\/\/cloud\.afuchat\.com\/docs/);
+  assert.match(html, /https:\/\/www\.afuchat\.com\//);
+  assert.match(html, /https:\/\/engagera\.afuchat\.com\//);
+  assert.match(html, /https:\/\/email\.afuchat\.com\//);
+  assert.match(html, /AfuChat Technologies Limited/);
+  assert.match(html, /legal\/privacy/);
 });
 
 test("an active site is never taken down", async () => {

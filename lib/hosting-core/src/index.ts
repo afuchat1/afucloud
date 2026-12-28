@@ -62,6 +62,27 @@ export function platformSiteHostname(
   return `preview-${siteLabel(providerProjectName)}.${domain}`;
 }
 
+/**
+ * The readable label a site is published on, e.g. `preview-honeybee`. The
+ * provider project name is internal — it carries the organization and a random
+ * suffix — so the address a person shares never uses it.
+ */
+export function siteAddressName(name: string): string {
+  const base = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    // Kept well under the 63-character label limit so a collision suffix and
+    // the domain still fit, while a descriptive name is never cut mid-word.
+    .slice(0, 40);
+  return `preview-${base || "site"}`;
+}
+
+/** Public hostname for a site name, e.g. `preview-honeybee.afuchat.com`. */
+export function siteAddressHostname(name: string, domain: string = AFUCLOUD_SITE_DOMAIN): string {
+  return `${siteAddressName(name)}.${domain}`;
+}
+
 /** Public URL a hosted site is served from. */
 export function platformSiteUrl(
   providerProjectName: string,

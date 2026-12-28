@@ -50,6 +50,7 @@ import {
   readGitHubRepositoryFile,
   redactSecretValues,
   resumeBlocker,
+  siteAddressName,
   userCanAccessGitHubInstallation,
   verifyGitHubWebhookSignature,
   type GitHubRepository,
@@ -75,6 +76,7 @@ import {
   assertHostingDomainAllowance,
   assertHostingSiteAllowance,
   enforceHostingSitePauses,
+  ensureHostingSiteAddresses,
   HostingLimitError,
   hostingSiteAccess,
 } from "../lib/hosting-access";
@@ -122,6 +124,7 @@ function publicHostingProject(project: any) {
     provider: project.provider,
     providerAccountId: project.provider_account_id,
     providerProjectName: project.provider_project_name,
+    platformHostname: project.platform_hostname ?? null,
     installCommand: project.install_command,
     buildCommand: project.build_command,
     outputDirectory: project.output_directory,
@@ -342,6 +345,21 @@ function safeText(value: unknown, maxLength: number): string | null {
   return normalized.length > 0 && normalized.length <= maxLength ? normalized : null;
 }
 
+/**
+ * The readable AfuCloud address a new site is published on, e.g.
+ * preview-honeybee.afuchat.com. Two accounts may pick the same site name, so an
+ * address already in use is numbered instead of reused.
+ */
+async function allocatePlatformHostname(db: DbClient, name: string, domain: string): Promise<string> {
+  const taken = new Set(await db.listHostingPlatformHostnames().catch(() => [] as string[]));
+  const base = siteAddressName(name);
+  for (let suffix = 1; suffix < 100; suffix += 1) {
+    const hostname = `${base}${suffix === 1 ? "" : `-${suffix}`}.${domain}`;
+    if (!taken.has(hostname)) return hostname;
+  }
+  throw new Error("AfuCloud could not find a free address for this site name. Try a different name.");
+}
+
 function projectSlug(name: string, organizationId: string): string {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "site";
   const random = randomUrlSafeToken(8).toLowerCase().replace(/[_-]/g, "a").slice(0, 10);
@@ -406,6 +424,7 @@ async function hostingTargetForProject(
       env,
       project.provider_account_id,
       project.provider_project_name,
+      project.platform_hostname,
     );
   } catch {
     return providerTarget;
@@ -551,6 +570,7 @@ async function projectPlatformTarget(env: Env, accessToken: string, project: any
       env,
       project.provider_account_id,
       project.provider_project_name,
+      project.platform_hostname,
     );
   }
   const target = await ensureWorkerPlatformHostname(
@@ -558,6 +578,7 @@ async function projectPlatformTarget(env: Env, accessToken: string, project: any
     env,
     project.provider_account_id,
     project.provider_project_name,
+    project.platform_hostname,
   );
   if (!target) {
     throw new Error("AfuCloud could not attach this site's platform hostname to its Worker. Try again shortly.");
@@ -960,7 +981,17 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
     // Opening the hosting dashboard applies the plan, so a lapsed subscription
     // or a smaller plan pauses the sites it no longer covers before the list is
     // shown.
-    await enforceHostingSitePauses(db, c.env, c.get("userId")).catch(() => undefined);
+    const access = await enforceHostingSitePauses(db, c.env, c.get("userId")).catch(() => null);
+    // A site that predates readable addresses is published on the one the list
+    // shows, in the background so opening the dashboard never waits on it.
+    if (access) {
+      const publish = ensureHostingSiteAddresses(db, c.env, access.sites).catch(() => undefined);
+      try {
+        c.executionCtx.waitUntil(publish);
+      } catch {
+        await publish;
+      }
+    }
     const projects = await db.getHostingProjects(organizationId);
     const result = await Promise.all(projects.map(async project => {
       const deployments = await db.getHostingDeployments(project.id, organizationId);
@@ -1144,6 +1175,9 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     const resolvedBuildCommand = buildCommand ?? plan.buildCommand;
 
     providerProjectName = projectSlug(name, organizationId);
+    // The address people share is the site's own name, never the internal
+    // provider project name that carries the organization and a random suffix.
+    const platformHostname = await allocatePlatformHostname(db, name, hostingCnameDomain(c.env));
     // A configured build runner lets AfuCloud build the site itself and upload
     // the output to a direct-upload Pages project. Without one, a site that
     // needs no build is still published by direct upload straight from the
@@ -1178,7 +1212,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       // at AfuCloud rather than the provider. Best-effort: the provider hostname
       // is the fallback when it cannot be attached. A Worker site gets its
       // platform hostname once the Worker exists, after its first deployment.
-      await ensurePlatformHostingTarget(accessToken, c.env, providerAccountId, providerProjectName);
+      await ensurePlatformHostingTarget(accessToken, c.env, providerAccountId, providerProjectName, platformHostname);
     }
 
     const project = await db.createHostingProject({
@@ -1203,6 +1237,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       run_command: null,
       preview_deployments_enabled: previewDeploymentsEnabled,
       provider_project_name: providerProject?.name || providerProjectName,
+      platform_hostname: platformHostname,
     });
     if (!project) throw new Error("Hosting project could not be saved.");
     savedProjectId = project.id;
@@ -1425,7 +1460,13 @@ hosting.delete("/projects/:projectId", requireAuth, requireAccountAuth, async c 
         if (!(error instanceof CloudflareRequestError && error.status === 404)) throw error;
       }
     } else {
-      await detachHostedSiteDomains(token, c.env, project.provider_account_id, project.provider_project_name);
+      await detachHostedSiteDomains(
+        token,
+        c.env,
+        project.provider_account_id,
+        project.provider_project_name,
+        project.platform_hostname,
+      );
       try {
         await deletePagesProject(token, project.provider_account_id, project.provider_project_name);
       } catch (error) {
