@@ -5,7 +5,6 @@ import {
   listGitHubRepositoryFiles,
   platformSiteUrl,
   randomUrlSafeToken,
-  SiteSourceError,
 } from "@workspace/hosting-core";
 import {
   deploymentReadyAt,
@@ -87,16 +86,6 @@ function providerFailure(error: unknown): { status: number; code: string; messag
         ? error.message
         : "AfuCloud's build service is not available for this deployment. AfuCloud will retry it automatically.",
       retryable: true,
-    };
-  }
-  // A repository AfuCloud cannot read as a static site is the customer's to
-  // change, so its own message is reported instead of a provider rejection.
-  if (error instanceof SiteSourceError) {
-    return {
-      status: 422,
-      code: "site_source_not_publishable",
-      message: error.message || "This repository cannot be published as a static site.",
-      retryable: false,
     };
   }
   const status = typeof error === "object" && error !== null && "status" in error

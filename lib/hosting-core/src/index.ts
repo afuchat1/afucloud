@@ -457,13 +457,6 @@ export interface GitHubRepositoryFile {
   content: Uint8Array;
 }
 
-/**
- * A repository AfuCloud cannot publish as a static site: too large, too many
- * files, or unreadable content. The customer fixes it by changing the
- * repository, so callers report its message instead of blaming hosting.
- */
-export class SiteSourceError extends Error {}
-
 const REPOSITORY_FILE_LIMIT = 300;
 const REPOSITORY_BYTES_LIMIT = 20 * 1024 * 1024;
 const REPOSITORY_FILE_BYTES_LIMIT = 4 * 1024 * 1024;
@@ -496,9 +489,9 @@ export async function listGitHubRepositoryFiles(
     (typeof entry.size !== "number" || entry.size <= REPOSITORY_FILE_BYTES_LIMIT),
   ) as Array<{ path: string; sha: string }>;
   if (tree.truncated === true || blobs.length > REPOSITORY_FILE_LIMIT) {
-    throw new SiteSourceError("This repository has too many files to publish as a static site.");
+    throw new Error("This repository has too many files to publish as a static site.");
   }
-  if (!blobs.length) throw new SiteSourceError("This repository has no files to publish.");
+  if (!blobs.length) throw new Error("This repository has no files to publish.");
 
   const files: GitHubRepositoryFile[] = [];
   let totalBytes = 0;
@@ -508,14 +501,14 @@ export async function listGitHubRepositoryFiles(
       token,
     );
     if (payload.encoding !== "base64" || typeof payload.content !== "string") {
-      throw new SiteSourceError("GitHub returned an unreadable file while preparing this site.");
+      throw new Error("GitHub returned an unreadable file while preparing this site.");
     }
     const content = base64UrlToBytes(
       payload.content.replace(/\+/g, "-").replace(/\//g, "_").replace(/\s/g, "").replace(/=+$/g, ""),
     );
     totalBytes += content.byteLength;
     if (totalBytes > REPOSITORY_BYTES_LIMIT) {
-      throw new SiteSourceError("This repository is too large to publish as a static site.");
+      throw new Error("This repository is too large to publish as a static site.");
     }
     files.push({ path: blob.path, content });
   }
