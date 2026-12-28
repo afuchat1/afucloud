@@ -44,6 +44,16 @@ async function assertProjectOwner(
 }
 
 /**
+ * A paused project accepts nothing new. Its images are not served and its API
+ * keys answer 402, so an upload into it is refused too, until the owner
+ * unpauses it from the dashboard.
+ */
+const PAUSED_UPLOAD = {
+  error: "This project is paused, so it accepts no uploads. Unpause it from the dashboard to upload again.",
+  paused: true,
+};
+
+/**
  * The plan's storage allowance is shared by every project on the account, so a
  * full account stops uploads everywhere. Returns null when the upload fits.
  */
@@ -108,7 +118,9 @@ images.delete("/trash", requireAuth, async (c) => {
 images.post("/upload-url", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
+  const project = await db.getProject(projectId, c.get("organizationId")!);
+  if (!project) return c.json({ error: "Project not found" }, 404);
+  if (project.paused_at) return c.json(PAUSED_UPLOAD, 409);
   const { filename, contentType, name, size } = await c.req.json().catch(() => ({}));
   if (!filename || !contentType) return c.json({ error: "filename and contentType are required" }, 400);
   if (size !== undefined && (!Number.isFinite(Number(size)) || Number(size) < 0)) {
@@ -143,7 +155,9 @@ images.post("/upload-url", requireAuth, async (c) => {
 images.post("/confirm-upload", requireAuth, async (c) => {
   const projectId = c.req.param("projectId")!;
   const db = createDbClient(c.env);
-  if (!await assertProjectOwner(db, projectId, c.get("organizationId")!)) return c.json({ error: "Project not found" }, 404);
+  const project = await db.getProject(projectId, c.get("organizationId")!);
+  if (!project) return c.json({ error: "Project not found" }, 404);
+  if (project.paused_at) return c.json(PAUSED_UPLOAD, 409);
   const { imageId, key, width, height, tags, album, takenAt, origin } = await c.req.json().catch(() => ({}));
   if (!imageId || !key) return c.json({ error: "imageId and key are required" }, 400);
   const image = await db.getImage(imageId, projectId);

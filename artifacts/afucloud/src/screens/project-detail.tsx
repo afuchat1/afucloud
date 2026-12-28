@@ -210,10 +210,10 @@ export default function ProjectDetailPage() {
         queryClient.invalidateQueries({ queryKey: getGetProjectQueryKey(projectId) }),
         queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() }),
       ]);
-      toast({ title: 'Project resumed', description: 'Its images are served again and its API answers again.' });
+      toast({ title: 'Project awake', description: 'It is serving its images and answering its API again.' });
     } catch (error) {
       toast({
-        title: 'Could not resume the project',
+        title: 'Could not wake the project up',
         description: (error as Error).message,
         variant: 'destructive',
       });
@@ -221,6 +221,15 @@ export default function ProjectDetailPage() {
       setResuming(false);
     }
   }
+
+  // A paused project accepts nothing new: clicking upload, dropping a file or
+  // pasting one says so and points at the unpause action instead.
+  const showPausedNotice = useCallback(() => {
+    toast({
+      title: 'This project is paused',
+      description: 'Nothing can be uploaded while it is paused. Unpause it above to upload again.',
+    });
+  }, [toast]);
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const allImages = imagesData?.images ?? [];
@@ -238,6 +247,7 @@ export default function ProjectDetailPage() {
   }, [allImages, albumFilter]);
 
   const trashImages = trashData?.images ?? [];
+  const projectPaused = Boolean(project?.pausedAt);
   const pendingUploads = uploadQueue.filter(it => it.status !== 'done').length;
   const storageUsed = billing?.usage.storageBytes ?? stats?.storageUsed ?? 0;
   const storageLimit = billing?.limits.storageBytes ?? 0;
@@ -315,6 +325,10 @@ export default function ProjectDetailPage() {
   }, [projectId, queryClient, updateQueueItem]);
 
   const addFiles = useCallback(async (files: File[] | FileList) => {
+    if (projectPaused) {
+      showPausedNotice();
+      return;
+    }
     if (storageFull) {
       toast({
         title: 'Storage full',
@@ -354,9 +368,15 @@ export default function ProjectDetailPage() {
       });
     }
     newItems.filter(item => !item.broken).forEach(item => uploadFile(item));
-  }, [uploadFile, toast, storageFull]);
+  }, [uploadFile, toast, storageFull, projectPaused, showPausedNotice]);
 
-  const retryUpload = useCallback((item: UploadItem) => { if (!item.broken) uploadFile(item); }, [uploadFile]);
+  const retryUpload = useCallback((item: UploadItem) => {
+    if (projectPaused) {
+      showPausedNotice();
+      return;
+    }
+    if (!item.broken) uploadFile(item);
+  }, [uploadFile, projectPaused, showPausedNotice]);
   const dismissDoneItems = () => setUploadQueue(prev => prev.filter(it => it.status !== 'done'));
 
   // ── Clipboard paste ───────────────────────────────────────────────────────
@@ -591,12 +611,15 @@ export default function ProjectDetailPage() {
           <div className="flex items-start gap-2">
             <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-foreground">
-                This project is paused — {projectPauseLabel(project.pauseReason)}
+              <p className="text-sm font-semibold text-foreground" data-testid="text-project-paused-title">
+                {resuming
+                  ? 'Waking this project up…'
+                  : `This project is paused — ${projectPauseLabel(project.pauseReason)}`}
               </p>
-              <p className="text-sm text-muted-foreground">
-                While it is paused its images are not served from the CDN and its API keys answer 402. Resume it to use
-                it again.
+              <p className="text-sm text-muted-foreground" data-testid="text-project-paused-detail">
+                {resuming
+                  ? 'It was asleep, so it is starting again. Its images and API requests come back in a moment.'
+                  : 'While it is paused its images are not served from the CDN, its API keys answer 402 and it accepts no uploads. Unpause it to use it again.'}
               </p>
             </div>
           </div>
@@ -608,7 +631,7 @@ export default function ProjectDetailPage() {
             data-testid="button-resume-project"
           >
             {resuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            {resuming ? 'Resuming…' : 'Resume project'}
+            {resuming ? 'Waking up…' : 'Unpause project'}
           </Button>
         </div>
       )}
@@ -723,9 +746,15 @@ export default function ProjectDetailPage() {
                 <Layers className="h-4 w-4" />
               </Button>
               <Button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={storageFull}
-                title={storageFull ? 'Storage full — delete files or upgrade your plan' : undefined}
+                onClick={() => (projectPaused ? showPausedNotice() : fileInputRef.current?.click())}
+                disabled={storageFull && !projectPaused}
+                title={
+                  projectPaused
+                    ? 'Paused — unpause this project to upload'
+                    : storageFull
+                      ? 'Storage full — delete files or upgrade your plan'
+                      : undefined
+                }
                 className="h-10 shrink-0 gap-2 px-4"
               >
                 <Upload className="h-4 w-4" />
@@ -831,8 +860,17 @@ export default function ProjectDetailPage() {
           >
             {isDragOver && (
               <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl bg-background/85">
-                <CloudUpload className="mb-2 h-8 w-8 text-primary" strokeWidth={1.5} />
-                <p className="text-sm font-semibold text-primary">Drop to upload</p>
+                {projectPaused ? (
+                  <>
+                    <PauseCircle className="mb-2 h-8 w-8 text-amber-600" strokeWidth={1.5} />
+                    <p className="text-sm font-semibold text-foreground">Paused — unpause to upload</p>
+                  </>
+                ) : (
+                  <>
+                    <CloudUpload className="mb-2 h-8 w-8 text-primary" strokeWidth={1.5} />
+                    <p className="text-sm font-semibold text-primary">Drop to upload</p>
+                  </>
+                )}
               </div>
             )}
 
@@ -904,10 +942,15 @@ export default function ProjectDetailPage() {
                   <ImageIcon className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
                 </div>
                 <p className="text-base font-semibold text-foreground">No images yet</p>
-                <p className="mt-1 text-sm text-muted-foreground">Upload images to start this gallery.</p>
-                <Button className="mt-5 gap-2" onClick={() => fileInputRef.current?.click()}>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {projectPaused ? 'Unpause this project to upload images.' : 'Upload images to start this gallery.'}
+                </p>
+                <Button
+                  className="mt-5 gap-2"
+                  onClick={() => (projectPaused ? showPausedNotice() : fileInputRef.current?.click())}
+                >
                   <Upload className="h-4 w-4" />
-                  Upload images
+                  {projectPaused ? 'Unpause to upload' : 'Upload images'}
                 </Button>
               </div>
             )}
