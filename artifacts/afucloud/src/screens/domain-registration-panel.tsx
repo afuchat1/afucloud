@@ -9,6 +9,8 @@ import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import { rememberedCountryCode } from '@/lib/domain-cart';
+import { formatRegistrantPhone, phoneForInput, withCountryCallingCode } from '@/lib/phone';
+import { CountrySelect } from '@/components/country-select';
 import { Link } from '@/lib/navigation';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
@@ -228,7 +230,6 @@ export function DomainRegistrationPanel({
   const [autoRegistrationError, setAutoRegistrationError] = useState('');
   const searchRequestId = useRef(0);
   const handledInitialRoute = useRef('');
-  const autoSubmittedOrders = useRef(new Set<string>());
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -251,19 +252,20 @@ export function DomainRegistrationPanel({
   useEffect(() => {
     const profile = profileQuery.data;
     if (!profile) return;
+    // The profile stores the country as typed, so a full name is reduced to
+    // the two-letter code the registrar requires.
+    const countryCode = (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+      rememberedCountryCode();
     const fromProfile: Registrant = {
       email: profile.email || '',
       name: profile.name || '',
-      phone: profile.phone || '',
+      phone: phoneForInput(profile.phone || '', countryCode),
       organization: profile.company || '',
       street: profile.address?.street || '',
       city: profile.address?.city || '',
       state: profile.address?.state || '',
       postalCode: profile.address?.postalCode || '',
-      // The profile stores the country as typed, so a full name is reduced to
-      // the two-letter code the registrar requires.
-      countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
-        rememberedCountryCode(),
+      countryCode,
     };
     setRegistrant(current => {
       let changed = false;
@@ -304,36 +306,10 @@ export function DomainRegistrationPanel({
           setRegistrationYears(current.registrationYears);
           if (!currentRequirements.supported) {
             setAutoRegistrationError(currentRequirements.reason || 'AfuCloud cannot safely complete this extension registration.');
-          } else if (pendingRegistrant && !autoSubmittedOrders.current.has(id)) {
-            autoSubmittedOrders.current.add(id);
-            try {
-              const updated = await jsonFetch<DomainOrder>(
-                `/v1/domains/registrations/orders/${encodeURIComponent(id)}/register`,
-                {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    registrant: pendingRegistrant.registrant,
-                    contactExtensions: pendingRegistrant.contactExtensions,
-                  }),
-                },
-              );
-              syncOrder(updated);
-              if (['registered', 'processing', 'manual_review', 'registration_failed', 'refunded'].includes(updated.status)) {
-                clearPendingRegistrant(id);
-              }
-              setAutoRegistrationError(updated.error ?? '');
-              if (updated.status === 'registered') {
-                setRegistrant(emptyRegistrant);
-                setContactExtensions({});
-              }
-            } catch (error) {
-              setAutoRegistrationError(
-                error instanceof Error
-                  ? `Payment is confirmed, but registration did not finish: ${error.message}`
-                  : 'Payment is confirmed, but registration did not finish. Retry the form below.',
-              );
-            }
           }
+          // Loading an order only fills the form with the saved details. The
+          // registration is submitted solely from the person's own
+          // "Submit registration" action, never by the page itself.
         } catch {
           setRequirements(null);
           setAutoRegistrationError('Payment is confirmed, but AfuCloud could not reload the extension requirements. Retry the order before submitting.');
@@ -438,7 +414,7 @@ export function DomainRegistrationPanel({
         body: JSON.stringify({
           domainName: quote.domainName,
           registrationYears,
-          registrant,
+          registrant: { ...registrant, phone: formatRegistrantPhone(registrant.phone, registrant.countryCode) },
           contactExtensions,
         }),
       });
@@ -474,7 +450,10 @@ export function DomainRegistrationPanel({
     try {
       const updated = await jsonFetch<DomainOrder>(`/v1/domains/registrations/orders/${encodeURIComponent(order.id)}/register`, {
         method: 'POST',
-        body: JSON.stringify({ registrant, contactExtensions }),
+        body: JSON.stringify({
+          registrant: { ...registrant, phone: formatRegistrantPhone(registrant.phone, registrant.countryCode) },
+          contactExtensions,
+        }),
       });
       syncOrder(updated);
       await persistRegistrantToProfile(registrant);
@@ -505,7 +484,8 @@ export function DomainRegistrationPanel({
         method: 'PATCH',
         body: JSON.stringify({
           name: person.name,
-          phone: person.phone,
+          // The field shows no dot; the profile keeps the registrar's form.
+          phone: formatRegistrantPhone(person.phone, person.countryCode),
           company: person.organization,
           address: {
             street: person.street,
@@ -524,9 +504,20 @@ export function DomainRegistrationPanel({
   };
 
   const setContact = (field: keyof Registrant, value: string) => {
+    setRegistrant(current => {
+      if (field === 'countryCode') return { ...current, countryCode: value.toUpperCase() };
+      // The field keeps exactly what was typed; the dot the registrar wants is
+      // added when the number is sent on, so the caret never moves.
+      if (field === 'phone') return { ...current, phone: value.replace(/\./g, '') };
+      return { ...current, [field]: value };
+    });
+  };
+  /** Picking a country sets the calling code in front of the phone number. */
+  const chooseCountry = (countryCode: string) => {
     setRegistrant(current => ({
       ...current,
-      [field]: field === 'countryCode' ? value.toUpperCase() : value,
+      countryCode,
+      phone: withCountryCallingCode(current.phone, countryCode, current.countryCode),
     }));
   };
   const setExtensionContact = (name: string, value: unknown) => {
@@ -572,15 +563,23 @@ export function DomainRegistrationPanel({
           ['name', 'Full legal name', 'Jane Doe'],
           ['organization', 'Organization (optional)', ''],
           ['email', 'Email', 'name@example.com'],
-          ['phone', 'Phone (+country.number)', '+256.700000000'],
+          ['phone', 'Phone (+country code and number)', '+256700000000'],
           ['street', 'Street address', '123 Main Street'],
           ['city', 'City', 'Kampala'],
           ['state', 'State / region', 'Central Region'],
           ['postalCode', 'Postal code', ''],
-          ['countryCode', 'Country code (2 letters)', 'UG'],
+          ['countryCode', 'Country', ''],
         ] as const).map(([field, title, placeholder]) => (
           <div key={field} className="space-y-1.5">
             <Label htmlFor={`registrant-${field}`}>{title}</Label>
+            {field === 'countryCode' ? (
+              <CountrySelect
+                id={`registrant-${field}`}
+                value={registrant.countryCode}
+                onChange={chooseCountry}
+                required
+              />
+            ) : (
             <Input
               id={`registrant-${field}`}
               data-testid={`input-registrant-${field}`}
@@ -596,13 +595,14 @@ export function DomainRegistrationPanel({
                         : field === 'city' ? 'address-level2'
                           : field === 'state' ? 'address-level1'
                             : field === 'postalCode' ? 'postal-code'
-                              : field === 'countryCode' ? 'country-name'
-                                : undefined
+                              : undefined
               }
-              pattern={field === 'phone' ? '[+][1-9][0-9]{0,2}[.][0-9]{4,14}' : field === 'countryCode' ? '[A-Za-z]{2}' : undefined}
+              pattern={field === 'phone' ? '[+]?[0-9][0-9 ()-]{5,24}' : undefined}
+              inputMode={field === 'phone' ? 'tel' : undefined}
               required={!['organization', 'state'].includes(field)}
-              maxLength={field === 'countryCode' ? 2 : 250}
+              maxLength={field === 'phone' ? 24 : 250}
             />
+            )}
           </div>
         ))}
       </div>

@@ -5,6 +5,7 @@ import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { AppBackdrop } from '@/components/app-backdrop';
 import { Sidebar } from '@/components/sidebar';
 import { AiCopilot } from '@/components/ai-copilot';
+import { DomainCartProvider } from '@/components/domain-cart-context';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { appPageTitle, appParentPath, isTopLevelPath } from '@/lib/app-navigation';
 
@@ -23,6 +24,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   };
 
   return (
+    <DomainCartProvider>
     <div className="relative isolate flex min-h-[100dvh] bg-background">
       <AppBackdrop />
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
@@ -60,5 +62,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </main>
       <AiCopilot />
     </div>
+    </DomainCartProvider>
   );
 }

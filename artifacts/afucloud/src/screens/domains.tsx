@@ -4,7 +4,7 @@ import {
   Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
 } from 'lucide-react';
 import { CloudflareResultToast } from '@/components/cloudflare-result';
-import { DomainCartButton, DomainCartDrawer } from '@/components/domain-cart-drawer';
+import { useDomainCart } from '@/components/domain-cart-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,11 +17,13 @@ import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session'
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import { DomainTermSelect } from '@/components/domain-term-select';
 import {
-  cartTermTotal, emptyCartRegistrant, domainOrderStatusLabel, formatMoney, loadCartItems, missingRegistrantFields,
+  emptyCartRegistrant, domainOrderStatusLabel, formatMoney, missingRegistrantFields,
   rememberCountryCode, rememberedCountryCode,
-  saveCartItems, saveCartRegistrant, withoutCartDomains,
-  type CartItem, type CartRegistrant,
+  saveCartRegistrant, withoutCartDomains,
+  type CartRegistrant, type RegistrantField,
 } from '@/lib/domain-cart';
+import { formatRegistrantPhone, phoneForInput, withCountryCallingCode } from '@/lib/phone';
+import { CountrySelect } from '@/components/country-select';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
 import { Link } from '@/lib/navigation';
 import { formatDate } from '@/lib/utils';
@@ -104,17 +106,23 @@ export default function DomainsPage() {
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // The cart is restored from the last visit so an unfinished purchase can be
-  // picked up again.
-  const [cart, setCart] = useState<CartItem[]>(() => loadCartItems());
-  const [cartOpen, setCartOpen] = useState(false);
+  // The cart is shared with the sidebar and survives a refresh: it is restored
+  // from the last visit and only changes when the person edits it.
+  const {
+    items: cart, setItems: setCart, total: cartTotal, years, setYears,
+    setOpen: setCartOpen, checkoutRequest,
+  } = useDomainCart();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  // The fields the form shows are fixed when it opens. They are not recomputed
+  // from the current values, or a field would vanish after its first letter.
+  const [formFields, setFormFields] = useState<RegistrantField[]>([]);
   const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
+  const registrantRef = useRef(registrant);
+  registrantRef.current = registrant;
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [discarding, setDiscarding] = useState(false);
-  const [years, setYears] = useState(1);
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -135,20 +143,23 @@ export default function DomainsPage() {
     if (!profile) return;
     setRegistrant(current => {
       if (Object.values(current).some(value => value)) return current;
+      // A profile can hold the country as a name ("UGANDA"), which is reduced
+      // to the two-letter code the registrar wants; otherwise the code used on
+      // the last purchase is reused.
+      const countryCode = (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+        rememberedCountryCode();
       return {
         email: profile.email || '',
         name: profile.name || '',
-        phone: profile.phone || '',
+        // The field shows the calling code and the digits with no dot, so the
+        // number can still be corrected without the caret jumping about.
+        phone: phoneForInput(profile.phone || '', countryCode),
         organization: profile.company || '',
         street: profile.address?.street || '',
         city: profile.address?.city || '',
         state: profile.address?.state || '',
         postalCode: profile.address?.postalCode || '',
-        // A profile can hold the country as a name ("UGANDA"), which is reduced
-        // to the two-letter code the registrar wants; otherwise the code used on
-        // the last purchase is reused.
-        countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
-          rememberedCountryCode(),
+        countryCode,
       };
     });
   }, [profileQuery.data]);
@@ -210,10 +221,6 @@ export default function DomainsPage() {
     setCartOpen(true);
   };
 
-  const removeFromCart = (domainName: string) => {
-    setCart(current => current.filter(item => item.domainName !== domainName));
-  };
-
   const orders = ordersQuery.data ?? [];
   // Unpaid checkouts are reservations, so they get their own list with a payment
   // link instead of being buried among completed orders.
@@ -223,6 +230,13 @@ export default function DomainsPage() {
   const pastOrders = orders.filter(
     order => order.status !== 'pending_payment' && order.status !== 'creating_checkout',
   );
+  // A cart whose domains are already reserved has a payment link waiting, so the
+  // cart offers that link instead of failing with "already waiting for payment".
+  const reservedCheckoutUrl = cart.length > 0 &&
+    cart.every(item => reservedOrders.some(order => order.domainName === item.domainName && order.purchaseUrl))
+    ? reservedOrders.find(order => order.purchaseUrl && cart.some(item => item.domainName === order.domainName))
+      ?.purchaseUrl ?? null
+    : null;
 
   // Discarding releases the domain, so the person can clear a reservation they
   // no longer want instead of waiting for it to expire.
@@ -255,23 +269,62 @@ export default function DomainsPage() {
     }
   };
 
+  // "Continue to checkout" in the shared cart asks this page to open its form.
   useEffect(() => {
-    saveCartItems(cart);
-  }, [cart]);
+    if (checkoutRequest === 0) return;
+    setCheckoutError('');
+    setAcceptedTerms(false);
+    // A field stays in the form for the rest of the session once it has been
+    // asked for, so a value already typed can still be corrected before paying.
+    setFormFields(current => {
+      const merged = [...current];
+      for (const field of missingRegistrantFields(registrantRef.current)) {
+        if (!merged.some(item => item.key === field.key)) merged.push(field);
+      }
+      return merged;
+    });
+    setCheckoutOpen(true);
+  }, [checkoutRequest]);
 
-  const cartTotal = cartTermTotal(cart, years);
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
-  const missingKeys = new Set(registrantMissing.map(field => field.key));
+  // The country is chosen from a list whenever it, or the phone it prefixes, is asked for.
+  const showsCountry = formFields.some(field => field.key === 'countryCode');
+  // A value appears in the summary only while the form is not asking for it.
+  const missingKeys = new Set([
+    ...registrantMissing.map(field => field.key),
+    ...formFields.map(field => field.key),
+  ]);
   // The registrar cannot file a registration without these, so payment waits.
   const contactComplete = registrantMissing.length === 0;
 
   const setContact = (key: keyof CartRegistrant, value: string) => {
-    const next = key === 'countryCode' ? value.toUpperCase() : value;
-    if (key === 'countryCode') rememberCountryCode(next);
-    setRegistrant(current => ({ ...current, [key]: next }));
+    if (key === 'countryCode') rememberCountryCode(value.toUpperCase());
+    setRegistrant(current => {
+      if (key === 'countryCode') return { ...current, countryCode: value.toUpperCase() };
+      // The field keeps exactly what was typed; the dot the registrar wants is
+      // added when the number is sent on, so the caret never moves.
+      if (key === 'phone') return { ...current, phone: value.replace(/\./g, '') };
+      return { ...current, [key]: value };
+    });
   };
+
+  /** Picking a country sets the calling code in front of the phone number. */
+  const chooseCountry = (countryCode: string) => {
+    if (countryCode) rememberCountryCode(countryCode);
+    setRegistrant(current => ({
+      ...current,
+      countryCode,
+      phone: withCountryCallingCode(current.phone, countryCode, current.countryCode),
+    }));
+  };
+
+  /** The registrant in the dotted form the registrar stores and validates. */
+  const registrarRegistrant = (person: CartRegistrant): CartRegistrant => ({
+    ...person,
+    phone: formatRegistrantPhone(person.phone, person.countryCode),
+  });
 
   /** Keeps the profile in step with the registrant form. Never blocks checkout. */
   const persistRegistrantToProfile = async (person: CartRegistrant) => {
@@ -300,16 +353,21 @@ export default function DomainsPage() {
   const startCartCheckout = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!cart.length || !acceptedTerms) return;
+    if (reservedCheckoutUrl) {
+      window.location.assign(reservedCheckoutUrl);
+      return;
+    }
     if (missingRegistrantFields(registrant).length > 0) {
       setCheckoutError('Fill in the contact details the registrar needs before paying.');
       return;
     }
     setCheckoutBusy(true);
     setCheckoutError('');
+    const forRegistrar = registrarRegistrant(registrant);
     try {
       // Any detail filled in here has to reach the profile first: the order files
       // the account's own registrant details, not the request body.
-      await persistRegistrantToProfile(registrant);
+      await persistRegistrantToProfile(forRegistrar);
       const response = await jsonFetch<{ groupId: string; purchaseUrl: string }>(
         '/v1/domains/registrations/cart-checkout',
         {
@@ -317,12 +375,12 @@ export default function DomainsPage() {
           body: JSON.stringify({
             domains: cart.map(item => item.domainName),
             registrationYears: years,
-            registrant,
+            registrant: forRegistrar,
             contactExtensions: {},
           }),
         },
       );
-      const saved = saveCartRegistrant(response.groupId, registrant);
+      const saved = saveCartRegistrant(response.groupId, forRegistrar);
       void queryClient.invalidateQueries({ queryKey: ['domain-registration-orders'] });
       if (!saved) {
         toast({
@@ -498,28 +556,6 @@ export default function DomainsPage() {
         })}
       </section>
 
-      <DomainCartDrawer
-        open={cartOpen}
-        onOpenChange={setCartOpen}
-        items={cart}
-        total={cartTotal}
-        years={years}
-        onYearsChange={setYears}
-        onRemove={removeFromCart}
-        onEmpty={() => {
-          setCart([]);
-          setCartOpen(false);
-        }}
-        onCheckout={() => {
-          setCartOpen(false);
-          setCheckoutError('');
-          setAcceptedTerms(false);
-          setCheckoutOpen(true);
-        }}
-      />
-
-      <DomainCartButton count={cart.length} total={cartTotal} onOpen={() => setCartOpen(true)} />
-
       {pastOrders.length > 0 && (
         <section className="overflow-hidden rounded-xl border border-card-border bg-card">
           <div className="border-b border-border px-5 py-4">
@@ -620,7 +656,7 @@ export default function DomainsPage() {
                   )}
                 </div>
 
-                {registrantMissing.length > 0 && (
+                {formFields.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs text-muted-foreground">
                       Your account is missing some of the legal details the registrar needs. Add them once — they are
@@ -628,21 +664,35 @@ export default function DomainsPage() {
                       filled in.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      {registrantMissing.map(field => (
-                        <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
-                          <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
-                          <Input
-                            id={`cart-${field.key}`}
-                            type={field.type ?? 'text'}
-                            value={registrant[field.key]}
-                            onChange={event => setContact(field.key, event.target.value)}
-                            placeholder={field.placeholder}
-                            maxLength={120}
+                      {(showsCountry || formFields.some(field => field.key === 'phone')) && (
+                        <div>
+                          <Label htmlFor="cart-country">Country</Label>
+                          <CountrySelect
+                            id="cart-country"
+                            value={registrant.countryCode}
+                            onChange={chooseCountry}
                             className="mt-1"
-                            required
                           />
                         </div>
-                      ))}
+                      )}
+                      {formFields
+                        .filter(field => field.key !== 'countryCode')
+                        .map(field => (
+                          <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
+                            <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
+                            <Input
+                              id={`cart-${field.key}`}
+                              type={field.type ?? 'text'}
+                              value={registrant[field.key]}
+                              onChange={event => setContact(field.key, event.target.value)}
+                              placeholder={field.placeholder}
+                              inputMode={field.key === 'phone' ? 'tel' : undefined}
+                              maxLength={field.key === 'phone' ? 24 : 120}
+                              className="mt-1"
+                              required
+                            />
+                          </div>
+                        ))}
                     </div>
                   </div>
                 )}
@@ -663,6 +713,13 @@ export default function DomainsPage() {
               </span>
             </label>
 
+            {reservedCheckoutUrl && (
+              <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                This domain is already reserved for your account and is waiting for payment. Complete the payment to
+                register it.
+              </p>
+            )}
+
             {checkoutError && (
               <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                 {checkoutError}
@@ -673,14 +730,20 @@ export default function DomainsPage() {
               <Button type="button" variant="outline" onClick={() => setCheckoutOpen(false)} disabled={checkoutBusy}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading || !contactComplete}
-                data-testid="button-pay-domain-cart"
-              >
-                {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
-                Pay {formatMoney(cartTotal, 'USD')}
-              </Button>
+              {reservedCheckoutUrl ? (
+                <Button asChild data-testid="link-complete-cart-payment">
+                  <a href={reservedCheckoutUrl}>Complete payment</a>
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  disabled={!acceptedTerms || checkoutBusy || profileQuery.isLoading || !contactComplete}
+                  data-testid="button-pay-domain-cart"
+                >
+                  {checkoutBusy ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  Pay {formatMoney(cartTotal, 'USD')}
+                </Button>
+              )}
             </DialogFooter>
           </form>
         </DialogContent>
