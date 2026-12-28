@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p ${PORT:-3000}",
-    "build": "NODE_ENV=production next build && node scripts/write-static-seo.mjs",
+    "build": "next build && node scripts/write-static-seo.mjs",
     "build:cloudflare": "NEXT_SERVER_BUILD=1 opennextjs-cloudflare build",
     "preview:cloudflare": "NEXT_SERVER_BUILD=1 opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy:cloudflare": "NEXT_SERVER_BUILD=1 opennextjs-cloudflare build && opennextjs-cloudflare deploy",
