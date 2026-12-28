@@ -42,7 +42,33 @@ test("a paused site answers with the paused page, not its content", () => {
   const html = new TextDecoder().decode(files[0].content);
   assert.equal(html, PAUSED_SITE_HTML);
   assert.match(html, /This site is paused/);
-  assert.match(html, /resumed from the dashboard/);
+  assert.match(html, /resumed from the AfuCloud dashboard/);
+});
+
+test("a billing pause says why the site stopped instead of blaming the owner", () => {
+  const decode = reason => new TextDecoder().decode(pausedSiteFiles(reason)[0].content);
+
+  const overLimit = decode("plan_limit");
+  assert.match(overLimit, /beyond the number of sites the account's hosting plan keeps active/);
+  assert.match(overLimit, /AfuCloud paused it/);
+  assert.doesNotMatch(overLimit, /owner paused this site/);
+
+  assert.match(decode("plan_expired"), /plan that covered this site has ended/);
+  assert.match(decode("usage_limit"), /over its storage allowance/);
+
+  // Only a pause a person made by hand blames the owner.
+  assert.match(decode("manual"), /The owner paused this site on AfuCloud/);
+});
+
+test("the paused page carries AfuCloud's real product footer", () => {
+  const html = new TextDecoder().decode(pausedSiteFiles("plan_expired")[0].content);
+
+  assert.match(html, /https:\/\/cloud\.afuchat\.com\/docs/);
+  assert.match(html, /https:\/\/www\.afuchat\.com\//);
+  assert.match(html, /https:\/\/engagera\.afuchat\.com\//);
+  assert.match(html, /https:\/\/email\.afuchat\.com\//);
+  assert.match(html, /AfuChat Technologies Limited/);
+  assert.match(html, /legal\/privacy/);
 });
 
 test("an active site is never taken down", async () => {
