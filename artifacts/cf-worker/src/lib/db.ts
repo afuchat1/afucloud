@@ -1268,8 +1268,8 @@ export function createDbClient(env: Env) {
     },
     /** Every hosted site a person created, across the organizations they belong to. */
     async getHostingSitesForUser(userId: string) {
-      return fetchAllRows<{ id: string; user_id: string; organization_id: string; created_at: string | null; paused_at: string | null }>(
-        `/hosting_projects?select=id,user_id,organization_id,created_at,paused_at&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`,
+      return fetchAllRows<{ id: string; user_id: string; organization_id: string; created_at: string | null; paused_at: string | null; serving_paused_at: string | null }>(
+        `/hosting_projects?select=id,user_id,organization_id,created_at,paused_at,serving_paused_at&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`,
       );
     },
     async getHostingSitesForPlanSweep() {

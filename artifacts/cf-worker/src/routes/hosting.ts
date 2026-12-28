@@ -16,6 +16,7 @@ import {
   type HostingDnsRecord,
 } from "../lib/hosting-dns";
 import { requestError } from "../lib/hosting-errors";
+import { pauseHostedSite, resumeHostedSite } from "../lib/hosting-pause";
 import {
   addPagesDomain,
   createPagesDeployment,
@@ -1330,6 +1331,10 @@ hosting.post("/projects/:projectId/pause", requireAuth, requireAccountAuth, asyn
     pause_reason: "manual",
   });
   if (!updated) return c.json({ error: "The site could not be paused." }, 502);
+  // A paused site stops serving, not just building: its addresses answer with
+  // the paused page until it is resumed. The updated row is what says it is
+  // paused, so that is the one the provider call reads.
+  await pauseHostedSite(c.env, db, updated);
   await db.logActivity({
     user_id: c.get("userId"),
     action: "pause",
@@ -1358,6 +1363,9 @@ hosting.post("/projects/:projectId/resume", requireAuth, requireAccountAuth, asy
     pause_reason: null,
   });
   if (!updated) return c.json({ error: "The site could not be resumed." }, 502);
+  // Put back the deployment that was live before the pause, so the site serves
+  // again without waiting for a rebuild.
+  await resumeHostedSite(c.env, db, updated);
   await db.logActivity({
     user_id: c.get("userId"),
     action: "resume",

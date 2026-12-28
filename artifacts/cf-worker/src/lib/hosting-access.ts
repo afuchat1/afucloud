@@ -19,6 +19,7 @@ import { activeProjects, projectsToPause, type PlanGate } from "@workspace/hosti
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { planHasExpired } from "./billing";
+import { pauseHostedSite } from "./hosting-pause";
 import {
   hostingEntitlement,
   resolveHostingSubscription,
@@ -28,12 +29,17 @@ import {
 
 type Db = ReturnType<typeof createDbClient>;
 
+/** Sites this worker instance already tried to take down, so failures are retried once per instance. */
+const takenDownAttempted = new Set<string>();
+
 export type HostingSite = {
   id: string;
   user_id: string;
   organization_id: string;
   created_at: string | null;
   paused_at: string | null;
+  /** Set once the paused site's addresses stopped serving the site. */
+  serving_paused_at?: string | null;
 };
 
 export type HostingSiteAccess = {
@@ -90,9 +96,31 @@ export async function enforceHostingSitePauses(db: Db, env: Env, userId: string)
       db.updateHostingSitePause(site.id, userId, { paused_at: pausedAt, pause_reason: site.reason }),
     ));
   }
+  // A paused site stops serving, so every paused site that has not been taken
+  // down yet is taken down here — the ones this run just paused, and the ones
+  // paused before their serving was stopped.
+  const reasonById = new Map(toPause.map(site => [site.id, site.reason]));
+  const pausedSites = access.sites
+    .map(site =>
+      reasonById.has(site.id)
+        ? { ...site, paused_at: pausedAt, pause_reason: reasonById.get(site.id) ?? null }
+        : site,
+    )
+    .filter(site => site.paused_at && !site.serving_paused_at);
+  // Taking a site down needs its provider project, which the plan list does not
+  // carry, so each site is read in full before it is paused. A site whose
+  // provider call failed is retried by the next worker instance rather than by
+  // every dashboard load, so a provider outage never slows the hosting page.
+  const toTakeDown = pausedSites.filter(site => !takenDownAttempted.has(site.id));
+  if (toTakeDown.length > 0) {
+    toTakeDown.forEach(site => takenDownAttempted.add(site.id));
+    const pausedProjects = await Promise.all(
+      toTakeDown.map(site => db.getHostingProject(site.id, site.organization_id).catch(() => null)),
+    );
+    await Promise.all(pausedProjects.filter(Boolean).map(project => pauseHostedSite(env, db, project)));
+  }
   // The rows were read before the update, so the pause is applied here too and
   // the list the dashboard renders already shows what just happened.
-  const reasonById = new Map(toPause.map(site => [site.id, site.reason]));
   return {
     ...access,
     sites: access.sites.map(site =>

@@ -32,6 +32,24 @@ interface Env {
 
 const CACHE_CONTROL = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
 
+/**
+ * A paused project stops serving: the API worker leaves a marker object beside
+ * the images when a project is paused, and every image of that project is
+ * refused while the marker exists. Image keys are
+ * `{userId}/{projectId}/{imageId}.{ext}`, so the project is the second segment.
+ */
+const PAUSE_MARKER_PREFIX = "paused";
+
+export function projectIdFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/cloud\/images\/[^/]+\/([^/]+)\/.+$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
 function corsHeaders(headers: Headers): void {
   headers.set("Access-Control-Allow-Origin", "*");
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
@@ -128,8 +146,21 @@ export default {
       return errorResponse(405, "Method not allowed", { Allow: "GET, HEAD, OPTIONS" });
     }
 
-    const key = objectKeyFromPath(new URL(request.url).pathname);
+    const pathname = new URL(request.url).pathname;
+    const key = objectKeyFromPath(pathname);
     if (!key) return errorResponse(404, "Not found");
+
+    const projectId = projectIdFromPath(pathname);
+    if (projectId) {
+      const marker = await env.IMAGES_BUCKET.head(`${PAUSE_MARKER_PREFIX}/${projectId}.json`).catch(() => null);
+      if (marker) {
+        return errorResponse(
+          402,
+          "This project is paused, so its images are not served. Resume it from the dashboard to serve them again.",
+          { "X-AfuCloud-Project-Paused": "1" },
+        );
+      }
+    }
 
     try {
       if (request.method === "HEAD") {

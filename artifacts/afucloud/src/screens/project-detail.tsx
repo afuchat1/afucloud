@@ -8,6 +8,8 @@ import {
   useListImages,
   useToggleImageFavorite,
   getListImagesQueryKey,
+  getGetProjectQueryKey,
+  getListProjectsQueryKey,
   getGetProjectStatsQueryKey,
 } from '@workspace/api-client-react';
 import { Button } from '@/components/ui/button';
@@ -24,7 +26,9 @@ import {
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
   CloudUpload, X, CheckCircle2, AlertCircle, RotateCcw,
   RefreshCw, Check, Tag, FolderOpen, Layers,
+  Loader2, PauseCircle, Play,
 } from 'lucide-react';
+import { projectPauseLabel } from '@/lib/pause';
 import type { Image } from '@workspace/api-client-react';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -187,6 +191,36 @@ export default function ProjectDetailPage() {
   });
 
   const toggleFavoriteMutation = useToggleImageFavorite();
+
+  // ── Paused project ────────────────────────────────────────────────────────
+  const [resuming, setResuming] = useState(false);
+
+  // A paused project serves nothing: its images are refused by the CDN and its
+  // API keys answer 402, so the page says so and resumes it from here.
+  async function handleResumeProject() {
+    setResuming(true);
+    try {
+      const res = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/resume`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getGetProjectQueryKey(projectId) }),
+        queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() }),
+      ]);
+      toast({ title: 'Project resumed', description: 'Its images are served again and its API answers again.' });
+    } catch (error) {
+      toast({
+        title: 'Could not resume the project',
+        description: (error as Error).message,
+        variant: 'destructive',
+      });
+    } finally {
+      setResuming(false);
+    }
+  }
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const allImages = imagesData?.images ?? [];
@@ -548,6 +582,36 @@ export default function ProjectDetailPage() {
         <ArrowLeft className="h-4 w-4" />
         Projects
       </Link>
+
+      {project.pausedAt && (
+        <div
+          data-testid="banner-project-paused"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2">
+            <PauseCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-foreground">
+                This project is paused — {projectPauseLabel(project.pauseReason)}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                While it is paused its images are not served from the CDN and its API keys answer 402. Resume it to use
+                it again.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            className="shrink-0 gap-2"
+            onClick={handleResumeProject}
+            disabled={resuming}
+            data-testid="button-resume-project"
+          >
+            {resuming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+            {resuming ? 'Resuming…' : 'Resume project'}
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-2">

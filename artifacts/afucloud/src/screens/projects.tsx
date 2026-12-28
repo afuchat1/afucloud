@@ -53,8 +53,8 @@ export default function ProjectsPage() {
       toast({
         title: pause ? 'Project paused' : 'Project resumed',
         description: pause
-          ? `${project.name} no longer answers API requests.`
-          : `${project.name} is serving requests again.`,
+          ? `${project.name} stops serving: its images and API requests are refused until you resume it.`
+          : `${project.name} is serving its images and API requests again.`,
       });
     } catch (error) {
       toast({
@@ -98,8 +98,8 @@ export default function ProjectsPage() {
               : `${pausedProjects.length === 1 ? 'One project is' : `${pausedProjects.length} projects are`} paused.`}
           </p>
           <p className="text-muted-foreground">
-            A paused project stops answering API requests. To bring one back, pause another first, or subscribe to a
-            plan with more active projects.
+            A paused project stops serving — its images and API requests are refused. To bring one back, pause another
+            first, or subscribe to a plan with more active projects.
           </p>
           <Link
             href="/#pricing"

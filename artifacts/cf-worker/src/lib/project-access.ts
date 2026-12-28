@@ -14,6 +14,7 @@ import { projectsToPause, type PlanGate } from "@workspace/hosting-core";
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { getOrganizationEntitlements, planHasExpired } from "./billing";
+import { setProjectPauseMarker } from "./project-pause-marker";
 import { AFUCLOUD_PLAN_LIMITS, AFUCLOUD_PLAN_NAMES } from "./ecosystem-plans";
 
 type Db = ReturnType<typeof createDbClient>;
@@ -61,6 +62,19 @@ export async function projectAccess(db: Db, env: Env, organizationId: string): P
   return { gate, projects, usageBytes };
 }
 
+/**
+ * Projects this worker instance has already marked for the CDN. A marker lives
+ * in the bucket, not in the database, so it is only written again when a new
+ * instance starts or the project is paused again.
+ */
+const markedForCdn = new Set<string>();
+
+function pausedWithoutMarker(projects: any[]): string[] {
+  return projects
+    .filter(project => project.paused_at && !markedForCdn.has(project.id))
+    .map(project => project.id);
+}
+
 /** Pauses every project the current plan no longer allows. Never resumes one. */
 export async function enforceProjectPauses(db: Db, env: Env, organizationId: string) {
   const access = await projectAccess(db, env, organizationId);
@@ -73,6 +87,13 @@ export async function enforceProjectPauses(db: Db, env: Env, organizationId: str
   }
   // The rows were read before the update, so the pause is applied here too and
   // the list the dashboard renders already shows what just happened.
+  // The CDN cannot read the database, so a paused project has to stop serving
+  // its images there as well: the ones this run just paused, and the ones
+  // paused before their marker existed. Markers already written by this worker
+  // instance are skipped, so opening the dashboard never rewrites them all.
+  const marked = [...new Set([...toPause.map(project => project.id), ...pausedWithoutMarker(access.projects)])];
+  await Promise.all(marked.map(projectId => setProjectPauseMarker(env, projectId, true)));
+  marked.forEach(projectId => markedForCdn.add(projectId));
   const reasonById = new Map(toPause.map(project => [project.id, project.reason]));
   return {
     ...access,
