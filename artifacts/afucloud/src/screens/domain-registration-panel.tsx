@@ -228,7 +228,6 @@ export function DomainRegistrationPanel({
   const [autoRegistrationError, setAutoRegistrationError] = useState('');
   const searchRequestId = useRef(0);
   const handledInitialRoute = useRef('');
-  const autoSubmittedOrders = useRef(new Set<string>());
 
   const ordersQuery = useQuery<DomainOrder[]>({
     queryKey: ['domain-registration-orders'],
@@ -304,36 +303,10 @@ export function DomainRegistrationPanel({
           setRegistrationYears(current.registrationYears);
           if (!currentRequirements.supported) {
             setAutoRegistrationError(currentRequirements.reason || 'AfuCloud cannot safely complete this extension registration.');
-          } else if (pendingRegistrant && !autoSubmittedOrders.current.has(id)) {
-            autoSubmittedOrders.current.add(id);
-            try {
-              const updated = await jsonFetch<DomainOrder>(
-                `/v1/domains/registrations/orders/${encodeURIComponent(id)}/register`,
-                {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    registrant: pendingRegistrant.registrant,
-                    contactExtensions: pendingRegistrant.contactExtensions,
-                  }),
-                },
-              );
-              syncOrder(updated);
-              if (['registered', 'processing', 'manual_review', 'registration_failed', 'refunded'].includes(updated.status)) {
-                clearPendingRegistrant(id);
-              }
-              setAutoRegistrationError(updated.error ?? '');
-              if (updated.status === 'registered') {
-                setRegistrant(emptyRegistrant);
-                setContactExtensions({});
-              }
-            } catch (error) {
-              setAutoRegistrationError(
-                error instanceof Error
-                  ? `Payment is confirmed, but registration did not finish: ${error.message}`
-                  : 'Payment is confirmed, but registration did not finish. Retry the form below.',
-              );
-            }
           }
+          // Loading an order only fills the form with the saved details. The
+          // registration is submitted solely from the person's own
+          // "Submit registration" action, never by the page itself.
         } catch {
           setRequirements(null);
           setAutoRegistrationError('Payment is confirmed, but AfuCloud could not reload the extension requirements. Retry the order before submitting.');
