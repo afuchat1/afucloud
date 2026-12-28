@@ -47,7 +47,7 @@ router.post("/v1/billing/sync", async (req, res, next): Promise<void> => {
   }
 });
 
-// ── AfuCloud Hosting, sold separately from the cloud plans ──────────────────
+// ── AfuCloud Hosting, included with the cloud plans ─────────────────────────
 router.get("/v1/billing/hosting", async (req, res, next): Promise<void> => {
   try {
     res.json(await getHostingSummary(process.env, (req as AuthRequest).userId!));

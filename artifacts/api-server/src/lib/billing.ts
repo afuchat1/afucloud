@@ -603,6 +603,16 @@ async function getEcosystemSummary(userId: string) {
 }
 
 /**
+ * Rank of the AfuChat plan that covers an account. The cloud plan allowance and
+ * the hosting it includes both follow this, so hosting never sits on the Free
+ * allowance while the account pays for a plan.
+ */
+export async function getEcosystemTierRank(userId: string): Promise<number> {
+  const ecosystem = await getEcosystemSummary(userId).catch(() => null);
+  return tierRank(ecosystem?.subscription?.tier);
+}
+
+/**
  * The plan and usage an account or an organization holds.
  *
  * Plan and subscription stay account-scoped: one person pays, so the billing

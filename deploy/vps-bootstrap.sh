@@ -63,6 +63,9 @@ FROM node:22-bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
+# pnpm: most AfuCloud repositories are pnpm workspaces, and the build runs the
+# project's own install command inside this image.
+RUN npm install --global pnpm@10.11.1
 WORKDIR /runner
 COPY . /runner
 # The node base image's default CMD is a bare `node`, which exits at once

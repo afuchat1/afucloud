@@ -64,7 +64,7 @@ async function handleSummary(c: any) {
 billing.get("/", handleSummary);
 billing.post("/sync", handleSummary);
 
-// ── AfuCloud Hosting, sold separately from the cloud plans ──────────────────
+// ── AfuCloud Hosting, included with the cloud plans ─────────────────────────
 async function handleHostingSummary(c: any) {
   try {
     const db = createDbClient(c.env);

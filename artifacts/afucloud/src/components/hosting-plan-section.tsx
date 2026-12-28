@@ -4,9 +4,10 @@ import { Button } from '@/components/ui/button';
 import { formatBytes } from '@/lib/utils';
 
 /**
- * AfuCloud Hosting is sold separately from the cloud plans, so it has its own
- * plan card and its own checkout. The plans and limits here are the ones the
- * platform enforces (sites kept active, custom domains, builds per month).
+ * AfuCloud Hosting follows the account's cloud plan: Standard includes Starter,
+ * Pro includes Business and Platinum includes Agency, and a bigger hosting plan
+ * can be bought on its own. The plans and limits here are the ones the platform
+ * enforces (sites kept active, custom domains, builds per month).
  */
 export type HostingPlanKey = 'free' | 'starter' | 'business' | 'agency';
 
@@ -25,6 +26,8 @@ type HostingPlan = {
 type HostingSummary = {
   planKey: HostingPlanKey;
   plan: HostingPlan;
+  /** The allowance comes from the account's cloud plan, not a hosting subscription. */
+  includedByPlan: boolean;
   subscription: null | {
     planKey: string;
     status: string;
@@ -69,8 +72,8 @@ export function HostingPlanSection() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-medium text-foreground">AfuCloud Hosting</p>
-        <p className="text-xs text-muted-foreground">Sold separately from your cloud plan</p>
+        <p className="text-xs font-medium text-foreground">AfuCloud Hosting only</p>
+        <p className="text-xs text-muted-foreground">Buy hosting on its own</p>
       </div>
 
       {hostingQuery.isLoading && (
@@ -88,9 +91,11 @@ export function HostingPlanSection() {
             <p className="text-xs text-muted-foreground">Current hosting plan</p>
             <p className="mt-1 text-lg font-semibold text-foreground">{summary.plan.name}</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {summary.plan.monthlyPriceUsd > 0
-                ? `$${summary.plan.monthlyPriceUsd}/month · ${summary.subscription?.status ?? 'pending'}`
-                : 'Free forever'}
+              {summary.includedByPlan
+                ? 'Included with your AfuChat plan'
+                : summary.plan.monthlyPriceUsd > 0
+                  ? `$${summary.plan.monthlyPriceUsd}/month · ${summary.subscription?.status ?? 'pending'}`
+                  : 'Free forever'}
             </p>
             <p className="mt-2 text-xs text-muted-foreground">
               {[

@@ -1,5 +1,7 @@
 /**
- * AfuCloud Hosting plans, sold separately from the AfuCloud cloud plans.
+ * AfuCloud Hosting plans. An active AfuCloud cloud plan includes the hosting
+ * allowance of the matching tier (see `hostingPlanKeyForTierRank`); a bigger
+ * hosting plan can still be bought on its own.
  *
  * Every price, quota and feature below is taken from the Cloud Hosting docs
  * (afuchat.com/developers/docs/products/cloud-hosting) so what the dashboard
@@ -128,6 +130,30 @@ export const HOSTING_PLANS: Record<HostingPlanKey, HostingPlan> = {
 };
 
 export const HOSTING_PLAN_KEYS: HostingPlanKey[] = ["free", "starter", "business", "agency"];
+
+/** Where each hosting plan sits in the ladder Free → Starter → Business → Agency. */
+const HOSTING_PLAN_RANK: Record<HostingPlanKey, number> = {
+  free: 0,
+  starter: 1,
+  business: 2,
+  agency: 3,
+};
+
+export function hostingPlanRank(value: unknown): number {
+  return isPaidHostingPlanKey(value) || value === "free" ? HOSTING_PLAN_RANK[value] : 0;
+}
+
+/**
+ * The hosting allowance included with an AfuChat/AfuCloud plan tier, using the
+ * same rank the cloud plans use: Free keeps the free allowance, Standard gets
+ * Starter, Pro gets Business and Platinum gets Agency. One active plan covers
+ * the account's hosted sites as well as its API projects, so a paying account is
+ * never held to the Free site allowance.
+ */
+export function hostingPlanKeyForTierRank(rank: number): HostingPlanKey {
+  const bounded = Number.isFinite(rank) ? Math.max(0, Math.min(HOSTING_PLAN_KEYS.length - 1, Math.trunc(rank))) : 0;
+  return HOSTING_PLAN_KEYS[bounded];
+}
 
 export function isPaidHostingPlanKey(value: unknown): value is PaidHostingPlanKey {
   return value === "starter" || value === "business" || value === "agency";
