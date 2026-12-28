@@ -23,6 +23,9 @@ import { activeProjects, projectsToPause, type PlanGate } from "@workspace/hosti
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { planHasExpired } from "./billing";
+import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
+import { ensureWorkerPlatformHostname } from "./cloudflare-workers";
+import { ensurePlatformHostingTarget, releasePlatformHostnameFromPages } from "./hosting-dns";
 import { pauseHostedSite } from "./hosting-pause";
 import {
   hostingEntitlement,
@@ -136,6 +139,63 @@ export async function enforceHostingSitePauses(db: Db, env: Env, userId: string)
     ),
     paused: toPause.length,
   };
+}
+
+/** Sites this worker instance already published on their stored AfuCloud address. */
+const addressPublished = new Set<string>();
+
+/**
+ * Attaches each site's stored AfuCloud address, e.g. `preview-honeybee.afuchat.com`.
+ *
+ * A site created before addresses were readable still answers on the address
+ * derived from its provider project name — the one carrying the organization
+ * fragment and a random suffix. This publishes the readable address the
+ * dashboard shows, so the two never disagree. It runs once per site per worker
+ * instance, and a site with no stored address is left alone.
+ */
+export async function ensureHostingSiteAddresses(db: Db, env: Env, sites: HostingSite[]): Promise<number> {
+  const pending = sites.filter(site => !addressPublished.has(site.id));
+  if (pending.length === 0) return 0;
+  const token = getCloudflarePlatformAccessToken(env);
+  const projects = await Promise.all(
+    pending.map(site => db.getHostingProject(site.id, site.organization_id).catch(() => null)),
+  );
+  let published = 0;
+  for (const project of projects.filter(Boolean)) {
+    if (!project.platform_hostname) continue;
+    addressPublished.add(project.id);
+    try {
+      if (project.runtime === "worker") {
+        await releasePlatformHostnameFromPages(
+          token,
+          env,
+          project.provider_account_id,
+          project.provider_project_name,
+          project.platform_hostname,
+        ).catch(() => {});
+        await ensureWorkerPlatformHostname(
+          token,
+          env,
+          project.provider_account_id,
+          project.provider_project_name,
+          project.platform_hostname,
+        );
+      } else {
+        await ensurePlatformHostingTarget(
+          token,
+          env,
+          project.provider_account_id,
+          project.provider_project_name,
+          project.platform_hostname,
+        );
+      }
+      published += 1;
+    } catch {
+      // The old address keeps serving; the next pass tries again.
+      addressPublished.delete(project.id);
+    }
+  }
+  return published;
 }
 
 function plural(count: number, one: string, many: string) {

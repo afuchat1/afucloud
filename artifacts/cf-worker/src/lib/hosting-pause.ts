@@ -295,6 +295,7 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
         env,
         providerAccountId(env, project),
         project.provider_project_name,
+        project.platform_hostname,
       );
     } else {
       await createDirectUploadPagesDeployment(
@@ -333,6 +334,7 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         env,
         providerAccountId(env, project),
         project.provider_project_name,
+        project.platform_hostname,
       );
     } else {
       const deployments = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);

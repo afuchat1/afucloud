@@ -128,8 +128,9 @@ export async function detachWorkerHostedSiteDomains(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   accountId: string,
   workerName: string,
+  platformHostname?: string | null,
 ): Promise<void> {
-  const platformHost = platformHostingTarget(env, workerName).toLowerCase();
+  const platformHost = platformHostingTarget(env, workerName, platformHostname).toLowerCase();
   const addresses = await resolvePlatformAddresses(platformHost).catch(() => []);
   const domains = await listWorkerDomains(accessToken, accountId, workerName).catch(() => []);
   for (const domain of domains) {
@@ -167,8 +168,9 @@ export async function ensureWorkerPlatformHostname(
   env: { AFU_HOSTING_CNAME_DOMAIN?: string },
   accountId: string,
   workerName: string,
+  platformHostname?: string | null,
 ): Promise<string | null> {
-  const target = platformHostingTarget(env, workerName);
+  const target = platformHostingTarget(env, workerName, platformHostname);
   try {
     const domains = await listWorkerDomains(accessToken, accountId, workerName);
     if (domains.some(item => item.hostname?.toLowerCase() === target)) return target;

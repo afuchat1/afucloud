@@ -44,6 +44,8 @@ export type HostingProject = {
   repositoryFullName: string;
   productionBranch: string;
   providerProjectName?: string | null;
+  /** Readable AfuCloud address of the site, e.g. `preview-honeybee.afuchat.com`. */
+  platformHostname?: string | null;
   previewDeploymentsEnabled?: boolean;
   framework?: string | null;
   rootDirectory?: string | null;
@@ -142,7 +144,7 @@ export function HostingProjectPanel({
   const deployments = deploymentsQuery.data ?? [];
   const selected = deployments.find((item) => item.id === selectedId) ?? deployments[0] ?? null;
   const ready = deployments.find((item) => item.status === 'ready' || item.status === 'success') ?? null;
-  const siteUrl = siteUrlFor(project?.providerProjectName, Boolean(ready));
+  const siteUrl = siteUrlFor(project?.providerProjectName, Boolean(ready), project?.platformHostname);
   const openUrl = siteUrl;
 
   useEffect(() => {
@@ -381,6 +383,7 @@ export function HostingProjectPanel({
                 <HostingBuildsTab
                   projectId={project.id}
                   providerProjectName={project.providerProjectName ?? null}
+                  platformHostname={project.platformHostname ?? null}
                   deployments={deployments}
                   loading={deploymentsQuery.isLoading}
                   error={deploymentsQuery.error ? (deploymentsQuery.error as Error).message : null}

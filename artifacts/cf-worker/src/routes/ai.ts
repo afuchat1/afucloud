@@ -69,7 +69,11 @@ async function buildSnapshot(
     hosting: hosting.slice(0, 12).map((project: any) => ({
       name: project.name,
       repository: project.repository_full_name,
-      url: project.provider_project_name ? platformSiteUrl(project.provider_project_name) : null,
+      url: project.platform_hostname
+        ? `https://${project.platform_hostname}`
+        : project.provider_project_name
+          ? platformSiteUrl(project.provider_project_name)
+          : null,
     })),
   };
 }

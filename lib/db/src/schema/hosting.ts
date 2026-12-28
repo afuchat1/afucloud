@@ -73,6 +73,8 @@ export const hostingProjectsTable = afucloudSchema.table("hosting_projects", {
   runCommand: text("run_command"),
   previewDeploymentsEnabled: boolean("preview_deployments_enabled").notNull().default(true),
   providerProjectName: text("provider_project_name"),
+  /** Readable address the site is published on, e.g. `preview-honeybee.afuchat.com`. */
+  platformHostname: text("platform_hostname"),
   /** Set when the plan no longer allows the site to keep deploying. */
   pausedAt: timestamp("paused_at", { withTimezone: true }),
   pauseReason: text("pause_reason"),

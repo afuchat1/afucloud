@@ -1273,9 +1273,13 @@ export function createDbClient(env: Env) {
       );
     },
     async getHostingSitesForPlanSweep() {
-      return fetchAllRows<{ id: string; user_id: string; created_at: string | null; paused_at: string | null }>(
-        "/hosting_projects?select=id,user_id,created_at,paused_at&order=created_at.desc",
-      );
+      return fetchAllRows<{
+        id: string;
+        user_id: string;
+        organization_id: string;
+        created_at: string | null;
+        paused_at: string | null;
+      }>("/hosting_projects?select=id,user_id,organization_id,created_at,paused_at&order=created_at.desc");
     },
     async updateHostingSitePause(id: string, userId: string, data: Record<string, unknown>) {
       const r = await request(
@@ -1289,6 +1293,13 @@ export function createDbClient(env: Env) {
     async getHostingProject(id: string, organizationId: string) {
       const r = await request(`/hosting_projects?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       return (await checkedRows<any>(r, "Hosting project lookup"))[0] ?? null;
+    },
+    /** Addresses already taken, so a new site never reuses one. */
+    async listHostingPlatformHostnames() {
+      const r = await request("/hosting_projects?select=platform_hostname");
+      return (await checkedRows<any>(r, "Hosting address lookup"))
+        .map((row: any) => (typeof row.platform_hostname === "string" ? row.platform_hostname.toLowerCase() : ""))
+        .filter(Boolean);
     },
     async getHostingProjectByRepository(organizationId: string, repositoryId: string) {
       const r = await request(`/hosting_projects?organization_id=eq.${encodeURIComponent(organizationId)}&github_repository_id=eq.${encodeURIComponent(repositoryId)}&limit=1`);

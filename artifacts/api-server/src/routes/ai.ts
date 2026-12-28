@@ -82,7 +82,11 @@ async function buildSnapshot(organizationId: string): Promise<AccountSnapshot> {
     hosting: hosting.map(project => ({
       name: project.name,
       repository: project.repository,
-      url: project.providerProjectName ? platformSiteUrl(project.providerProjectName) : null,
+      url: project.platformHostname
+        ? `https://${project.platformHostname}`
+        : project.providerProjectName
+          ? platformSiteUrl(project.providerProjectName)
+          : null,
     })),
   };
 }

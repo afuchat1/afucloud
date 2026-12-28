@@ -9,10 +9,12 @@
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { enforceProjectPauses } from "./project-access";
-import { enforceHostingSitePauses } from "./hosting-access";
+import { enforceHostingSitePauses, ensureHostingSiteAddresses } from "./hosting-access";
 
 /** Bounds one cron run; the next run continues with the remaining tenants. */
 const MAX_ACCOUNTS_PER_RUN = 500;
+/** Addresses published per run, so the sweep never spends a whole cron on them. */
+const MAX_ADDRESSES_PER_RUN = 50;
 
 export async function runProjectPlanSweep(env: Env, db: ReturnType<typeof createDbClient>) {
   const [projectRows, siteRows] = await Promise.all([
@@ -33,5 +35,18 @@ export async function runProjectPlanSweep(env: Env, db: ReturnType<typeof create
     const sites = await enforceHostingSitePauses(db, env, userId).catch(() => null);
     paused += sites?.paused ?? 0;
   }
-  return { organizations: organizationIds.length, accounts: userIds.length, paused };
+  // Sites created before addresses were readable are published on the address
+  // the dashboard shows, so nobody is left with the internal provider hostname.
+  const published = await ensureHostingSiteAddresses(
+    db,
+    env,
+    siteRows.slice(0, MAX_ADDRESSES_PER_RUN).map(row => ({
+      id: row.id,
+      user_id: row.user_id,
+      organization_id: row.organization_id,
+      created_at: row.created_at,
+      paused_at: row.paused_at,
+    })),
+  ).catch(() => 0);
+  return { organizations: organizationIds.length, accounts: userIds.length, paused, published };
 }

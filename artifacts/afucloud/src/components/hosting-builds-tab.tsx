@@ -28,7 +28,11 @@ type BuildStep = {
   state: StepState;
 };
 
-function buildSteps(deployment: HostingDeployment, providerProjectName: string | null): BuildStep[] {
+function buildSteps(
+  deployment: HostingDeployment,
+  providerProjectName: string | null,
+  platformHostname?: string | null,
+): BuildStep[] {
   const status = deployment.status;
   const failed = status === 'failed' || status === 'failure';
   const active = isDeploymentActive(status);
@@ -71,7 +75,7 @@ function buildSteps(deployment: HostingDeployment, providerProjectName: string |
       key: 'live',
       label: 'Live',
       detail: providerProjectName
-        ? `Served at ${siteHostFor(providerProjectName)}`
+        ? `Served at ${siteHostFor(providerProjectName, platformHostname)}`
         : 'The site is reachable once the deployment finishes',
       at: ready ? deployment.completedAt ?? null : null,
       state: failed ? 'pending' : ready ? 'done' : 'pending',
@@ -96,6 +100,7 @@ function logTime(value: string | null): string {
 type Props = {
   projectId: string;
   providerProjectName: string | null;
+  platformHostname?: string | null;
   deployments: HostingDeployment[];
   loading: boolean;
   error: string | null;
@@ -108,6 +113,7 @@ type Props = {
 export function HostingBuildsTab({
   projectId,
   providerProjectName,
+  platformHostname,
   deployments,
   loading,
   error,
@@ -207,7 +213,7 @@ export function HostingBuildsTab({
     if (box) box.scrollTop = box.scrollHeight;
   }, [logs.length, selected?.id]);
 
-  const steps = selected ? buildSteps(selected, providerProjectName) : [];
+  const steps = selected ? buildSteps(selected, providerProjectName, platformHostname) : [];
 
   return (
     <div className="space-y-4">
@@ -218,7 +224,7 @@ export function HostingBuildsTab({
         >
           <p className="text-sm font-medium text-foreground">The latest deployment failed.</p>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            {providerProjectName ? `${siteHostFor(providerProjectName)} is still serving` : 'The site is still serving'}{' '}
+            {providerProjectName ? `${siteHostFor(providerProjectName, platformHostname)} is still serving` : 'The site is still serving'}{' '}
             the last successful build
             {lastReady.commitSha ? ` (${lastReady.commitSha.slice(0, 7)})` : ''} from{' '}
             {formatDateTime(lastReady.completedAt ?? lastReady.createdAt)}. Fix the cause and redeploy.

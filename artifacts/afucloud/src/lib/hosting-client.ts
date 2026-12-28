@@ -60,12 +60,22 @@ export function platformSiteUrl(providerProjectName: string): string {
   return `https://preview-${label}.${AFUCLOUD_SITE_DOMAIN}`;
 }
 
-/** Public hostname of a site, e.g. `preview-afunews.afuchat.com`. */
-export function siteHostFor(providerProjectName: string): string {
+/**
+ * Public hostname of a site, e.g. `preview-afunews.afuchat.com`. The address
+ * stored on the site wins, so it stays readable even though the provider
+ * project name carries the organization and a random suffix.
+ */
+export function siteHostFor(providerProjectName: string, platformHostname?: string | null): string {
+  if (platformHostname) return platformHostname.toLowerCase();
   return platformSiteUrl(providerProjectName).replace(/^https?:\/\//, '');
 }
 
-export function siteUrlFor(providerProjectName: string | null | undefined, hasReadyDeployment: boolean): string | null {
+export function siteUrlFor(
+  providerProjectName: string | null | undefined,
+  hasReadyDeployment: boolean,
+  platformHostname?: string | null,
+): string | null {
   if (!providerProjectName || !hasReadyDeployment) return null;
+  if (platformHostname) return `https://${platformHostname.toLowerCase()}`;
   return platformSiteUrl(providerProjectName);
 }
