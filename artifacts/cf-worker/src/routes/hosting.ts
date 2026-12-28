@@ -78,6 +78,7 @@ import {
   HostingLimitError,
   hostingSiteAccess,
 } from "../lib/hosting-access";
+import { runnerTarget } from "../lib/build-dispatch";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
@@ -1028,6 +1029,9 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     ? input.outputDirectory.trim()
     : "";
   const previewDeploymentsEnabled = input?.previewDeploymentsEnabled !== false;
+  // Sites run on Cloudflare by default. Choosing AfuCloud's own server keeps the
+  // site in a Docker container there instead of publishing it to the provider.
+  const requestedProvider = input?.provider === "vps" ? "vps" : null;
 
   if (!name || !installationId || !repositoryId || !/^\d+$/.test(repositoryId) ||
       !repositoryFullName || !/^[^/]+\/[^/]+$/.test(repositoryFullName) ||
@@ -1044,9 +1048,13 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   if (input?.framework != null && !frameworkValues.has(input.framework)) {
     return c.json({ error: "Choose a supported static framework." }, 400);
   }
-  if (runtime === "node" || runtime === "python") {
+  // AfuCloud's own server runs Node.js applications; Python has no runtime
+  // image on it yet, and the managed provider cannot run a Node.js server.
+  if (runtime === "python" || (runtime === "node" && !requestedProvider)) {
     return c.json({
-      error: "Static sites and server-rendered Worker apps can be deployed today. Node.js servers, Python apps, and Docker need a separate isolated runtime.",
+      error: requestedProvider
+        ? "Python applications cannot be deployed to AfuCloud's server yet."
+        : "Static sites and server-rendered Worker apps can be deployed today. Node.js servers, Python apps, and Docker need a separate isolated runtime.",
       runtimeUnavailable: true,
     }, 422);
   }
@@ -1071,9 +1079,12 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       return c.json({ error: "Select a branch that exists in the connected repository." }, 400);
     }
 
-    // Sites always deploy into AfuCloud's own hosting account.
-    providerAccountId = cloudflarePlatformAccountId(c.env);
-    accessToken = cloudflareTokenForProject(c.env);
+    // Sites deploy into AfuCloud's own hosting account. A VPS site needs no
+    // provider account at all: it runs on AfuCloud's own server.
+    if (!requestedProvider) {
+      providerAccountId = cloudflarePlatformAccountId(c.env);
+      accessToken = cloudflareTokenForProject(c.env);
+    }
 
     // A monorepo root has no framework dependencies of its own, so an "auto"
     // site resolves the workspace app that really builds instead of publishing
@@ -1088,8 +1099,13 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     const detectedFramework = plan.framework;
     // A server-rendered framework has no static files to publish, so its
     // runtime decides how the site is deployed: as a Cloudflare Worker.
-    const projectRuntime: "static" | "worker" =
-      runtime === "worker" || plan.runtime === "worker" ? "worker" : "static";
+    const serverRendered = runtime === "worker" || plan.runtime === "worker" ||
+      detectedFramework === "nextjs" || detectedFramework === "tanstack-start";
+    const projectRuntime: "static" | "worker" | "node" = requestedProvider
+      // AfuCloud's server runs server-rendered apps as Node.js containers and
+      // everything else as a static build behind nginx.
+      ? (serverRendered ? "node" : "static")
+      : (serverRendered ? "worker" : "static");
     let resolvedOutputDirectory = projectRuntime === "worker"
       ? null
       : outputDirectory || plan.outputDirectory || null;
@@ -1099,6 +1115,12 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     if (projectRuntime === "worker" && !c.env.BUILD_RUNNER_URL) {
       return c.json({
         error: "Server-rendered sites need AfuCloud's build service, which is not available right now. Try again later.",
+        runtimeUnavailable: true,
+      }, 422);
+    }
+    if (requestedProvider && !runnerTarget(c.env, "vps")) {
+      return c.json({
+        error: "AfuCloud's own server is not available right now. Try again later.",
         runtimeUnavailable: true,
       }, 422);
     }
@@ -1131,7 +1153,10 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     // A Worker site is created by its first deployment, so nothing is created
     // up front beyond the name it will deploy under.
     let providerProject: PagesProject | null = null;
-    if (projectRuntime === "static") {
+    if (projectRuntime === "static" && !requestedProvider) {
+      if (!accessToken || !providerAccountId) {
+        throw new Error("AfuCloud hosting is not configured on this API.");
+      }
       providerProject = await createPagesProject(accessToken, {
         accountId: providerAccountId,
         projectName: providerProjectName,
@@ -1169,7 +1194,8 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       root_directory: rootDirectory,
       framework: detectedFramework,
       runtime: projectRuntime,
-      provider: projectRuntime === "worker" ? "cloudflare_workers" : "cloudflare_pages",
+      provider: requestedProvider ??
+        (projectRuntime === "worker" ? "cloudflare_workers" : "cloudflare_pages"),
       provider_account_id: providerAccountId,
       install_command: resolvedInstallCommand,
       build_command: resolvedBuildCommand,

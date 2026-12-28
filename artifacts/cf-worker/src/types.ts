@@ -13,6 +13,12 @@ export interface Env {
   PUBLIC_SITE_URL?: string;
   // Base URL of the AfuCloud build runner that builds direct-upload Pages sites.
   BUILD_RUNNER_URL?: string;
+  // The build runner installed on AfuCloud's own server. VPS projects build and
+  // run there instead of being published to a managed provider.
+  VPS_RUNNER_URL?: string;
+  VPS_RUNNER_TOKEN?: string;
+  // Domain VPS sites are published under, e.g. preview-<site>.135.181.26.88.sslip.io
+  VPS_SITE_DOMAIN?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_ENFORCEMENT_ENABLED?: string;
   DASHBOARD_ALLOWED_ORIGINS?: string;
