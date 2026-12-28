@@ -20,8 +20,9 @@ import {
   emptyCartRegistrant, domainOrderStatusLabel, formatMoney, missingRegistrantFields,
   rememberCountryCode, rememberedCountryCode,
   saveCartRegistrant, withoutCartDomains,
-  type CartRegistrant,
+  type CartRegistrant, type RegistrantField,
 } from '@/lib/domain-cart';
+import { formatRegistrantPhone } from '@/lib/phone';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
 import { Link } from '@/lib/navigation';
 import { formatDate } from '@/lib/utils';
@@ -111,7 +112,12 @@ export default function DomainsPage() {
     setOpen: setCartOpen, checkoutRequest,
   } = useDomainCart();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  // The fields the form shows are fixed when it opens. They are not recomputed
+  // from the current values, or a field would vanish after its first letter.
+  const [formFields, setFormFields] = useState<RegistrantField[]>([]);
   const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
+  const registrantRef = useRef(registrant);
+  registrantRef.current = registrant;
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
@@ -136,20 +142,23 @@ export default function DomainsPage() {
     if (!profile) return;
     setRegistrant(current => {
       if (Object.values(current).some(value => value)) return current;
+      // A profile can hold the country as a name ("UGANDA"), which is reduced
+      // to the two-letter code the registrar wants; otherwise the code used on
+      // the last purchase is reused.
+      const countryCode = (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+        rememberedCountryCode();
       return {
         email: profile.email || '',
         name: profile.name || '',
-        phone: profile.phone || '',
+        // The registrar wants "+256.700000000"; a profile phone without the dot
+        // is written in that form here instead of being asked for again.
+        phone: formatRegistrantPhone(profile.phone || '', countryCode),
         organization: profile.company || '',
         street: profile.address?.street || '',
         city: profile.address?.city || '',
         state: profile.address?.state || '',
         postalCode: profile.address?.postalCode || '',
-        // A profile can hold the country as a name ("UGANDA"), which is reduced
-        // to the two-letter code the registrar wants; otherwise the code used on
-        // the last purchase is reused.
-        countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
-          rememberedCountryCode(),
+        countryCode,
       };
     });
   }, [profileQuery.data]);
@@ -257,20 +266,36 @@ export default function DomainsPage() {
     if (checkoutRequest === 0) return;
     setCheckoutError('');
     setAcceptedTerms(false);
+    // A field stays in the form for the rest of the session once it has been
+    // asked for, so a value already typed can still be corrected before paying.
+    setFormFields(current => {
+      const merged = [...current];
+      for (const field of missingRegistrantFields(registrantRef.current)) {
+        if (!merged.some(item => item.key === field.key)) merged.push(field);
+      }
+      return merged;
+    });
     setCheckoutOpen(true);
   }, [checkoutRequest]);
 
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
-  const missingKeys = new Set(registrantMissing.map(field => field.key));
+  // A value appears in the summary only while the form is not asking for it.
+  const missingKeys = new Set([
+    ...registrantMissing.map(field => field.key),
+    ...formFields.map(field => field.key),
+  ]);
   // The registrar cannot file a registration without these, so payment waits.
   const contactComplete = registrantMissing.length === 0;
 
   const setContact = (key: keyof CartRegistrant, value: string) => {
-    const next = key === 'countryCode' ? value.toUpperCase() : value;
-    if (key === 'countryCode') rememberCountryCode(next);
-    setRegistrant(current => ({ ...current, [key]: next }));
+    if (key === 'countryCode') rememberCountryCode(value.toUpperCase());
+    setRegistrant(current => {
+      if (key === 'countryCode') return { ...current, countryCode: value.toUpperCase() };
+      if (key === 'phone') return { ...current, phone: formatRegistrantPhone(value, current.countryCode) };
+      return { ...current, [key]: value };
+    });
   };
 
   /** Keeps the profile in step with the registrant form. Never blocks checkout. */
@@ -598,7 +623,7 @@ export default function DomainsPage() {
                   )}
                 </div>
 
-                {registrantMissing.length > 0 && (
+                {formFields.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-xs text-muted-foreground">
                       Your account is missing some of the legal details the registrar needs. Add them once — they are
@@ -606,7 +631,7 @@ export default function DomainsPage() {
                       filled in.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      {registrantMissing.map(field => (
+                      {formFields.map(field => (
                         <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
                           <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
                           <Input

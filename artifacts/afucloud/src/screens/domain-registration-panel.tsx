@@ -9,6 +9,7 @@ import { API_BASE } from '@/lib/api-base';
 import { dashboardSessionRequest, type DashboardUser } from '@/lib/auth-session';
 import { dashboardSessionQueryKey } from '@/hooks/use-dashboard-session-visibility';
 import { rememberedCountryCode } from '@/lib/domain-cart';
+import { formatRegistrantPhone } from '@/lib/phone';
 import { Link } from '@/lib/navigation';
 import { customFetchResponse, type DomainRegistrationSearchResponse } from '@workspace/api-client-react';
 
@@ -250,19 +251,20 @@ export function DomainRegistrationPanel({
   useEffect(() => {
     const profile = profileQuery.data;
     if (!profile) return;
+    // The profile stores the country as typed, so a full name is reduced to
+    // the two-letter code the registrar requires.
+    const countryCode = (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
+      rememberedCountryCode();
     const fromProfile: Registrant = {
       email: profile.email || '',
       name: profile.name || '',
-      phone: profile.phone || '',
+      phone: formatRegistrantPhone(profile.phone || '', countryCode),
       organization: profile.company || '',
       street: profile.address?.street || '',
       city: profile.address?.city || '',
       state: profile.address?.state || '',
       postalCode: profile.address?.postalCode || '',
-      // The profile stores the country as typed, so a full name is reduced to
-      // the two-letter code the registrar requires.
-      countryCode: (profile.address?.countryCode || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase() ||
-        rememberedCountryCode(),
+      countryCode,
     };
     setRegistrant(current => {
       let changed = false;
@@ -497,10 +499,12 @@ export function DomainRegistrationPanel({
   };
 
   const setContact = (field: keyof Registrant, value: string) => {
-    setRegistrant(current => ({
-      ...current,
-      [field]: field === 'countryCode' ? value.toUpperCase() : value,
-    }));
+    setRegistrant(current => {
+      if (field === 'countryCode') return { ...current, countryCode: value.toUpperCase() };
+      // The registrar wants "+256.700000000", so the dot is put in as they type.
+      if (field === 'phone') return { ...current, phone: formatRegistrantPhone(value, current.countryCode) };
+      return { ...current, [field]: value };
+    });
   };
   const setExtensionContact = (name: string, value: unknown) => {
     setContactExtensions(current => {
