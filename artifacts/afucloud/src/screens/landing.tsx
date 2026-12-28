@@ -409,14 +409,15 @@ export default function LandingPage() {
             </div>
           ))}
         </div>
-        {/* AfuCloud Hosting, sold separately from the cloud plans */}
+        {/* AfuCloud Hosting, included with the cloud plans */}
         <div className="mt-16">
           <div className="mx-auto mb-6 max-w-5xl">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">AfuCloud Hosting</p>
-            <h3 className="mt-1 text-xl font-bold tracking-tight">Website hosting, bought on its own</h3>
+            <h3 className="mt-1 text-xl font-bold tracking-tight">Website hosting, included with your plan</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Connect a GitHub repository and AfuCloud builds and serves your frontend. Every limit below is the limit
-              your account actually gets.
+              Connect a GitHub repository and AfuCloud builds and serves your frontend. Your cloud plan includes the
+              matching hosting tier, and a bigger hosting plan adds more sites, domains and builds. Every limit below is
+              the limit your account actually gets.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto">

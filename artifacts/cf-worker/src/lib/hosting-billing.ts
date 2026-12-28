@@ -1,17 +1,21 @@
 /**
  * AfuCloud Hosting billing.
  *
- * Hosting is sold separately from the AfuCloud cloud plans: it has its own Whop
- * product and its own monthly plans (Starter, Business, Agency), so an account
- * can buy hosting on its own or alongside a cloud plan. Every quota comes from
- * `@workspace/hosting-core`'s HOSTING_PLANS, which mirrors the Cloud Hosting
- * docs, so what a customer is sold is what the platform enforces.
+ * An active AfuCloud cloud plan includes hosting: Standard covers Starter, Pro
+ * covers Business and Platinum covers Agency, and a bigger hosting plan can be
+ * bought on its own through the separate Whop hosting product. The account's
+ * allowance is the higher of the two, so a paying account is never held to the
+ * Free site allowance. Every quota comes from `@workspace/hosting-core`'s
+ * HOSTING_PLANS, which mirrors the Cloud Hosting docs, so what a customer is
+ * sold is what the platform enforces.
  */
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import {
   HOSTING_PLANS,
   hostingPlanForKey,
+  hostingPlanKeyForTierRank,
+  hostingPlanRank,
   isPaidHostingPlanKey,
   type HostingPlan,
   type HostingPlanKey,
@@ -20,6 +24,7 @@ import {
 import {
   BillingError,
   findPaidPayment,
+  getEcosystemSummary,
   hasPaidAccess,
   membershipAccountId,
   membershipProductId,
@@ -27,6 +32,7 @@ import {
   planHasExpired,
   whopRequest,
 } from "./billing";
+import { tierRank } from "./ecosystem-plans";
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -60,20 +66,37 @@ export type HostingEntitlement = {
   planKey: HostingPlanKey;
   plan: HostingPlan;
   subscription: any | null;
+  /** True when the allowance comes from the account's cloud plan, not a hosting subscription. */
+  includedByPlan: boolean;
 };
 
 /**
- * The hosting plan an account is entitled to, from the last verified state. A
- * lapsed or unfinished subscription falls back to Free, so a cancelled plan can
- * never keep paid allowances.
+ * The hosting plan an account is entitled to: the higher of its paid hosting
+ * subscription (from the last verified state, so a lapsed or unfinished one
+ * keeps no paid allowances) and the allowance its active cloud plan includes.
  */
-export function hostingEntitlement(subscription: any | null): HostingEntitlement {
+export function hostingEntitlement(subscription: any | null, includedTierRank = 0): HostingEntitlement {
   const paid = Boolean(subscription) &&
     hasPaidAccess(subscription.status) &&
     !planHasExpired(subscription);
-  const planKey: HostingPlanKey =
+  const subscribedKey: HostingPlanKey =
     paid && isPaidHostingPlanKey(subscription.plan_key) ? subscription.plan_key : "free";
-  return { planKey, plan: hostingPlanForKey(planKey), subscription };
+  const planKey = hostingPlanKeyForTierRank(Math.max(hostingPlanRank(subscribedKey), includedTierRank));
+  return {
+    planKey,
+    plan: hostingPlanForKey(planKey),
+    subscription,
+    includedByPlan: hostingPlanRank(planKey) > hostingPlanRank(subscribedKey),
+  };
+}
+
+/**
+ * Rank of the AfuChat plan that covers this account, which is what its cloud
+ * plan allowance (and so its included hosting) follows.
+ */
+export async function hostingTierRank(db: Db, userId: string): Promise<number> {
+  const ecosystem = await getEcosystemSummary(db, userId).catch(() => null);
+  return tierRank(ecosystem?.subscription?.tier);
 }
 
 export function publicHostingSubscription(subscription: any | null) {
@@ -269,8 +292,11 @@ export async function resolveHostingSubscription(db: Db, env: Env, userId: strin
 
 /** The hosting summary the dashboard renders: current plan, usage ceilings, and all plans. */
 export async function getHostingSummary(db: Db, env: Env, userId: string) {
-  const subscription = await resolveHostingSubscription(db, env, userId).catch(() => null);
-  const entitlement = hostingEntitlement(subscription);
+  const [subscription, includedTierRank] = await Promise.all([
+    resolveHostingSubscription(db, env, userId).catch(() => null),
+    hostingTierRank(db, userId),
+  ]);
+  const entitlement = hostingEntitlement(subscription, includedTierRank);
   const [sites, domains, buildsThisMonth] = await Promise.all([
     db.getHostingSitesForUser(userId).catch(() => [] as any[]),
     db.countHostingDomainsForUser(userId).catch(() => 0),
@@ -279,6 +305,7 @@ export async function getHostingSummary(db: Db, env: Env, userId: string) {
   return {
     planKey: entitlement.planKey,
     plan: entitlement.plan,
+    includedByPlan: entitlement.includedByPlan,
     subscription: publicHostingSubscription(subscription),
     checkoutConfigured: hostingCheckoutConfigured(env),
     plans: publicHostingPlans(),

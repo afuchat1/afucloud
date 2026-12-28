@@ -1,10 +1,12 @@
 /**
  * AfuCloud Hosting billing for the Express API.
  *
- * Hosting is sold separately from the AfuCloud cloud plans: it has its own Whop
- * product and its own monthly plans (Starter, Business, Agency). The quotas come
- * from `@workspace/hosting-core`'s HOSTING_PLANS, which mirrors the Cloud Hosting
- * docs, so the plan a customer buys is the plan the platform enforces.
+ * An active AfuCloud cloud plan includes hosting: Standard covers Starter, Pro
+ * covers Business and Platinum covers Agency, and a bigger hosting plan can be
+ * bought on its own through the separate Whop hosting product. The account's
+ * allowance is the higher of the two. The quotas come from
+ * `@workspace/hosting-core`'s HOSTING_PLANS, which mirrors the Cloud Hosting
+ * docs, so the plan a customer is sold is the plan the platform enforces.
  */
 import { and, count, eq, gte } from "drizzle-orm";
 import {
@@ -17,10 +19,12 @@ import {
 import {
   HOSTING_PLANS,
   hostingPlanForKey,
+  hostingPlanKeyForTierRank,
+  hostingPlanRank,
   isPaidHostingPlanKey,
   type PaidHostingPlanKey,
 } from "@workspace/hosting-core";
-import { BillingError } from "./billing";
+import { BillingError, getEcosystemTierRank } from "./billing";
 
 type BillingEnvironment = Record<string, string | undefined>;
 type HostingSubscriptionRow = typeof hostingSubscriptionsTable.$inferSelect;
@@ -146,8 +150,12 @@ function asDate(value: unknown): Date | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** A plan that lapsed falls back to Free, so a cancelled plan keeps no paid allowances. */
-export function hostingEntitlement(subscription: HostingSubscriptionRow | null) {
+/**
+ * The hosting plan an account is entitled to: the higher of its paid hosting
+ * subscription (a lapsed one keeps no paid allowances) and the allowance its
+ * active cloud plan includes.
+ */
+export function hostingEntitlement(subscription: HostingSubscriptionRow | null, includedTierRank = 0) {
   const periodEnd = subscription?.currentPeriodEnd ?? null;
   const lapsed = periodEnd instanceof Date && periodEnd.getTime() <= Date.now();
   const paid = Boolean(subscription) &&
@@ -155,8 +163,13 @@ export function hostingEntitlement(subscription: HostingSubscriptionRow | null) 
     !lapsed &&
     subscription?.status !== "pending_payment" &&
     subscription?.status !== "creating_checkout";
-  const planKey = paid && isPaidHostingPlanKey(subscription?.planKey) ? subscription.planKey : "free";
-  return { planKey, plan: hostingPlanForKey(planKey) };
+  const subscribedKey = paid && isPaidHostingPlanKey(subscription?.planKey) ? subscription.planKey : "free";
+  const planKey = hostingPlanKeyForTierRank(Math.max(hostingPlanRank(subscribedKey), includedTierRank));
+  return {
+    planKey,
+    plan: hostingPlanForKey(planKey),
+    includedByPlan: hostingPlanRank(planKey) > hostingPlanRank(subscribedKey),
+  };
 }
 
 async function verifyHostingMembership(
@@ -368,8 +381,11 @@ function publicHostingSubscription(subscription: HostingSubscriptionRow | null) 
 
 /** The hosting plan, its usage ceilings, and every plan, for the dashboard. */
 export async function getHostingSummary(env: BillingEnvironment, userId: string) {
-  const subscription = await resolveHostingSubscription(env, userId).catch(() => null);
-  const entitlement = hostingEntitlement(subscription);
+  const [subscription, includedTierRank] = await Promise.all([
+    resolveHostingSubscription(env, userId).catch(() => null),
+    getEcosystemTierRank(userId),
+  ]);
+  const entitlement = hostingEntitlement(subscription, includedTierRank);
   const [sites, domains, builds] = await Promise.all([
     db.select({ value: count() }).from(hostingProjectsTable)
       .where(eq(hostingProjectsTable.userId, userId)),
@@ -384,6 +400,7 @@ export async function getHostingSummary(env: BillingEnvironment, userId: string)
   return {
     planKey: entitlement.planKey,
     plan: entitlement.plan,
+    includedByPlan: entitlement.includedByPlan,
     subscription: publicHostingSubscription(subscription),
     checkoutConfigured: hostingCheckoutConfigured(env),
     plans: Object.values(HOSTING_PLANS),

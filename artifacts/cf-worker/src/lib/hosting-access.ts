@@ -1,11 +1,15 @@
 /**
  * Plan enforcement for hosted sites.
  *
- * Hosting is sold separately from the AfuCloud cloud plans, so every limit here
- * comes from the AfuCloud Hosting plan in `@workspace/hosting-core` — the same
- * numbers the Cloud Hosting docs and the dashboard pricing show:
+ * Every limit here comes from the AfuCloud Hosting plan in
+ * `@workspace/hosting-core` — the same numbers the Cloud Hosting docs and the
+ * dashboard pricing show:
  *
  *   sites kept active, custom domains, and builds per month.
+ *
+ * The plan is the higher of the account's paid hosting subscription and the
+ * allowance its active cloud plan includes, so hosting follows the same tiers
+ * as the rest of the account.
  *
  * `enforceHostingSitePauses` applies the site allowance the same way API
  * projects work: when the hosting plan lapses or shrinks, only the newest sites
@@ -22,6 +26,7 @@ import { planHasExpired } from "./billing";
 import { pauseHostedSite } from "./hosting-pause";
 import {
   hostingEntitlement,
+  hostingTierRank,
   resolveHostingSubscription,
   startOfMonth,
   type HostingEntitlement,
@@ -67,11 +72,12 @@ async function hostingSubscriptionForAccess(db: Db, env: Env, userId: string) {
 }
 
 export async function hostingSiteAccess(db: Db, env: Env, userId: string): Promise<HostingSiteAccess> {
-  const [subscription, sites] = await Promise.all([
+  const [subscription, sites, includedTierRank] = await Promise.all([
     hostingSubscriptionForAccess(db, env, userId),
     db.getHostingSitesForUser(userId),
+    hostingTierRank(db, userId),
   ]);
-  const entitlement = hostingEntitlement(subscription);
+  const entitlement = hostingEntitlement(subscription, includedTierRank);
   return {
     gate: {
       planName: entitlement.plan.name,
@@ -152,11 +158,12 @@ export async function assertHostingSiteAllowance(db: Db, env: Env, userId: strin
 
 /** Refuses a custom domain once the hosting plan's domain allowance is used up. */
 export async function assertHostingDomainAllowance(db: Db, env: Env, userId: string, needed = 1) {
-  const [subscription, connected] = await Promise.all([
+  const [subscription, connected, includedTierRank] = await Promise.all([
     hostingSubscriptionForAccess(db, env, userId),
     db.countHostingDomainsForUser(userId),
+    hostingTierRank(db, userId),
   ]);
-  const plan = hostingEntitlement(subscription).plan;
+  const plan = hostingEntitlement(subscription, includedTierRank).plan;
   if (connected + needed > plan.customDomains) {
     throw new HostingLimitError(
       `Your ${plan.name} hosting plan includes ${plan.customDomains} custom ` +
@@ -168,11 +175,12 @@ export async function assertHostingDomainAllowance(db: Db, env: Env, userId: str
 
 /** Refuses a build once the hosting plan's monthly build allowance is used up. */
 export async function assertBuildAllowance(db: Db, env: Env, userId: string) {
-  const [subscription, builds] = await Promise.all([
+  const [subscription, builds, includedTierRank] = await Promise.all([
     hostingSubscriptionForAccess(db, env, userId),
     db.countHostingDeploymentsForUserSince(userId, startOfMonth()),
+    hostingTierRank(db, userId),
   ]);
-  const plan = hostingEntitlement(subscription).plan;
+  const plan = hostingEntitlement(subscription, includedTierRank).plan;
   if (builds >= plan.buildsPerMonth) {
     throw new HostingLimitError(
       `Your ${plan.name} hosting plan includes ${plan.buildsPerMonth.toLocaleString("en-US")} builds per month. ` +
