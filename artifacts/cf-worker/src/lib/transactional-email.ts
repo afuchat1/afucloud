@@ -65,13 +65,13 @@ function cleanText(value: unknown, fallback: string, maxLength = 200): string {
 function pauseReasonClause(value: unknown): string {
   switch (cleanText(value, "", 40)) {
     case "plan_expired":
-      return "the plan that covered it has ended";
+      return "the hosting fees that keep it online were not renewed, so its plan ended";
     case "plan_limit":
-      return "your hosting plan keeps fewer sites active than you have";
+      return "the hosting plan on the account does not cover every site it hosts";
     case "usage_limit":
-      return "your account is over its storage allowance";
+      return "the account is using more storage than its hosting plan pays for";
     default:
-      return "the account's plan no longer covers it";
+      return "its hosting plan no longer covers it";
   }
 }
 
@@ -288,7 +288,7 @@ function emailCopy(template: EmailTemplateKey, payload: Record<string, unknown>,
         title: "Your site was paused",
         paragraphs: [
           `${site} stopped serving because ${pauseReasonClause(payload.reason)}.`,
-          "It starts serving again as soon as you resume it from the AfuCloud dashboard, or once your plan covers it again.",
+          "Renew or upgrade to a paid hosting plan in AfuCloud Hosting, then resume the site — it starts serving again as soon as the plan is active.",
         ],
         action: { label: "Open AfuCloud Hosting", url: `${SITE_URL}/hosting` },
       };

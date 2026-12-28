@@ -45,19 +45,26 @@ test("a paused site answers with the paused page, not its content", () => {
   assert.match(html, /resumed from the AfuCloud dashboard/);
 });
 
-test("a billing pause says why the site stopped instead of blaming the owner", () => {
+test("a billing pause blames the unpaid hosting fees, not the owner or a quota", () => {
   const decode = reason => new TextDecoder().decode(pausedSiteFiles(reason)[0].content);
 
-  const overLimit = decode("plan_limit");
-  assert.match(overLimit, /beyond the number of sites the account's hosting plan keeps active/);
-  assert.match(overLimit, /AfuCloud paused it/);
-  assert.doesNotMatch(overLimit, /owner paused this site/);
+  for (const reason of ["plan_expired", "plan_limit", "usage_limit"]) {
+    const html = decode(reason);
+    assert.match(html, /hosting fees that keep it online are not paid/);
+    assert.doesNotMatch(html, /owner paused this site/);
+    // The visitor is told to contact the developer, the developer to upgrade.
+    assert.match(html, /If you are the client or customer:[\s\S]*contact the developer/);
+    assert.match(html, /If you are the developer:[\s\S]*renew or upgrade to a paid hosting plan/);
+  }
 
-  assert.match(decode("plan_expired"), /plan that covered this site has ended/);
-  assert.match(decode("usage_limit"), /over its storage allowance/);
+  assert.match(decode("plan_expired"), /hosting plan that paid for this site ended and was not renewed/);
+  assert.match(decode("plan_limit"), /does not cover every site it hosts/);
+  assert.match(decode("usage_limit"), /more storage than its hosting plan pays for/);
 
-  // Only a pause a person made by hand blames the owner.
-  assert.match(decode("manual"), /The owner paused this site on AfuCloud/);
+  // Only a pause a person made by hand blames the owner, and it has no billing steps.
+  const manual = decode("manual");
+  assert.match(manual, /The owner paused this site on AfuCloud/);
+  assert.doesNotMatch(manual, /What happens next/);
 });
 
 test("the paused page carries AfuCloud's real product footer", () => {

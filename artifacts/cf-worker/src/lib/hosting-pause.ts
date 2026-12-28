@@ -12,8 +12,10 @@
  * on pause and the platform hostname is attached again on resume.
  *
  * The page says why the site stopped: a site a person paused keeps the owner
- * copy, and a site AfuCloud paused for billing names the plan problem instead of
- * blaming the owner. A billing pause also emails the account, once per pause.
+ * copy, and a site AfuCloud paused for billing says the hosting fees that keep
+ * it online are unpaid, then tells the visitor to contact the developer and the
+ * developer to renew or upgrade the plan. A billing pause also emails the
+ * account, once per pause.
  *
  * `serving_paused_at` records that the site was taken down, so a site paused
  * before this existed — or a pause whose provider call failed — is taken down by
@@ -36,31 +38,44 @@ type Db = ReturnType<typeof createDbClient>;
 
 const DASHBOARD_URL = "https://cloud.afuchat.com";
 
+/** Reasons AfuCloud itself applied, so the account is told and the page explains. */
+const BILLING_PAUSE_REASONS = new Set(["plan_expired", "plan_limit", "usage_limit"]);
+
+type PauseCopy = {
+  /** The first line under the heading. */
+  body: string;
+  /** Names the plan problem behind a billing pause. */
+  detail?: string;
+  /** What happens next, for a pause a person made by hand. */
+  next?: string;
+};
+
 /**
  * What the paused page says, by the reason stored on the row. Only `manual`
- * blames the owner; the billing reasons say what the account has to fix.
+ * blames the owner; a billing pause is about the hosting fees that keep the site
+ * online, so the page says that and leaves the plan details as a second line.
  */
-const PAUSE_COPY: Record<string, { body: string; next: string }> = {
+const PAUSE_COPY: Record<string, PauseCopy> = {
   manual: {
     body: "The owner paused this site on AfuCloud.",
     next: "It starts serving again as soon as it is resumed from the dashboard.",
   },
   plan_expired: {
-    body: "The AfuCloud plan that covered this site has ended, so AfuCloud paused it.",
-    next: "It serves again as soon as the plan is renewed from the AfuCloud dashboard.",
+    body: "AfuCloud paused this site because the hosting fees that keep it online are not paid on its account.",
+    detail: "The hosting plan that paid for this site ended and was not renewed.",
   },
   plan_limit: {
-    body: "This site is beyond the number of sites the account's hosting plan keeps active, so AfuCloud paused it.",
-    next: "It serves again as soon as it is resumed from the AfuCloud dashboard, or the plan is upgraded.",
+    body: "AfuCloud paused this site because the hosting fees that keep it online are not paid on its account.",
+    detail: "The plan on the account does not cover every site it hosts, so this one waits until the plan is upgraded.",
   },
   usage_limit: {
-    body: "The account is over its storage allowance, so AfuCloud paused this site.",
-    next: "It serves again once space is freed or the plan is upgraded from the AfuCloud dashboard.",
+    body: "AfuCloud paused this site because the hosting fees that keep it online are not paid on its account.",
+    detail: "The account is using more storage than its hosting plan pays for.",
   },
 };
 
 /** A pause recorded before reasons existed says nothing about who paused it. */
-const UNKNOWN_PAUSE_COPY = {
+const UNKNOWN_PAUSE_COPY: PauseCopy = {
   body: "This site is paused on AfuCloud.",
   next: "It serves again as soon as it is resumed from the AfuCloud dashboard.",
 };
@@ -114,9 +129,22 @@ function footerGroupHtml(group: { title: string; links: Array<{ label: string; h
   return `<nav aria-label="${group.title}"><h2>${group.title}</h2><ul>${links}</ul></nav>`;
 }
 
+/**
+ * Who does what while the hosting fees are unpaid: a visitor or client cannot
+ * fix it, and the person who can is the one holding the AfuCloud account.
+ */
+const BILLING_NEXT_STEPS = `<div class="who">
+        <p class="who-title">What happens next</p>
+        <ul>
+          <li><strong>If you are the client or customer:</strong> contact the developer or team who built and manages this site. They hold its AfuCloud hosting account and can bring it back online.</li>
+          <li><strong>If you are the developer:</strong> open AfuCloud Hosting and renew or upgrade to a paid hosting plan. The site serves again as soon as the plan is active.</li>
+        </ul>
+      </div>`;
+
 /** The page every address of a paused site answers with. */
 export function pausedSiteHtml(reason?: string | null): string {
-  const copy = PAUSE_COPY[typeof reason === "string" ? reason : ""] ?? UNKNOWN_PAUSE_COPY;
+  const key = typeof reason === "string" ? reason : "";
+  const copy = PAUSE_COPY[key] ?? UNKNOWN_PAUSE_COPY;
   const year = new Date().getFullYear();
   return `<!doctype html>
 <html lang="en">
@@ -149,8 +177,15 @@ export function pausedSiteHtml(reason?: string | null): string {
       h1 { margin: 0 0 12px; font-size: 1.5rem; letter-spacing: -0.02em; }
       .body, .next { margin: 0 auto; max-width: 26rem; line-height: 1.6; color: #4b5563; font-size: 0.95rem; }
       .next { margin-top: 10px; }
+      .detail { margin: 8px auto 0; max-width: 26rem; line-height: 1.6; color: #6b7280; font-size: 0.88rem; }
       .cta { margin: 22px 0 0; }
       .cta a { display: inline-block; padding: 11px 18px; border-radius: 8px; background: #07965b; color: #ffffff; font-size: 0.9rem; font-weight: 600; text-decoration: none; }
+      .who { margin: 26px auto 0; max-width: 26rem; padding: 16px 18px; border: 1px solid #e5ebe7; border-radius: 10px; background: #ffffff; text-align: left; }
+      .who-title { margin: 0 0 10px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #111111; }
+      .who ul { margin: 0; padding: 0; list-style: none; }
+      .who li { margin: 0 0 10px; font-size: 0.85rem; line-height: 1.6; color: #4b5563; }
+      .who li:last-child { margin-bottom: 0; }
+      .who strong { color: #111111; font-weight: 600; }
       footer { border-top: 1px solid #e5ebe7; background: #ffffff; padding: 32px 24px 24px; }
       .footer-inner { max-width: 64rem; margin: 0 auto; }
       .footer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 24px 20px; }
@@ -169,6 +204,10 @@ export function pausedSiteHtml(reason?: string | null): string {
       @media (prefers-color-scheme: dark) {
         body { background: #0b0c0d; color: #f4f4f5; }
         .body, .next { color: #a1a1aa; }
+        .detail { color: #8b8b93; }
+        .who { background: #141615; border-color: #1f2421; }
+        .who-title, .who strong { color: #f4f4f5; }
+        .who li { color: #a1a1aa; }
         footer { background: #101112; border-top-color: #1f2421; }
         footer h2 { color: #f4f4f5; }
         footer a { color: #9ca3af; }
@@ -181,8 +220,10 @@ export function pausedSiteHtml(reason?: string | null): string {
       <p class="brand">AfuCloud Hosting</p>
       <h1>This site is paused</h1>
       <p class="body">${copy.body}</p>
-      <p class="next">${copy.next}</p>
+      ${copy.detail ? `<p class="detail">${copy.detail}</p>` : ""}
+      ${copy.next ? `<p class="next">${copy.next}</p>` : ""}
       <p class="cta"><a href="${DASHBOARD_URL}/hosting">Open AfuCloud Hosting</a></p>
+      ${BILLING_PAUSE_REASONS.has(key) ? BILLING_NEXT_STEPS : ""}
     </main>
     <footer>
       <div class="footer-inner">
@@ -207,9 +248,6 @@ export const PAUSED_SITE_HTML = pausedSiteHtml(null);
 export function pausedSiteFiles(reason?: string | null): PagesFile[] {
   return [{ path: "index.html", content: new TextEncoder().encode(pausedSiteHtml(reason)) }];
 }
-
-/** Reasons AfuCloud itself applied, so the account is told and the page explains. */
-const BILLING_PAUSE_REASONS = new Set(["plan_expired", "plan_limit", "usage_limit"]);
 
 /**
  * Emails the account that its site stopped serving because of billing. A pause a

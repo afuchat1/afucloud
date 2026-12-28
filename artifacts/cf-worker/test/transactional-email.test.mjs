@@ -58,7 +58,8 @@ test("a billing pause email names the site and the plan problem", () => {
   );
 
   assert.match(email.subject, /amkaweesi-2cbeb7 was paused on AfuCloud/);
-  assert.match(email.html, /keeps fewer sites active/);
+  assert.match(email.html, /does not cover every site it hosts/);
+  assert.match(email.html, /Renew or upgrade to a paid hosting plan/);
   assert.match(email.html, /https:\/\/cloud\.afuchat\.com\/hosting/);
   assert.doesNotMatch(`${email.subject}\n${email.html}\n${email.text}`, /supabase|resend|cloudflare|whop/i);
 });
