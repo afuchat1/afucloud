@@ -437,7 +437,7 @@ domains.delete("/:id", requireAuth, async (c) => {
   const domain = await db.getDomain(c.req.param("id"), c.get("userId"));
   if (!domain) return c.json({ error: "Domain not found" }, 404);
   const hostnames = await db.getHostnames(domain.id, c.get("userId"));
-  const containers = await db.getStorageContainers(c.get("userId"));
+  const containers = await db.getStorageContainers(c.get("organizationId")!);
   if (containers.some(container => hostnames.some(hostname => hostname.id === container.cdn_hostname_id))) {
     return c.json({ error: "Disconnect this domain from its storage containers before removing it" }, 409);
   }

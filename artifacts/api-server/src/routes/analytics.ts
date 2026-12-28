@@ -1,13 +1,13 @@
 import { Router, type IRouter } from "express";
 import { eq, and, isNull, sql, count } from "drizzle-orm";
 import { db, projectsTable, imagesTable, apiRequestsTable } from "@workspace/db";
-import { requireAccountAuth, requireAuth, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
+import { requireAccountAuth, requireAuth, requireOrganization, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
 
 // GET /v1/analytics/overview
 router.get("/v1/analytics/overview", requireAuth, requireAccountAuth, async (req: AuthRequest, res): Promise<void> => {
-  const projects = await db.select({ id: projectsTable.id }).from(projectsTable).where(eq(projectsTable.userId, req.userId!));
+  const projects = await db.select({ id: projectsTable.id }).from(projectsTable).where(eq(projectsTable.organizationId, req.organizationId!));
   const projectIds = projects.map(p => p.id);
 
   let totalImages = 0;
@@ -39,9 +39,10 @@ router.get("/v1/analytics/overview", requireAuth, requireAccountAuth, async (req
 });
 
 // GET /v1/projects/:projectId/analytics
-router.get("/v1/projects/:projectId/analytics", requireAuth, requireProjectAuth, async (req: AuthRequest, res): Promise<void> => {
+router.get("/v1/projects/:projectId/analytics", requireAuth, requireProjectAuth, requireOrganization, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
-  const [p] = await db.select().from(projectsTable).where(and(eq(projectsTable.id, projectId), eq(projectsTable.userId, req.userId!))).limit(1);
+  const [p] = await db.select().from(projectsTable)
+    .where(and(eq(projectsTable.id, projectId), eq(projectsTable.organizationId, req.organizationId!))).limit(1);
   if (!p) { res.status(404).json({ error: "Project not found" }); return; }
 
   const period = (req.query.period as string) ?? "30d";

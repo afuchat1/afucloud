@@ -5,11 +5,15 @@
  * plan no longer allows is paused here, and a paused project answers every
  * API-key request with 402 (see requireAuth). Resuming is always a person's
  * decision, so nothing in this file unpauses a project.
+ *
+ * Projects belong to an organization, so the plan and the projects both come
+ * from the organization the request acts in: a project is never judged by the
+ * plan of whoever happened to create it.
  */
 import { and, eq } from "drizzle-orm";
 import { db, projectsTable } from "@workspace/db";
 import { projectsToPause, type PlanGate } from "@workspace/hosting-core";
-import { getBillingSummary, planHasExpired } from "./billing";
+import { getOrganizationBillingSummary, planHasExpired } from "./billing";
 import { AFUCLOUD_PLAN_LIMITS, AFUCLOUD_PLAN_NAMES } from "./ecosystem-plans";
 
 type ProjectRow = typeof projectsTable.$inferSelect;
@@ -19,10 +23,10 @@ export type ProjectAccess = {
   projects: ProjectRow[];
 };
 
-export async function projectAccess(userId: string): Promise<ProjectAccess> {
+export async function projectAccess(organizationId: string): Promise<ProjectAccess> {
   const [summary, projects] = await Promise.all([
-    getBillingSummary(userId),
-    db.select().from(projectsTable).where(eq(projectsTable.userId, userId)),
+    getOrganizationBillingSummary(organizationId),
+    db.select().from(projectsTable).where(eq(projectsTable.organizationId, organizationId)),
   ]);
   // A lapsed subscription drops the account to the free allowance; what it paid
   // for no longer applies, but its own plan limits do.
@@ -41,8 +45,8 @@ export async function projectAccess(userId: string): Promise<ProjectAccess> {
 }
 
 /** Pauses every project the current plan no longer allows. Never resumes one. */
-export async function enforceProjectPauses(userId: string): Promise<ProjectAccess & { paused: number }> {
-  const access = await projectAccess(userId);
+export async function enforceProjectPauses(organizationId: string): Promise<ProjectAccess & { paused: number }> {
+  const access = await projectAccess(organizationId);
   const toPause = projectsToPause(
     access.projects.map(project => ({
       id: project.id,
@@ -56,7 +60,7 @@ export async function enforceProjectPauses(userId: string): Promise<ProjectAcces
     await Promise.all(toPause.map(project =>
       db.update(projectsTable)
         .set({ pausedAt, pauseReason: project.reason })
-        .where(and(eq(projectsTable.id, project.id), eq(projectsTable.userId, userId))),
+        .where(and(eq(projectsTable.id, project.id), eq(projectsTable.organizationId, organizationId))),
     ));
   }
   // The rows were read before the update, so the pause is applied here too and

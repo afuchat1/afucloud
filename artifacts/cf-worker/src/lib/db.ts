@@ -312,12 +312,16 @@ export function createDbClient(env: Env) {
     },
 
     // ── Projects ────────────────────────────────────────────────────────────
-    async getProjects(userId: string) {
-      const r = await request(`/projects?user_id=eq.${userId}&order=created_at.desc`);
+    // Projects belong to an organization: every member with the matching
+    // permission sees the same list, whoever created each project.
+    async getProjects(organizationId: string) {
+      const r = await request(`/projects?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`);
       return r.json() as Promise<any[]>;
     },
-    async getProject(id: string, userId: string) {
-      const r = await request(`/projects?id=eq.${id}&user_id=eq.${userId}&limit=1`);
+    async getProject(id: string, organizationId: string) {
+      const r = await request(
+        `/projects?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`,
+      );
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
@@ -326,21 +330,36 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as Array<{ user_id?: string }>;
       return rows[0]?.user_id ?? null;
     },
-    /** Owner plus pause state, so an API-key request can be refused when paused. */
+    /** Owner, tenant and pause state, so an API-key request can be refused when paused. */
     async getProjectAccess(id: string) {
       const r = await request(
-        `/projects?id=eq.${encodeURIComponent(id)}&select=user_id,paused_at,pause_reason&limit=1`,
+        `/projects?id=eq.${encodeURIComponent(id)}&select=user_id,organization_id,paused_at,pause_reason&limit=1`,
       );
-      const rows = await r.json() as Array<{ user_id?: string; paused_at?: string | null; pause_reason?: string | null }>;
+      const rows = await r.json() as Array<{
+        user_id?: string;
+        organization_id?: string | null;
+        paused_at?: string | null;
+        pause_reason?: string | null;
+      }>;
       return rows[0] ?? null;
     },
-    /** Every project with its owner, for the daily plan sweep. */
+    /** Every project with its organization, for the daily plan sweep. */
     async getProjectsForPlanSweep() {
-      return fetchAllRows<{ id: string; user_id: string; created_at: string | null; paused_at: string | null }>(
-        "/projects?select=id,user_id,created_at,paused_at&order=created_at.desc",
-      );
+      return fetchAllRows<{
+        id: string;
+        user_id: string;
+        organization_id: string;
+        created_at: string | null;
+        paused_at: string | null;
+      }>("/projects?select=id,user_id,organization_id,created_at,paused_at&order=created_at.desc");
     },
-    async createProject(data: { name: string; slug: string; description?: string; user_id: string }) {
+    async createProject(data: {
+      name: string;
+      slug: string;
+      description?: string;
+      user_id: string;
+      organization_id: string;
+    }) {
       const r = await request("/projects", "POST", data, { Prefer: "return=representation" });
       const rows = await r.json() as any[];
       return rows[0];
@@ -452,9 +471,9 @@ export function createDbClient(env: Env) {
       };
     },
     /** Image bytes across every project the account owns, trash included. */
-    async getAccountStorageUsed(userId: string) {
+    async getAccountStorageUsed(organizationId: string) {
       const projects = await fetchAllRows<{ id: string }>(
-        `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,
+        `/projects?organization_id=eq.${encodeURIComponent(organizationId)}&select=id`,
       );
       if (projects.length === 0) return 0;
       const projectIds = projects.map(project => project.id).join(",");
@@ -463,11 +482,10 @@ export function createDbClient(env: Env) {
       );
       return images.reduce((sum, image) => sum + (image.size ?? 0), 0);
     },
-    async getImageUploadEvents(userId: string, projectIds: string[], since: Date) {
+    async getImageUploadEvents(projectIds: string[], since: Date) {
       if (projectIds.length === 0) return [] as Array<{ created_at: string }>;
 
       const params = new URLSearchParams({
-        user_id: `eq.${userId}`,
         project_id: projectIds.length === 1 ? `eq.${projectIds[0]}` : `in.(${projectIds.join(",")})`,
         action: "eq.upload",
         resource: "eq.image",
@@ -534,8 +552,10 @@ export function createDbClient(env: Env) {
     },
 
     // ── Personal Tokens ─────────────────────────────────────────────────────
-    async getPersonalTokens(userId: string) {
-      const r = await request(`/personal_tokens?user_id=eq.${userId}&order=created_at.desc`);
+    async getPersonalTokens(organizationId: string) {
+      const r = await request(
+        `/personal_tokens?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`,
+      );
       return r.json() as Promise<any[]>;
     },
     async createPersonalToken(data: Record<string, unknown>) {
@@ -543,10 +563,12 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0];
     },
-    async revokePersonalToken(id: string, userId: string) {
-      await request(`/personal_tokens?id=eq.${id}&user_id=eq.${userId}`, "PATCH", {
-        revoked_at: new Date().toISOString(),
-      });
+    async revokePersonalToken(id: string, organizationId: string) {
+      await request(
+        `/personal_tokens?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`,
+        "PATCH",
+        { revoked_at: new Date().toISOString() },
+      );
     },
     async getPersonalTokenByHash(tokenHash: string) {
       const r = await request(`/personal_tokens?token_hash=eq.${encodeURIComponent(tokenHash)}&limit=1`);
@@ -585,6 +607,12 @@ export function createDbClient(env: Env) {
     },
     async getDomain(id: string, userId: string) {
       const r = await request(`/domains?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
+    },
+    /** A domain by id alone, for a container every member of the tenant reads. */
+    async getDomainById(id: string) {
+      const r = await request(`/domains?id=eq.${encodeURIComponent(id)}&limit=1`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
@@ -878,9 +906,9 @@ export function createDbClient(env: Env) {
       if (!created.ok) throw new Error(`AfuChat subscription could not be granted: HTTP ${created.status}`);
       return true;
     },
-    async getApiKeyCountForUser(userId: string) {
+    async getApiKeyCountForOrganization(organizationId: string) {
       const projects = await fetchAllRows<{ id: string }>(
-        `/projects?user_id=eq.${encodeURIComponent(userId)}&select=id`,
+        `/projects?organization_id=eq.${encodeURIComponent(organizationId)}&select=id`,
       );
       if (projects.length === 0) return 0;
       const projectIds = projects.map(project => project.id).join(",");
@@ -904,6 +932,12 @@ export function createDbClient(env: Env) {
       const idFilter = id ? `&id=eq.${encodeURIComponent(id)}` : "";
       const r = await request(`/hostnames?user_id=eq.${encodeURIComponent(userId)}${idFilter}&service=eq.cdn&limit=1`);
       return r.json() as Promise<any[]>;
+    },
+    /** A CDN hostname by id alone, for a container every member of the tenant reads. */
+    async getCdnHostnameById(id: string) {
+      const r = await request(`/hostnames?id=eq.${encodeURIComponent(id)}&service=eq.cdn&limit=1`);
+      const rows = await r.json() as any[];
+      return rows[0] ?? null;
     },
     async createHostname(data: Record<string, unknown>) {
       const r = await request("/hostnames", "POST", data, { Prefer: "return=representation" });
@@ -1009,12 +1043,16 @@ export function createDbClient(env: Env) {
     },
 
     // ── Storage containers and objects ────────────────────────────────────────
-    async getStorageContainers(userId: string) {
-      const r = await request(`/storage_containers?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc`);
+    async getStorageContainers(organizationId: string) {
+      const r = await request(
+        `/storage_containers?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`,
+      );
       return r.json() as Promise<any[]>;
     },
-    async getStorageContainer(id: string, userId: string) {
-      const r = await request(`/storage_containers?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getStorageContainer(id: string, organizationId: string) {
+      const r = await request(
+        `/storage_containers?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`,
+      );
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
@@ -1023,31 +1061,32 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0];
     },
-    async updateStorageContainer(id: string, userId: string, data: Record<string, unknown>) {
-      const r = await request(`/storage_containers?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "PATCH", data, { Prefer: "return=representation" });
+    async updateStorageContainer(id: string, organizationId: string, data: Record<string, unknown>) {
+      const r = await request(`/storage_containers?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "PATCH", data, { Prefer: "return=representation" });
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
-    async deleteStorageContainer(id: string, userId: string) {
-      await request(`/storage_containers?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+    async deleteStorageContainer(id: string, organizationId: string) {
+      await request(`/storage_containers?id=eq.${encodeURIComponent(id)}&organization_id=eq.${encodeURIComponent(organizationId)}`, "DELETE");
     },
-    async getStorageObjects(containerId: string, userId: string, prefix = "") {
+    // Objects belong to their container, which already carries the tenant, so
+    // every member of the organization reads the same files.
+    async getStorageObjects(containerId: string, prefix = "") {
       const filters = [
         `container_id=eq.${encodeURIComponent(containerId)}`,
-        `user_id=eq.${encodeURIComponent(userId)}`,
         "order=is_folder.asc,name.asc",
       ];
       if (prefix) filters.push(`object_key=like.${encodeURIComponent(`${prefix.replace(/\/+$/, "")}/*`)}`);
       const r = await request(`/storage_objects?${filters.join("&")}`);
       return r.json() as Promise<any[]>;
     },
-    async getStorageObject(id: string, containerId: string, userId: string) {
-      const r = await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getStorageObject(id: string, containerId: string) {
+      const r = await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}&limit=1`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
-    async getStorageObjectByKey(objectKey: string, containerId: string, userId: string) {
-      const r = await request(`/storage_objects?object_key=eq.${encodeURIComponent(objectKey)}&container_id=eq.${encodeURIComponent(containerId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getStorageObjectByKey(objectKey: string, containerId: string) {
+      const r = await request(`/storage_objects?object_key=eq.${encodeURIComponent(objectKey)}&container_id=eq.${encodeURIComponent(containerId)}&limit=1`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
@@ -1056,16 +1095,25 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows[0];
     },
-    async updateStorageObject(id: string, containerId: string, userId: string, data: Record<string, unknown>) {
-      const r = await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}&user_id=eq.${encodeURIComponent(userId)}`, "PATCH", data, { Prefer: "return=representation" });
+    async updateStorageObject(id: string, containerId: string, data: Record<string, unknown>) {
+      const r = await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}`, "PATCH", data, { Prefer: "return=representation" });
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
-    async deleteStorageObject(id: string, containerId: string, userId: string) {
-      await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}&user_id=eq.${encodeURIComponent(userId)}`, "DELETE");
+    async deleteStorageObject(id: string, containerId: string) {
+      await request(`/storage_objects?id=eq.${encodeURIComponent(id)}&container_id=eq.${encodeURIComponent(containerId)}`, "DELETE");
     },
 
     // ── Organizations (tenants) ──────────────────────────────────────────────
+    /** The account whose subscription pays for an organization. */
+    async getOrganizationBillingUserId(organizationId: string) {
+      const r = await request(
+        `/organizations?id=eq.${encodeURIComponent(organizationId)}&select=created_by&limit=1`,
+      );
+      if (!r.ok) throw new Error(`Organization lookup failed: HTTP ${r.status}`);
+      const rows = await r.json() as Array<{ created_by?: string }>;
+      return rows[0]?.created_by ?? null;
+    },
     async getOrganizationMemberships(userId: string) {
       const params = new URLSearchParams({
         user_id: `eq.${userId}`,

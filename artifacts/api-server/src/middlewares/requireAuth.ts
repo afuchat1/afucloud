@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { apiKeysTable, apiRequestsTable, db, personalTokensTable, projectsTable, refreshTokensTable } from "@workspace/db";
 import { hashToken, verifyAccessToken } from "../lib/auth";
+import { resolveAccountOrganization, type OrganizationRole } from "../lib/organization-context";
 
 export const DASHBOARD_ACCESS_COOKIE = "afucloud_dashboard_access";
 export const DASHBOARD_REFRESH_COOKIE = "afucloud_dashboard_refresh";
@@ -16,6 +17,11 @@ export interface AuthRequest extends Request {
   authKind?: "dashboard_session" | "personal_token" | "project_key";
   projectId?: string;
   scopes?: string[];
+  /** The organization this request acts in. */
+  organizationId?: string;
+  organizationRole?: OrganizationRole;
+  /** The permissions the membership holds; owners hold every one implicitly. */
+  organizationPermissions?: string[];
 }
 
 function safeEqual(left: string, right: string): boolean {
@@ -75,6 +81,9 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         req.userId = personalToken.userId;
         req.userEmail = "";
         req.authKind = "personal_token";
+        // The token belongs to an organization; account routes keep that tenant
+        // unless the caller names another one they belong to.
+        if (personalToken.organizationId) req.organizationId = personalToken.organizationId;
         req.scopes = personalToken.scopes?.length ? personalToken.scopes : ["account:*"];
         await db.update(personalTokensTable).set({ lastUsedAt: new Date() })
           .where(eq(personalTokensTable.id, personalToken.id));
@@ -86,6 +95,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         id: apiKeysTable.id,
         projectId: apiKeysTable.projectId,
         userId: projectsTable.userId,
+        organizationId: projectsTable.organizationId,
         scopes: apiKeysTable.scopes,
         pausedAt: projectsTable.pausedAt,
         pauseReason: projectsTable.pauseReason,
@@ -110,6 +120,10 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       req.userEmail = "";
       req.authKind = "project_key";
       req.projectId = apiKey.projectId;
+      // A project key acts inside the project's organization, so the
+      // project-scoped routes (images, analytics, webhooks, keys) resolve the
+      // same tenant as the dashboard that owns the project.
+      req.organizationId = apiKey.organizationId;
       req.scopes = apiKey.scopes ?? [];
       await db.update(apiKeysTable).set({ lastUsedAt: new Date() }).where(eq(apiKeysTable.id, apiKey.id));
       // Count the request for the dashboard once the response is known. The
@@ -184,7 +198,7 @@ export function requireDashboardSession(req: AuthRequest, res: Response, next: N
   });
 }
 
-export function requireAccountAuth(req: AuthRequest, res: Response, next: NextFunction): void {
+export async function requireAccountAuth(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
   if (
     req.authKind !== "dashboard_session" &&
     !(req.authKind === "personal_token" && req.scopes?.includes("account:*"))
@@ -192,7 +206,56 @@ export function requireAccountAuth(req: AuthRequest, res: Response, next: NextFu
     res.status(403).json({ error: "An account access token is required for this operation" });
     return;
   }
+
+  const requestedHeader = req.headers["x-afu-organization"];
+  const resolution = await resolveAccountOrganization(
+    req.userId!,
+    // A token already names its organization; the header overrides it only when
+    // the caller belongs to the one it asks for.
+    (typeof requestedHeader === "string" ? requestedHeader : undefined) ?? req.organizationId,
+  );
+  if ("error" in resolution) {
+    res.status(resolution.error.status).json({ error: resolution.error.message });
+    return;
+  }
+
+  req.organizationId = resolution.membership.organizationId;
+  req.organizationRole = resolution.membership.role;
+  req.organizationPermissions = resolution.membership.permissions;
   next();
+}
+
+/**
+ * The organization a request acts in, for routes a project key may also reach.
+ * A project key already carries its project's organization; a dashboard request
+ * resolves it from the header or the caller's first membership.
+ */
+export async function requireOrganization(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  if (req.organizationId) {
+    next();
+    return;
+  }
+  const requestedHeader = req.headers["x-afu-organization"];
+  const resolution = await resolveAccountOrganization(
+    req.userId!,
+    typeof requestedHeader === "string" ? requestedHeader : undefined,
+  );
+  if ("error" in resolution) {
+    res.status(resolution.error.status).json({ error: resolution.error.message });
+    return;
+  }
+  req.organizationId = resolution.membership.organizationId;
+  req.organizationRole = resolution.membership.role;
+  req.organizationPermissions = resolution.membership.permissions;
+  next();
+}
+
+/**
+ * What this request's organization granted the caller. Owners hold every
+ * permission; everyone else holds exactly what the organization chose for them.
+ */
+export function hasOrganizationPermission(req: AuthRequest, permission: string): boolean {
+  return req.organizationRole === "owner" || (req.organizationPermissions ?? []).includes(permission);
 }
 
 export function requireProjectAuth(req: AuthRequest, res: Response, next: NextFunction): void {

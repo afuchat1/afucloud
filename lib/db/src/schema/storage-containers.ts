@@ -2,6 +2,7 @@ import { boolean, integer, pgSchema, text, timestamp, uniqueIndex, uuid } from "
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { authUsersTable } from "./auth-users";
+import { organizationsTable } from "./organizations";
 import { projectsTable } from "./projects";
 import { hostnamesTable } from "./domains";
 
@@ -9,6 +10,9 @@ const afucloudSchema = pgSchema("afucloud");
 
 export const storageContainersTable = afucloudSchema.table("storage_containers", {
   id: uuid("id").primaryKey().defaultRandom(),
+  // The container belongs to the organization; user_id records who created it.
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
   projectId: uuid("project_id").references(() => projectsTable.id, { onDelete: "set null" }),
   name: text("name").notNull(),
@@ -21,7 +25,8 @@ export const storageContainersTable = afucloudSchema.table("storage_containers",
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({
-  userSlugUnique: uniqueIndex("storage_containers_user_slug_unique").on(table.userId, table.slug),
+  organizationSlugUnique: uniqueIndex("storage_containers_organization_slug_unique")
+    .on(table.organizationId, table.slug),
 }));
 
 export const storageObjectsTable = afucloudSchema.table("storage_objects", {

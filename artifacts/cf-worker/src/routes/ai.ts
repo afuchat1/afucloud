@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AuthVariables, DbClient, Env } from "../types";
 import { createDbClient } from "../lib/db";
-import { getEntitlements } from "../lib/billing";
+import { getOrganizationEntitlements } from "../lib/billing";
 import {
   AI_MODELS,
   AiUnavailableError,
@@ -39,15 +39,14 @@ function aiFailure(c: Context<{ Bindings: Env; Variables: AuthVariables }>, erro
 async function buildSnapshot(
   db: DbClient,
   env: Env,
-  userId: string,
-  organizationId: string | undefined,
+  organizationId: string,
 ): Promise<AccountSnapshot> {
   const [entitlements, projects, containers, apiKeys, hosting] = await Promise.all([
-    getEntitlements(db, env, userId).catch(() => null),
-    db.getProjects(userId).catch(() => [] as any[]),
-    db.getStorageContainers(userId).catch(() => [] as any[]),
-    db.getApiKeyCountForUser(userId).catch(() => 0),
-    organizationId ? db.getHostingProjects(organizationId).catch(() => [] as any[]) : Promise.resolve([] as any[]),
+    getOrganizationEntitlements(db, env, organizationId).catch(() => null),
+    db.getProjects(organizationId).catch(() => [] as any[]),
+    db.getStorageContainers(organizationId).catch(() => [] as any[]),
+    db.getApiKeyCountForOrganization(organizationId).catch(() => 0),
+    db.getHostingProjects(organizationId).catch(() => [] as any[]),
   ]);
 
   return {
@@ -83,7 +82,7 @@ ai.post("/copilot", async c => {
     return c.json({ error: "A user message is required." }, 400);
   }
   const db = createDbClient(c.env);
-  const snapshot = await buildSnapshot(db, c.env, c.get("userId"), c.get("organizationId"));
+  const snapshot = await buildSnapshot(db, c.env, c.get("organizationId")!);
   const page = typeof body?.page === "string" ? body.page.slice(0, 120) : undefined;
   const model = resolveModel(body?.model, "copilot", history[history.length - 1].content);
   try {
@@ -101,6 +100,7 @@ ai.post("/copilot", async c => {
         db,
         env: c.env,
         userId: c.get("userId"),
+        organizationId: c.get("organizationId")!,
         sessionId: c.get("sessionId"),
       });
       messages.push(

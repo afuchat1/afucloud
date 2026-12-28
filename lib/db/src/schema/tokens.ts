@@ -2,11 +2,15 @@ import { pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { authUsersTable } from "./auth-users";
+import { organizationsTable } from "./organizations";
 
 const afucloudSchema = pgSchema("afucloud");
 
 export const personalTokensTable = afucloudSchema.table("personal_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
+  // The token belongs to the organization; user_id records who issued it.
+  organizationId: uuid("organization_id").notNull()
+    .references(() => organizationsTable.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => authUsersTable.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
   description: text("description"),

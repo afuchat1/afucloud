@@ -501,6 +501,17 @@ export async function getEntitlements(db: Db, env: Env, userId: string) {
   };
 }
 
+/**
+ * The plan that pays for an organization. Cloud resources belong to the
+ * organization, so their limits come from the account that owns it rather than
+ * from whichever member happens to be looking at them.
+ */
+export async function getOrganizationEntitlements(db: Db, env: Env, organizationId: string) {
+  const billingUserId = await db.getOrganizationBillingUserId(organizationId);
+  if (!billingUserId) throw new BillingError("This organization has no billing account.", 403);
+  return getEntitlements(db, env, billingUserId);
+}
+
 export function publicSubscription(subscription: any | null) {
   if (!subscription) return null;
   return {

@@ -8,7 +8,7 @@
 // Mirrored in artifacts/api-server/src/lib/ai-actions.ts; keep both in sync.
 
 import { hashToken } from "./auth";
-import { getEntitlements } from "./billing";
+import { getOrganizationEntitlements } from "./billing";
 import type { DbClient, Env } from "../types";
 import type { CopilotActionRequest } from "./ai";
 
@@ -86,32 +86,31 @@ function describeDevice(device: SignedInDevice): string {
   return `${device.device}${where} (${when})`;
 }
 
-async function findProject(db: DbClient, userId: string, reference: string) {
+async function findProject(db: DbClient, organizationId: string, reference: string) {
+  const projects = await db.getProjects(organizationId);
   if (reference) {
-    const projects = await db.getProjects(userId);
     const needle = reference.toLowerCase();
     const match = projects.find((project: any) =>
       String(project.name ?? "").toLowerCase() === needle || String(project.slug ?? "") === reference);
     if (match) return match;
   }
-  const projects = await db.getProjects(userId);
   return !reference && projects.length === 1 ? projects[0] : null;
 }
 
 /** Runs one platform action for the user and describes what happened. */
 export async function executeCopilotAction(
   request: CopilotActionRequest,
-  ctx: { db: DbClient; env: Env; userId: string; sessionId?: string },
+  ctx: { db: DbClient; env: Env; userId: string; organizationId: string; sessionId?: string },
 ): Promise<CopilotActionResult> {
-  const { db, env, userId, sessionId } = ctx;
+  const { db, env, userId, organizationId, sessionId } = ctx;
   const args = request.args;
 
   switch (request.action) {
     case "create_project": {
       const name = text(args.name, 80);
       if (!name) return { ok: false, kind: "create_project", summary: "A project name is required." };
-      const entitlements = await getEntitlements(db, env, userId);
-      const projects = await db.getProjects(userId);
+      const entitlements = await getOrganizationEntitlements(db, env, organizationId);
+      const projects = await db.getProjects(organizationId);
       if (projects.length >= entitlements.tier.limits.projects) {
         return {
           ok: false,
@@ -124,6 +123,7 @@ export async function executeCopilotAction(
         slug: slugify(name),
         description: text(args.description, 300) || undefined,
         user_id: userId,
+        organization_id: organizationId,
       });
       await db.logActivity({ user_id: userId, project_id: project.id, action: "create", resource: "project", resource_id: project.id });
       return {
@@ -135,7 +135,7 @@ export async function executeCopilotAction(
     }
 
     case "list_projects": {
-      const projects = await db.getProjects(userId);
+      const projects = await db.getProjects(organizationId);
       return {
         ok: true,
         kind: "list_projects",
@@ -147,7 +147,7 @@ export async function executeCopilotAction(
     }
 
     case "create_api_key": {
-      const project = await findProject(db, userId, text(args.project, 120));
+      const project = await findProject(db, organizationId, text(args.project, 120));
       if (!project) {
         return {
           ok: false,
@@ -157,8 +157,8 @@ export async function executeCopilotAction(
             : "Name the project the key should belong to.",
         };
       }
-      const entitlements = await getEntitlements(db, env, userId);
-      const keyCount = await db.getApiKeyCountForUser(userId);
+      const entitlements = await getOrganizationEntitlements(db, env, organizationId);
+      const keyCount = await db.getApiKeyCountForOrganization(organizationId);
       if (keyCount >= entitlements.tier.limits.apiKeys) {
         return {
           ok: false,
@@ -196,7 +196,7 @@ export async function executeCopilotAction(
     }
 
     case "list_api_keys": {
-      const project = await findProject(db, userId, text(args.project, 120));
+      const project = await findProject(db, organizationId, text(args.project, 120));
       if (!project) {
         return { ok: false, kind: "list_api_keys", summary: "Name the project whose API keys you want to list." };
       }
@@ -217,8 +217,8 @@ export async function executeCopilotAction(
     case "create_storage_container": {
       const name = text(args.name, 60);
       if (!name) return { ok: false, kind: "create_storage_container", summary: "A container name is required." };
-      const entitlements = await getEntitlements(db, env, userId);
-      const containers = await db.getStorageContainers(userId);
+      const entitlements = await getOrganizationEntitlements(db, env, organizationId);
+      const containers = await db.getStorageContainers(organizationId);
       if (containers.length >= entitlements.tier.limits.storageContainers) {
         return {
           ok: false,
@@ -227,6 +227,7 @@ export async function executeCopilotAction(
         };
       }
       const container = await db.createStorageContainer({
+        organization_id: organizationId,
         user_id: userId,
         name,
         slug: slugify(name),
@@ -241,7 +242,7 @@ export async function executeCopilotAction(
     }
 
     case "list_storage_containers": {
-      const containers = await db.getStorageContainers(userId);
+      const containers = await db.getStorageContainers(organizationId);
       return {
         ok: true,
         kind: "list_storage_containers",

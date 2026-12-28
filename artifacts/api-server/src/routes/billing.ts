@@ -5,7 +5,7 @@ import {
   GetBillingSummaryResponse,
   SyncBillingSubscriptionResponse,
 } from "@workspace/api-zod";
-import { BillingError, createSubscriptionCheckout, getBillingSummary } from "../lib/billing";
+import { BillingError, createSubscriptionCheckout, getOrganizationBillingSummary } from "../lib/billing";
 import { createHostingCheckout, getHostingSummary } from "../lib/hosting-billing";
 import { isPaidHostingPlanKey } from "@workspace/hosting-core";
 import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
@@ -22,9 +22,11 @@ function handleBillingError(error: unknown, res: Response, next: NextFunction): 
   next(error);
 }
 
+// The plan belongs to the organization that pays for it, and its usage is
+// everything inside that organization — not just what one member created.
 router.get("/v1/billing", async (req, res, next): Promise<void> => {
   try {
-    const summary = await getBillingSummary((req as AuthRequest).userId!);
+    const summary = await getOrganizationBillingSummary((req as AuthRequest).organizationId!);
     res.json(GetBillingSummaryResponse.parse(summary));
   } catch (error) {
     handleBillingError(error, res, next);
@@ -33,7 +35,7 @@ router.get("/v1/billing", async (req, res, next): Promise<void> => {
 
 router.post("/v1/billing/sync", async (req, res, next): Promise<void> => {
   try {
-    const summary = await getBillingSummary((req as AuthRequest).userId!);
+    const summary = await getOrganizationBillingSummary((req as AuthRequest).organizationId!);
     res.json(SyncBillingSubscriptionResponse.parse(summary));
   } catch (error) {
     handleBillingError(error, res, next);

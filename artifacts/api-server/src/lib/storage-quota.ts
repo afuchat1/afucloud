@@ -1,10 +1,11 @@
 /**
- * Account-wide storage quota for project images.
+ * Organization-wide storage quota for project images.
  *
- * Every project a user owns shares one storage allowance taken from their
- * plan, so a full account stops uploads everywhere instead of per project.
+ * Every project in an organization shares one storage allowance taken from the
+ * plan the organization pays for, so a full organization stops uploads
+ * everywhere instead of per project or per member.
  */
-import { getBillingSummary } from "./billing";
+import { getOrganizationBillingSummary } from "./billing";
 import { AFUCLOUD_PLAN_LIMITS, AFUCLOUD_PLAN_NAMES } from "./ecosystem-plans";
 import { evaluateUploadQuota } from "./upload-quota";
 
@@ -18,8 +19,8 @@ export type StorageQuota = {
   exceeded: boolean;
 };
 
-export async function getStorageQuota(userId: string): Promise<StorageQuota> {
-  const summary = await getBillingSummary(userId);
+export async function getStorageQuota(organizationId: string): Promise<StorageQuota> {
+  const summary = await getOrganizationBillingSummary(organizationId);
   const planKey = summary.currentTier;
   const limits = AFUCLOUD_PLAN_LIMITS[planKey];
   const usedBytes = summary.usage.storageBytes;
@@ -38,8 +39,15 @@ export type UploadQuotaCheck =
   | { allowed: true; quota: StorageQuota }
   | { allowed: false; status: 413 | 403; error: string; quota: StorageQuota };
 
-export async function checkUploadQuota(userId: string, incomingBytes: number): Promise<UploadQuotaCheck> {
-  const quota = await getStorageQuota(userId);
+/**
+ * `incomingBytes` is the file size, minus anything already counted for the same
+ * image, so a retried confirmation never double-counts.
+ */
+export async function checkUploadQuota(
+  organizationId: string,
+  incomingBytes: number,
+): Promise<UploadQuotaCheck> {
+  const quota = await getStorageQuota(organizationId);
   const decision = evaluateUploadQuota(quota, incomingBytes);
   if (!decision.allowed) {
     return { allowed: false, status: decision.status, error: decision.error, quota };

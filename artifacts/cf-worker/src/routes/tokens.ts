@@ -28,7 +28,7 @@ function toToken(t: any, secret?: string) {
 // GET /v1/tokens
 tokens.get("/", requireAuth, requireAccountAuth, async (c) => {
   const db = createDbClient(c.env);
-  const list = await db.getPersonalTokens(c.get("userId"));
+  const list = await db.getPersonalTokens(c.get("organizationId")!);
   return c.json(list.map(t => toToken(t)));
 });
 
@@ -47,6 +47,7 @@ tokens.post("/", requireAuth, requireAccountAuth, async (c) => {
   const prefix = rawToken.slice(0, 16);
   const token_hash = await hashToken(rawToken);
   const token = await db.createPersonalToken({
+    organization_id: c.get("organizationId"),
     user_id: c.get("userId"),
     name,
     description,
@@ -56,7 +57,7 @@ tokens.post("/", requireAuth, requireAccountAuth, async (c) => {
     expires_at: expiresAt ?? null,
   });
   await db.logActivity({ user_id: c.get("userId"), action: "create", resource: "personal_token", resource_id: token.id });
-  const projects = await db.getProjects(c.get("userId"));
+  const projects = await db.getProjects(c.get("organizationId")!);
   c.executionCtx.waitUntil(Promise.all(
     projects.map(project => dispatchWebhook(project.id, "token.created", toToken(token), c.env)),
   ));
@@ -68,9 +69,9 @@ tokens.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
   if (!hasOrganizationPermission(c, "developer.keys")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const id = c.req.param("id")!;
-  await db.revokePersonalToken(id, c.get("userId"));
+  await db.revokePersonalToken(id, c.get("organizationId")!);
   await db.logActivity({ user_id: c.get("userId"), action: "revoke", resource: "personal_token", resource_id: id });
-  const projects = await db.getProjects(c.get("userId"));
+  const projects = await db.getProjects(c.get("organizationId")!);
   c.executionCtx.waitUntil(Promise.all(
     projects.map(project => dispatchWebhook(project.id, "token.revoked", { tokenId: id }, c.env)),
   ));

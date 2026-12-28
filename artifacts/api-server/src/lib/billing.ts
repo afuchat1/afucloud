@@ -4,6 +4,7 @@ import {
   billingSubscriptionsTable,
   db,
   imagesTable,
+  organizationsTable,
   projectsTable,
   storageContainersTable,
 } from "@workspace/db";
@@ -569,7 +570,15 @@ async function getEcosystemSummary(userId: string) {
   };
 }
 
-export async function getBillingSummary(userId: string) {
+/**
+ * The plan and usage an account or an organization holds.
+ *
+ * Plan and subscription stay account-scoped: one person pays, so the billing
+ * user is the one Whop knows. Usage, however, follows the resources: an
+ * organization's projects, containers and keys all count toward the same
+ * allowance no matter which member created them.
+ */
+async function billingSummaryFor(userId: string, organizationId?: string) {
   // Without Whop credentials the stored row is the last verified state.
   const subscription = billingConfigured(process.env)
     ? await resolveSubscription(process.env, userId)
@@ -581,18 +590,25 @@ export async function getBillingSummary(userId: string) {
   // Whop plans stay honoured for existing subscribers; the highest of the two
   // wins so one AfuChat plan never lowers an AfuCloud subscription.
   const currentTier = planKeyForRank(Math.max(tierRank(whopTier), tierRank(ecosystem.subscription?.tier)));
+  // An organization owns the resources; an account-only caller still counts
+  // the rows it created.
+  const projectScope = organizationId
+    ? eq(projectsTable.organizationId, organizationId)
+    : eq(projectsTable.userId, userId);
+  const containerScope = organizationId
+    ? eq(storageContainersTable.organizationId, organizationId)
+    : eq(storageContainersTable.userId, userId);
   const [projects, containers, keyCounts, storageTotals] = await Promise.all([
-    db.select({ id: projectsTable.id }).from(projectsTable).where(eq(projectsTable.userId, userId)),
-    db.select({ id: storageContainersTable.id }).from(storageContainersTable)
-      .where(eq(storageContainersTable.userId, userId)),
+    db.select({ id: projectsTable.id }).from(projectsTable).where(projectScope),
+    db.select({ id: storageContainersTable.id }).from(storageContainersTable).where(containerScope),
     db.select({ value: count() }).from(apiKeysTable)
       .innerJoin(projectsTable, eq(apiKeysTable.projectId, projectsTable.id))
-      .where(eq(projectsTable.userId, userId)),
+      .where(projectScope),
     // Trashed images still occupy storage until the Recycle Bin is emptied,
-    // so every row counts toward the account-wide quota.
+    // so every row counts toward the organization-wide quota.
     db.select({ value: sql<number>`coalesce(sum(${imagesTable.size}), 0)` }).from(imagesTable)
       .innerJoin(projectsTable, eq(imagesTable.projectId, projectsTable.id))
-      .where(eq(projectsTable.userId, userId)),
+      .where(projectScope),
   ]);
 
   return {
@@ -609,6 +625,33 @@ export async function getBillingSummary(userId: string) {
     plans: Object.values(BILLING_TIERS),
     ecosystem,
   };
+}
+
+/** The plan an account holds on its own, with the usage it created itself. */
+export async function getBillingSummary(userId: string) {
+  return billingSummaryFor(userId);
+}
+
+/** The account that pays for an organization: the one that created it. */
+export async function getOrganizationBillingUserId(organizationId: string): Promise<string | null> {
+  const [organization] = await db
+    .select({ createdBy: organizationsTable.createdBy })
+    .from(organizationsTable)
+    .where(eq(organizationsTable.id, organizationId))
+    .limit(1);
+  return organization?.createdBy ?? null;
+}
+
+/**
+ * The plan and usage of an organization. The plan is the billing account's;
+ * the usage is everything the organization owns, whoever created it.
+ */
+export async function getOrganizationBillingSummary(organizationId: string) {
+  const billingUserId = await getOrganizationBillingUserId(organizationId);
+  if (!billingUserId) {
+    throw new BillingError("This organization has no billing account.", 403);
+  }
+  return billingSummaryFor(billingUserId, organizationId);
 }
 
 export async function createSubscriptionCheckout(
