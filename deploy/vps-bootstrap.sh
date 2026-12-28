@@ -65,6 +65,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /runner
 COPY . /runner
+# The node base image's default CMD is a bare `node`, which exits at once
+# without a TTY; the runner has to start explicitly.
+CMD ["node", "src/server.mjs"]
 DOCKERFILE
 docker build -q -t afucloud-runner:1 "$ROOT/runner" >/dev/null
 
