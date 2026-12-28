@@ -157,8 +157,20 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   const db = createDbClient(c.env);
   const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
-  if (project.paused_at) return c.json(PAUSED_UPLOAD, 409);
   const { imageId, key, width, height, tags, album, takenAt, origin } = await c.req.json().catch(() => ({}));
+  if (project.paused_at) {
+    // The browser may already have PUT the bytes after /upload-url created a
+    // size-zero row, so the refusal drops that pending upload instead of
+    // leaving orphaned storage and a stale gallery entry behind.
+    if (imageId && key) {
+      const pending = await db.getImage(imageId, projectId);
+      if (pending && pending.storage_key === key) {
+        await deleteObject(pending.storage_key, c.env);
+        await db.hardDeleteImage(pending.id);
+      }
+    }
+    return c.json(PAUSED_UPLOAD, 409);
+  }
   if (!imageId || !key) return c.json({ error: "imageId and key are required" }, 400);
   const image = await db.getImage(imageId, projectId);
   if (!image || image.storage_key !== key) return c.json({ error: "Image upload was not found" }, 404);

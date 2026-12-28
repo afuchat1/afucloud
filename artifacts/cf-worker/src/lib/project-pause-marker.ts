@@ -19,23 +19,30 @@ function markerUrl(env: Env, key: string): string {
   return `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${key}`;
 }
 
-export async function setProjectPauseMarker(env: Env, projectId: string, paused: boolean): Promise<void> {
-  if (!projectId) return;
+/** Resolves true only when the bucket accepted the marker change. */
+export async function setProjectPauseMarker(env: Env, projectId: string, paused: boolean): Promise<boolean> {
+  if (!projectId) return false;
   const url = markerUrl(env, pausedMarkerKey(projectId));
   try {
     // The client itself throws when the bucket is not configured, and that must
     // never fail the pause that is already stored in the database.
     const aws = getStorageClient(env);
-    if (paused) {
-      await aws.fetch(url, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, pausedAt: new Date().toISOString() }),
-      });
-    } else {
-      await aws.fetch(url, { method: "DELETE" });
+    // aws4fetch resolves with the response even for a rejected write, so the
+    // status is what says whether the CDN will actually see the change.
+    const response = paused
+      ? await aws.fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId, pausedAt: new Date().toISOString() }),
+        })
+      : await aws.fetch(url, { method: "DELETE" });
+    if (!response.ok) {
+      console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, status: response.status });
+      return false;
     }
+    return true;
   } catch (error) {
     console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, error });
+    return false;
   }
 }

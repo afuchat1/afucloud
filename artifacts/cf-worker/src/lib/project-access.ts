@@ -93,8 +93,13 @@ export async function enforceProjectPauses(db: Db, env: Env, organizationId: str
   // paused before their marker existed. Markers already written by this worker
   // instance are skipped, so opening the dashboard never rewrites them all.
   const marked = [...new Set([...toPause.map(project => project.id), ...pausedWithoutMarker(access.projects)])];
-  await Promise.all(marked.map(projectId => setProjectPauseMarker(env, projectId, true)));
-  marked.forEach(projectId => markedForCdn.add(projectId));
+  // Only a marker the bucket accepted is remembered, so a rejected write is
+  // retried on the next run instead of being skipped for this instance's life.
+  const written = await Promise.all(marked.map(async projectId => ({
+    projectId,
+    ok: await setProjectPauseMarker(env, projectId, true),
+  })));
+  written.filter(result => result.ok).forEach(result => markedForCdn.add(result.projectId));
   const reasonById = new Map(toPause.map(project => [project.id, project.reason]));
   return {
     ...access,
