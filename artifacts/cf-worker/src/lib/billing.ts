@@ -95,6 +95,16 @@ export function planHasExpired(subscription: any | null): boolean {
   return Number.isFinite(periodEnd) && periodEnd <= Date.now();
 }
 
+/**
+ * True only when the account's plan really lapsed. One active AfuChat or
+ * Engagera AI plan covers AfuCloud too, so a finished AfuCloud subscription
+ * must never downgrade an account that still holds a plan from another Afu
+ * product: it keeps that plan's limits instead of the free ones.
+ */
+export function planLapsed(subscription: any | null, ecosystem: { subscription?: unknown } | null): boolean {
+  return planHasExpired(subscription) && !ecosystem?.subscription;
+}
+
 function whopConfigured(env: Env): boolean {
   return Boolean(
     env.WHOP_API_KEY &&
@@ -496,6 +506,9 @@ export async function getEntitlements(db: Db, env: Env, userId: string) {
   return {
     subscription,
     ecosystem,
+    // A lapsed AfuCloud subscription only drops the account to Free when no
+    // other Afu product plan covers it.
+    expired: planLapsed(subscription, ecosystem),
     tierKey,
     tier: { key: tierKey, name: AFUCLOUD_PLAN_NAMES[tierKey], limits: AFUCLOUD_PLAN_LIMITS[tierKey] },
   };

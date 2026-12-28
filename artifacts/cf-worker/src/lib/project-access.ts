@@ -13,7 +13,7 @@
 import { projectsToPause, type PlanGate } from "@workspace/hosting-core";
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
-import { getOrganizationEntitlements, planHasExpired } from "./billing";
+import { getOrganizationEntitlements } from "./billing";
 import { setProjectPauseMarker } from "./project-pause-marker";
 import { AFUCLOUD_PLAN_LIMITS, AFUCLOUD_PLAN_NAMES } from "./ecosystem-plans";
 
@@ -38,9 +38,10 @@ export async function planGateFor(
     getOrganizationEntitlements(db, env, organizationId),
     db.getAccountStorageUsed(organizationId).catch(() => 0),
   ]);
-  // A lapsed subscription drops the organization to the free allowance; what it
-  // paid for no longer applies, but its own plan limits do.
-  const expired = planHasExpired(entitlements.subscription);
+  // A lapsed subscription drops the organization to the free allowance only
+  // when no other Afu product plan covers the account; what it paid for no
+  // longer applies, but the plan it still holds elsewhere does.
+  const expired = entitlements.expired;
   const limits = expired ? AFUCLOUD_PLAN_LIMITS.free : entitlements.tier.limits;
   return {
     gate: {
