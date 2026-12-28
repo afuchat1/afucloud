@@ -24,6 +24,22 @@ export function buildRunnerUrl(env: Env): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/**
+ * Where a project's build runs. Cloudflare projects use the shared Pages and
+ * Worker runner; a VPS project uses the runner installed on AfuCloud's own
+ * server, which keeps the site running there behind Caddy.
+ */
+export function runnerTarget(env: Env, provider?: string): { url: string; token: string } | null {
+  if (provider === "vps") {
+    const url = typeof env.VPS_RUNNER_URL === "string" ? env.VPS_RUNNER_URL.trim() : "";
+    const token = typeof env.VPS_RUNNER_TOKEN === "string" ? env.VPS_RUNNER_TOKEN.trim() : "";
+    return url && token ? { url, token } : null;
+  }
+  const url = buildRunnerUrl(env);
+  const token = env.BUILD_RUNNER_TOKEN;
+  return url && token ? { url, token } : null;
+}
+
 export function buildCallbackUrl(env: Env): string | null {
   const base = env.API_BASE_URL;
   if (typeof base !== "string" || !base.trim()) return null;
@@ -45,10 +61,11 @@ export async function dispatchSiteBuild(
   input: { deployment: any; project: any; installation: any },
   deps?: BuildDispatchDeps,
 ): Promise<{ dispatched: boolean }> {
-  const runnerUrl = buildRunnerUrl(env);
   const callbackUrl = buildCallbackUrl(env);
-  const runnerToken = env.BUILD_RUNNER_TOKEN;
-  if (!runnerUrl || !runnerToken || !callbackUrl) return { dispatched: false };
+  const target = runnerTarget(env, input.project.provider);
+  if (!target || !callbackUrl) return { dispatched: false };
+  const runnerUrl = target.url;
+  const runnerToken = target.token;
 
   const resolved = deps ?? defaultDeps(env, db);
   const [gitToken, providerToken] = await Promise.all([
@@ -69,9 +86,12 @@ export async function dispatchSiteBuild(
     // being uploaded to Pages, so the runner needs the runtime it is targeting.
     runtime: input.project.runtime ?? "static",
     framework: input.project.framework ?? "auto",
+    provider: input.project.provider ?? "cloudflare_pages",
+    siteDomain: input.project.provider === "vps" ? (env.VPS_SITE_DOMAIN ?? null) : null,
     installCommand: input.project.install_command ?? null,
     buildCommand: input.project.build_command ?? null,
     outputDirectory: input.project.output_directory ?? null,
+    runCommand: input.project.run_command ?? null,
     gitToken,
     providerToken,
     callbackUrl,

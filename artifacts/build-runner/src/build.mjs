@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { deployContainer } from "./container.mjs";
 
 const commandTimeoutMs = 10 * 60 * 1000;
 const maxLogChars = 4000;
@@ -303,6 +304,20 @@ export async function buildSite(job, deps = {}) {
     if (job.buildCommand) {
       append(`Building: ${job.buildCommand}`);
       append(await runCommand(job.buildCommand, rootDir));
+    }
+
+    // A VPS site runs on AfuCloud's own server: the build output becomes a
+    // Docker image that stays running behind Caddy.
+    if (job.provider === "vps") {
+      append(`Starting the site on AfuCloud's server`);
+      const containerDeploy = deps.deployContainer ?? deployContainer;
+      const { deploymentUrl } = await containerDeploy({
+        rootDir,
+        job,
+        run: command => runCommand(command, rootDir),
+      });
+      append(`Deployed to ${deploymentUrl}`);
+      return { deploymentUrl, log: tail() };
     }
 
     // A Worker site renders on the server: its build output is a Worker bundle,

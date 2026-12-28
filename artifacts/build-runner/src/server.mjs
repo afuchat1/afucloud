@@ -28,6 +28,9 @@ const optionalFields = [
   "installCommand",
   "buildCommand",
   "outputDirectory",
+  "runCommand",
+  "provider",
+  "siteDomain",
   "commitMessage",
 ];
 

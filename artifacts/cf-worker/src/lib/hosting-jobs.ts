@@ -23,7 +23,7 @@ import {
   normalizedPagesStatus,
   type PagesDeployment,
 } from "./cloudflare-pages";
-import { buildRunnerUrl, dispatchSiteBuild } from "./build-dispatch";
+import { buildRunnerUrl, dispatchSiteBuild, runnerTarget } from "./build-dispatch";
 import { CLOUDFLARE_GITHUB_LINK_MESSAGE, isGitHubLinkError } from "./hosting-errors";
 
 async function installationToken(env: Env, installationId: string): Promise<string> {
@@ -163,10 +163,17 @@ export async function processHostingDeploymentById(
     });
     return;
   }
-  if (
-    (project.provider !== "cloudflare_pages" && project.provider !== "cloudflare_workers") ||
-    (project.runtime !== "static" && project.runtime !== "worker")
-  ) {
+  // A VPS site runs on AfuCloud's own server, so it supports the runtimes that
+  // server can host: static builds and Node.js applications.
+  const vps = project.provider === "vps";
+  const providerSupported =
+    project.provider === "cloudflare_pages" ||
+    project.provider === "cloudflare_workers" ||
+    vps;
+  const runtimeSupported = vps
+    ? project.runtime === "static" || project.runtime === "node"
+    : project.runtime === "static" || project.runtime === "worker";
+  if (!providerSupported || !runtimeSupported) {
     await finish({
       status: "failed",
       error_code: "runtime_not_available",
@@ -185,7 +192,7 @@ export async function processHostingDeploymentById(
     });
     return;
   }
-  if (!project.provider_account_id || !project.provider_project_name) {
+  if (!project.provider_project_name || (!vps && !project.provider_account_id)) {
     await finish({
       status: "failed",
       error_code: "provider_not_configured",
@@ -196,9 +203,11 @@ export async function processHostingDeploymentById(
   }
 
   // A Worker site is always built by the AfuCloud build runner: the framework's
-  // own plugin produces the Worker bundle and the runner deploys it.
-  if (project.runtime === "worker") {
-    if (!buildRunnerUrl(env)) {
+  // own plugin produces the Worker bundle and the runner deploys it. A VPS site
+  // is built by the runner installed on AfuCloud's own server, which then keeps
+  // it running in a container behind Caddy.
+  if (project.runtime === "worker" || vps) {
+    if (!runnerTarget(env, project.provider)) {
       await finish({
         status: "failed",
         error_code: "hosting_build_unavailable",
@@ -225,7 +234,14 @@ export async function processHostingDeploymentById(
         completed_at: null,
       });
       await db.insertHostingDeploymentLogs([
-        deploymentLog(deployment.id, 0, "build", "AfuCloud is building this Worker deployment."),
+        deploymentLog(
+          deployment.id,
+          0,
+          "build",
+          vps
+            ? "AfuCloud is building this deployment on its own server."
+            : "AfuCloud is building this Worker deployment.",
+        ),
       ]).catch(() => {});
     } catch (error) {
       const failure = providerFailure(error);
@@ -516,6 +532,24 @@ export async function finalizeRunnerDeployment(
   const deployment = await db.getHostingDeployment(deploymentId, organizationId);
   if (!deployment || deployment.status !== "deploying") return;
   const project = await db.getHostingProject(deployment.project_id, organizationId);
+  if (project?.provider === "vps") {
+    // The runner on AfuCloud's own server only reports a URL once the container
+    // answers behind Caddy, so there is no provider hostname left to wait for.
+    const url = typeof deployment.deployment_url === "string" && deployment.deployment_url
+      ? deployment.deployment_url
+      : null;
+    if (!url) return;
+    await db.updateHostingDeployment(deploymentId, organizationId, {
+      status: "ready",
+      deployment_url: url,
+      preview_url: url,
+      error_code: null,
+      error_message: null,
+      completed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    return;
+  }
   if (!project || !project.provider_account_id || !project.provider_project_name) return;
 
   const platformUrl = platformSiteUrl(project.provider_project_name, hostingCnameDomain(env));
