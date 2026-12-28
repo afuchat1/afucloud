@@ -4,7 +4,7 @@ import { createDbClient } from "../lib/db";
 import { requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject } from "../lib/storage";
 import { dispatchWebhook } from "./webhooks";
-import { BillingError, getEntitlements, getOrganizationEntitlements } from "../lib/billing";
+import { BillingError, getOrganizationEntitlements } from "../lib/billing";
 import { formatStorageSize } from "../lib/ecosystem-plans";
 
 const images = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
@@ -60,7 +60,7 @@ const PAUSED_UPLOAD = {
 async function storageQuotaError(
   db: ReturnType<typeof createDbClient>,
   organizationId: string,
-  entitlements: Awaited<ReturnType<typeof getEntitlements>>,
+  entitlements: Awaited<ReturnType<typeof getOrganizationEntitlements>>,
   incomingBytes: number,
 ) {
   const limitBytes = entitlements.tier.limits.storageBytes;

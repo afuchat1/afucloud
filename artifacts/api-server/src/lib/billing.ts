@@ -180,16 +180,17 @@ function asDate(value: unknown): Date | null {
   return Number.isFinite(parsed.getTime()) ? parsed : null;
 }
 
-async function getSubscription(userId: string): Promise<SubscriptionRow | null> {
+async function getSubscription(organizationId: string): Promise<SubscriptionRow | null> {
   const [subscription] = await db
     .select()
     .from(billingSubscriptionsTable)
-    .where(eq(billingSubscriptionsTable.userId, userId))
+    .where(eq(billingSubscriptionsTable.organizationId, organizationId))
     .limit(1);
   return subscription ?? null;
 }
 
 async function saveSubscription(input: {
+  organizationId: string;
   userId: string;
   tierKey: PaidTierKey;
   status: string;
@@ -202,13 +203,14 @@ async function saveSubscription(input: {
   manageUrl: string | null;
 }): Promise<SubscriptionRow | null> {
   const updatedAt = new Date();
-  const { userId, ...values } = input;
   const [subscription] = await db
     .insert(billingSubscriptionsTable)
-    .values({ userId, ...values, updatedAt })
+    .values({ ...input, updatedAt })
     .onConflictDoUpdate({
-      target: billingSubscriptionsTable.userId,
-      set: { ...values, updatedAt },
+      // One plan per organization: paying again replaces the plan the
+      // organization already had, and records whoever paid this time.
+      target: billingSubscriptionsTable.organizationId,
+      set: { ...input, updatedAt },
     })
     .returning();
   return subscription ?? null;
@@ -439,6 +441,7 @@ async function grantAfuchatPremium(userId: string, subscription: SubscriptionRow
 
 async function persistVerifiedMembership(
   env: BillingEnvironment,
+  organizationId: string,
   userId: string,
   subscription: SubscriptionRow,
   membershipId: string,
@@ -449,6 +452,7 @@ async function persistVerifiedMembership(
     throw new BillingError("The stored AfuCloud plan is invalid.", 409);
   }
   const saved = await saveSubscription({
+    organizationId,
     userId,
     tierKey: subscription.tierKey,
     status: verified.status,
@@ -464,8 +468,12 @@ async function persistVerifiedMembership(
   return saved;
 }
 
-async function resolveSubscription(env: BillingEnvironment, userId: string): Promise<SubscriptionRow | null> {
-  const subscription = await getSubscription(userId);
+async function resolveSubscription(
+  env: BillingEnvironment,
+  organizationId: string,
+  userId: string,
+): Promise<SubscriptionRow | null> {
+  const subscription = await getSubscription(organizationId);
   if (!subscription) return null;
 
   if (subscription.whopMembershipId) {
@@ -474,7 +482,10 @@ async function resolveSubscription(env: BillingEnvironment, userId: string): Pro
       throw new BillingError("The stored AfuCloud plan is invalid.", 409);
     }
     const saved = await saveSubscription({
-      userId,
+      organizationId,
+      // The membership belongs to whoever paid for this plan, not to whoever
+      // is looking at the organization's billing page.
+      userId: subscription.userId,
       tierKey: subscription.tierKey,
       status: verified.status,
       whopPlanId: subscription.whopPlanId,
@@ -485,17 +496,24 @@ async function resolveSubscription(env: BillingEnvironment, userId: string): Pro
       cancelAtPeriodEnd: verified.cancelAtPeriodEnd,
       manageUrl: verified.manageUrl,
     });
-    await grantAfuchatPremium(userId, saved ?? subscription);
+    await grantAfuchatPremium(subscription.userId, saved ?? subscription);
     return saved;
   }
 
   const payment = await findPaidPayment(env, subscription);
   const paymentMembershipId = payment?.membership_id ?? payment?.membership?.id;
   if (typeof paymentMembershipId === "string") {
-    return persistVerifiedMembership(env, userId, subscription, paymentMembershipId, payment.id ?? null);
+    return persistVerifiedMembership(
+      env,
+      organizationId,
+      subscription.userId,
+      subscription,
+      paymentMembershipId,
+      payment.id ?? null,
+    );
   }
 
-  const accessMembership = await findAccessMembership(env, userId, subscription);
+  const accessMembership = await findAccessMembership(env, subscription.userId, subscription);
   if (!accessMembership) return subscription;
   const candidate = {
     ...subscription,
@@ -505,7 +523,8 @@ async function resolveSubscription(env: BillingEnvironment, userId: string): Pro
   };
   const verified = await verifyMembership(env, accessMembership.id, candidate);
   return saveSubscription({
-    userId,
+    organizationId,
+    userId: subscription.userId,
     tierKey: accessMembership.tierKey,
     status: verified.status,
     whopPlanId: accessMembership.planId,
@@ -591,26 +610,21 @@ async function getEcosystemSummary(userId: string) {
  * organization's projects, containers and keys all count toward the same
  * allowance no matter which member created them.
  */
-async function billingSummaryFor(userId: string, organizationId?: string) {
+async function billingSummaryFor(organizationId: string, billingUserId: string) {
   // Without Whop credentials the stored row is the last verified state.
   const subscription = billingConfigured(process.env)
-    ? await resolveSubscription(process.env, userId)
-    : await getSubscription(userId);
-  const ecosystem = await getEcosystemSummary(userId);
+    ? await resolveSubscription(process.env, organizationId, billingUserId)
+    : await getSubscription(organizationId);
+  const ecosystem = await getEcosystemSummary(billingUserId);
   const whopTier = hasPaidAccess(subscription?.status) && isTierKey(subscription?.tierKey)
     ? subscription.tierKey
     : "free";
   // Whop plans stay honoured for existing subscribers; the highest of the two
   // wins so one AfuChat plan never lowers an AfuCloud subscription.
   const currentTier = planKeyForRank(Math.max(tierRank(whopTier), tierRank(ecosystem.subscription?.tier)));
-  // An organization owns the resources; an account-only caller still counts
-  // the rows it created.
-  const projectScope = organizationId
-    ? eq(projectsTable.organizationId, organizationId)
-    : eq(projectsTable.userId, userId);
-  const containerScope = organizationId
-    ? eq(storageContainersTable.organizationId, organizationId)
-    : eq(storageContainersTable.userId, userId);
+  // The organization owns both the plan and the resources it pays for.
+  const projectScope = eq(projectsTable.organizationId, organizationId);
+  const containerScope = eq(storageContainersTable.organizationId, organizationId);
   const [projects, containers, keyCounts, storageTotals] = await Promise.all([
     db.select({ id: projectsTable.id }).from(projectsTable).where(projectScope),
     db.select({ id: storageContainersTable.id }).from(storageContainersTable).where(containerScope),
@@ -644,13 +658,14 @@ async function billingSummaryFor(userId: string, organizationId?: string) {
   };
 }
 
-/** The plan an account holds on its own, with the usage it created itself. */
-export async function getBillingSummary(userId: string) {
-  return billingSummaryFor(userId);
-}
-
-/** The account that pays for an organization: the one that created it. */
+/**
+ * The account the organization's billing page reports for: the one that pays
+ * for it, falling back to the account that created the organization while it
+ * has no subscription of its own.
+ */
 export async function getOrganizationBillingUserId(organizationId: string): Promise<string | null> {
+  const subscription = await getSubscription(organizationId);
+  if (subscription?.userId) return subscription.userId;
   const [organization] = await db
     .select({ createdBy: organizationsTable.createdBy })
     .from(organizationsTable)
@@ -660,18 +675,19 @@ export async function getOrganizationBillingUserId(organizationId: string): Prom
 }
 
 /**
- * The plan and usage of an organization. The plan is the billing account's;
- * the usage is everything the organization owns, whoever created it.
+ * The plan and usage of an organization. The plan belongs to the organization
+ * itself; the usage is everything it owns, whoever created it.
  */
 export async function getOrganizationBillingSummary(organizationId: string) {
   const billingUserId = await getOrganizationBillingUserId(organizationId);
   if (!billingUserId) {
     throw new BillingError("This organization has no billing account.", 403);
   }
-  return billingSummaryFor(billingUserId, organizationId);
+  return billingSummaryFor(organizationId, billingUserId);
 }
 
 export async function createSubscriptionCheckout(
+  organizationId: string,
   userId: string,
   tierKey: PaidTierKey,
 ): Promise<{ purchaseUrl: string }> {
@@ -680,7 +696,7 @@ export async function createSubscriptionCheckout(
     throw new BillingError("AfuCloud checkout is not configured yet.", 503);
   }
 
-  const existing = await resolveSubscription(env, userId);
+  const existing = await resolveSubscription(env, organizationId, userId);
   if (hasPaidAccess(existing?.status)) {
     throw new BillingError("Manage or cancel your current Whop subscription before starting another plan.", 409);
   }
@@ -714,6 +730,9 @@ export async function createSubscriptionCheckout(
 
   const planId = tierKey === "pro" ? env.WHOP_PRO_PLAN_ID! : env.WHOP_BUSINESS_PLAN_ID!;
   const reset = {
+    organizationId,
+    // The account that started this checkout pays for it, so a member with
+    // billing access can take over an organization's plan.
     userId,
     tierKey,
     status: "creating_checkout",
@@ -735,6 +754,7 @@ export async function createSubscriptionCheckout(
       redirect_url: redirect.toString(),
       metadata: {
         afucloud_user_id: userId,
+        afucloud_organization_id: organizationId,
         afucloud_tier: tierKey,
       },
     });

@@ -8,7 +8,12 @@ import {
 import { BillingError, createSubscriptionCheckout, getOrganizationBillingSummary } from "../lib/billing";
 import { createHostingCheckout, getHostingSummary } from "../lib/hosting-billing";
 import { isPaidHostingPlanKey } from "@workspace/hosting-core";
-import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
+import {
+  hasOrganizationPermission,
+  requireAccountAuth,
+  requireAuth,
+  type AuthRequest,
+} from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
 
@@ -81,8 +86,16 @@ router.post("/v1/billing/checkout", async (req, res, next): Promise<void> => {
     return;
   }
 
+  // The plan belongs to the organization, so the checkout spends its money:
+  // only a member the organization granted billing may start one.
+  if (!hasOrganizationPermission(req as AuthRequest, "organization.billing")) {
+    res.status(403).json({ error: "Your organization has not granted you billing access." });
+    return;
+  }
+
   try {
     const checkout = await createSubscriptionCheckout(
+      (req as AuthRequest).organizationId!,
       (req as AuthRequest).userId!,
       parsed.data.planKey,
     );

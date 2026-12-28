@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { activeProjects, projectsToPause, resumeBlocker } from "@workspace/hosting-core";
-import { getEntitlements, planHasExpired, planLapsed } from "../src/lib/billing.ts";
+import { getOrganizationEntitlements, planHasExpired, planLapsed } from "../src/lib/billing.ts";
 import projectRoutes from "../src/routes/projects.ts";
 
 const freeGate = { planName: "Free", limit: 2, expired: false, overUsage: false };
@@ -86,17 +86,20 @@ test("a plan from another Afu product keeps the account's limits", async () => {
   };
   const db = {
     getBillingSubscription: async () => ({
+      organization_id: "org-1",
+      user_id: "user-with-afuchat-plan",
       tier_key: "pro",
       status: "canceled",
       current_period_end: "2026-12-03T09:08:12Z",
     }),
+    getOrganizationBillingUserId: async () => "user-with-afuchat-plan",
     getAfuchatPlans: async () => [afuchatPlan],
     getAfuchatSubscriptions: async () => [
       { plan_id: afuchatPlan.id, started_at: "2026-12-25T08:00:00Z", expires_at: "2027-12-25T08:00:00Z" },
     ],
   };
 
-  const entitlements = await getEntitlements(db, {}, "user-with-afuchat-plan");
+  const entitlements = await getOrganizationEntitlements(db, {}, "org-1");
 
   assert.equal(entitlements.expired, false, "an active AfuChat plan covers AfuCloud");
   assert.equal(entitlements.tierKey, "platinum");
@@ -105,12 +108,13 @@ test("a plan from another Afu product keeps the account's limits", async () => {
 
 test("without another Afu plan a lapsed AfuCloud subscription expires the account", async () => {
   const db = {
-    getBillingSubscription: async () => ({ tier_key: "pro", status: "canceled" }),
+    getBillingSubscription: async () => ({ organization_id: "org-2", user_id: "user-without-plan", tier_key: "pro", status: "canceled" }),
+    getOrganizationBillingUserId: async () => "user-without-plan",
     getAfuchatPlans: async () => [],
     getAfuchatSubscriptions: async () => [],
   };
 
-  const entitlements = await getEntitlements(db, {}, "user-without-plan");
+  const entitlements = await getOrganizationEntitlements(db, {}, "org-2");
 
   assert.equal(entitlements.expired, true);
   assert.equal(entitlements.tierKey, "free");

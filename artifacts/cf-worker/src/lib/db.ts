@@ -786,15 +786,15 @@ export function createDbClient(env: Env) {
       const rows = await r.json() as any[];
       return rows.length;
     },
-    async getBillingSubscription(userId: string) {
-      const r = await request(`/billing_subscriptions?user_id=eq.${encodeURIComponent(userId)}&limit=1`);
+    async getBillingSubscription(organizationId: string) {
+      const r = await request(`/billing_subscriptions?organization_id=eq.${encodeURIComponent(organizationId)}&limit=1`);
       if (!r.ok) throw new Error(`Billing subscription lookup failed: HTTP ${r.status}`);
       const rows = await r.json() as any[];
       return rows[0] ?? null;
     },
     async upsertBillingSubscription(data: Record<string, unknown>) {
       const r = await request(
-        "/billing_subscriptions?on_conflict=user_id",
+        "/billing_subscriptions?on_conflict=organization_id",
         "POST",
         data,
         { Prefer: "resolution=merge-duplicates,return=representation" },
