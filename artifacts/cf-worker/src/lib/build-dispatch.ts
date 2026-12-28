@@ -19,9 +19,25 @@ export interface BuildDispatchDeps {
   getProviderToken(organizationId: string): Promise<string>;
 }
 
+/**
+ * AfuCloud runs one build service: the runner installed on its own server. A
+ * separate BUILD_RUNNER_URL wins when it is set, otherwise the connected
+ * server's runner builds Cloudflare projects too, so a connected server is
+ * never reported as unavailable.
+ */
 export function buildRunnerUrl(env: Env): string | null {
-  const value = env.BUILD_RUNNER_URL;
-  return typeof value === "string" && value.trim() ? value.trim() : null;
+  const explicit = typeof env.BUILD_RUNNER_URL === "string" ? env.BUILD_RUNNER_URL.trim() : "";
+  if (explicit) return explicit;
+  const connected = typeof env.VPS_RUNNER_URL === "string" ? env.VPS_RUNNER_URL.trim() : "";
+  return connected || null;
+}
+
+/** The runner's shared secret, from the dedicated setting or the connected server's. */
+export function buildRunnerToken(env: Env): string | null {
+  const explicit = typeof env.BUILD_RUNNER_TOKEN === "string" ? env.BUILD_RUNNER_TOKEN.trim() : "";
+  if (explicit) return explicit;
+  const connected = typeof env.VPS_RUNNER_TOKEN === "string" ? env.VPS_RUNNER_TOKEN.trim() : "";
+  return connected || null;
 }
 
 /**
@@ -36,7 +52,7 @@ export function runnerTarget(env: Env, provider?: string): { url: string; token:
     return url && token ? { url, token } : null;
   }
   const url = buildRunnerUrl(env);
-  const token = env.BUILD_RUNNER_TOKEN;
+  const token = buildRunnerToken(env);
   return url && token ? { url, token } : null;
 }
 
@@ -95,7 +111,7 @@ export async function dispatchSiteBuild(
     gitToken,
     providerToken,
     callbackUrl,
-    callbackToken: env.BUILD_RUNNER_TOKEN,
+    callbackToken: buildRunnerToken(env) ?? undefined,
   };
   let response: Response;
   try {

@@ -80,7 +80,7 @@ import {
   HostingLimitError,
   hostingSiteAccess,
 } from "../lib/hosting-access";
-import { runnerTarget } from "../lib/build-dispatch";
+import { buildRunnerToken, buildRunnerUrl, runnerTarget } from "../lib/build-dispatch";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
@@ -1143,7 +1143,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     // A server-rendered site is built by AfuCloud's own build runner, so without
     // one the project would be created and then fail on its first deployment.
     // Refuse it here with the reason instead of leaving a site that cannot build.
-    if (projectRuntime === "worker" && !c.env.BUILD_RUNNER_URL) {
+    if (projectRuntime === "worker" && !runnerTarget(c.env, "cloudflare_workers")) {
       return c.json({
         error: "Server-rendered sites need AfuCloud's build service, which is not available right now. Try again later.",
         runtimeUnavailable: true,
@@ -1194,7 +1194,7 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       providerProject = await createPagesProject(accessToken, {
         accountId: providerAccountId,
         projectName: providerProjectName,
-        buildMode: (c.env.BUILD_RUNNER_URL || !needsBuild) ? "afucloud" : "provider",
+        buildMode: (buildRunnerUrl(c.env) || !needsBuild) ? "afucloud" : "provider",
         owner: repository.owner.login,
         ownerId: String(repository.owner.id),
         repositoryName: repository.name,
@@ -1992,7 +1992,7 @@ hosting.delete("/projects/:projectId/domains/:domainId", requireAuth, requireAcc
 // so no requireAuth middleware guards this route.
 hosting.post("/builds/callback", async c => {
   const db = createDbClient(c.env);
-  const runnerToken = c.env.BUILD_RUNNER_TOKEN;
+  const runnerToken = buildRunnerToken(c.env);
   if (!runnerToken) return c.json({ error: "Build runner callbacks are not configured." }, 503);
   if ((c.req.header("authorization") ?? "") !== `Bearer ${runnerToken}`) {
     return c.json({ error: "Build runner authentication failed." }, 401);
