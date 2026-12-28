@@ -6,11 +6,13 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { AfuCloudLogo } from '@/components/afucloud-logo';
 import { SidebarSearch, SidebarSearchResults } from '@/components/sidebar-search';
+import { OrganizationSwitcher } from '@/components/organization-switcher';
 import { ThemeToggle } from '@/components/theme-toggle';
 import {
   Activity,
   BarChart3,
   BookOpen,
+  Building2,
   FolderOpen,
   Globe2,
   HardDrive,
@@ -67,7 +69,10 @@ const navigationSections: NavigationSection[] = [
   },
   {
     label: 'Account',
-    items: [{ name: 'Settings', href: '/settings', icon: Settings }],
+    items: [
+      { name: 'Organization', href: '/organization', icon: Building2 },
+      { name: 'Settings', href: '/settings', icon: Settings },
+    ],
   },
 ];
 
@@ -170,8 +175,13 @@ function SidebarContent({ onClose, showLogo = true }: { onClose?: () => void; sh
         )}
       </div>
 
-      {/* Search */}
+      {/* Organization — every page acts inside the selected one */}
       <div className="shrink-0 px-3 pb-1 pt-3">
+        <OrganizationSwitcher onNavigate={handleNavClick} />
+      </div>
+
+      {/* Search */}
+      <div className="shrink-0 px-3 pb-1 pt-2">
         <SidebarSearch value={searchQuery} onChange={setSearchQuery} onNavigate={handleNavClick} />
       </div>
 

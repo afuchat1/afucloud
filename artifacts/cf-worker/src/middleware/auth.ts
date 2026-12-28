@@ -5,6 +5,7 @@ import type { Env, AuthVariables } from "../types";
 import { verifyAccessToken, extractBearerToken, hashToken } from "../lib/auth";
 import { createDbClient } from "../lib/db";
 import { resolveAccountOrganization } from "../lib/organization-context";
+import { hasOrganizationPermission as hasPermission, type OrganizationPermission } from "../lib/organization-permissions";
 
 export const DASHBOARD_ACCESS_COOKIE = "afucloud_dashboard_access";
 export const DASHBOARD_REFRESH_COOKIE = "afucloud_dashboard_refresh";
@@ -181,14 +182,21 @@ export const requireAccountAuth = createMiddleware<{
 
   c.set("organizationId", resolution.membership.organization_id);
   c.set("organizationRole", resolution.membership.role);
+  c.set("organizationPermissions", resolution.membership.permissions);
   await next();
 });
 
-/** Owners and admins change a tenant's sites; members have read access. */
-export function canManageOrganization(c: AuthContext): boolean {
-  const role = c.get("organizationRole");
-  return role === "owner" || role === "admin";
+/**
+ * What this request's organization granted the caller. Owners hold every
+ * permission; everyone else holds exactly what the organization chose for them.
+ */
+export function hasOrganizationPermission(
+  c: AuthContext,
+  permission: OrganizationPermission,
+): boolean {
+  return hasPermission(c.get("organizationRole"), c.get("organizationPermissions"), permission);
 }
+
 
 export const requireProjectAuth = createMiddleware<{
   Bindings: Env;

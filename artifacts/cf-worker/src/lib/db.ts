@@ -1069,7 +1069,7 @@ export function createDbClient(env: Env) {
     async getOrganizationMemberships(userId: string) {
       const params = new URLSearchParams({
         user_id: `eq.${userId}`,
-        select: "organization_id,role,created_at,organizations(id,name,slug,created_at)",
+        select: "organization_id,role,permissions,created_at,organizations(id,name,slug,created_at)",
         order: "created_at.asc",
       });
       const r = await request(`/organization_members?${params}`);
@@ -1106,6 +1106,15 @@ export function createDbClient(env: Env) {
         `/organization_members?organization_id=eq.${encodeURIComponent(organizationId)}&user_id=eq.${encodeURIComponent(userId)}`,
         "PATCH",
         { role },
+        { Prefer: "return=representation" },
+      );
+      return (await checkedRows<any>(r, "Organization member update"))[0] ?? null;
+    },
+    async updateOrganizationMemberPermissions(organizationId: string, userId: string, permissions: string[]) {
+      const r = await request(
+        `/organization_members?organization_id=eq.${encodeURIComponent(organizationId)}&user_id=eq.${encodeURIComponent(userId)}`,
+        "PATCH",
+        { permissions },
         { Prefer: "return=representation" },
       );
       return (await checkedRows<any>(r, "Organization member update"))[0] ?? null;
@@ -1184,6 +1193,30 @@ export function createDbClient(env: Env) {
     async getHostingProjects(organizationId: string) {
       const r = await request(`/hosting_projects?organization_id=eq.${encodeURIComponent(organizationId)}&order=created_at.desc`);
       return checkedRows<any>(r, "Hosting project lookup");
+    },
+    /** Custom domains connected under the sites of one organization. */
+    async countHostingDomainsForOrganization(organizationId: string) {
+      const r = await request(
+        `/hosting_domains?organization_id=eq.${encodeURIComponent(organizationId)}&select=id`,
+        "GET",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) throw new Error(`Hosting domain count failed: HTTP ${r.status}`);
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
+    },
+    /** Build operations in one organization since a point in time. */
+    async countHostingDeploymentsForOrganizationSince(organizationId: string, since: string) {
+      const r = await request(
+        `/hosting_deployments?organization_id=eq.${encodeURIComponent(organizationId)}&created_at=gte.${encodeURIComponent(since)}&select=id`,
+        "GET",
+        undefined,
+        { Prefer: "count=exact", Range: "0-0" },
+      );
+      if (!r.ok) throw new Error(`Hosting build count failed: HTTP ${r.status}`);
+      const total = Number((r.headers.get("content-range") ?? "").split("/")[1]);
+      return Number.isFinite(total) ? total : 0;
     },
     /** Every hosted site a person created, across the organizations they belong to. */
     async getHostingSitesForUser(userId: string) {
