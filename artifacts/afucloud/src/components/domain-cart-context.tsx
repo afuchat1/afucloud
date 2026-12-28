@@ -3,7 +3,7 @@ import {
   type Dispatch, type ReactNode, type SetStateAction,
 } from 'react';
 import { useRouter } from 'next/router';
-import { DomainCartDrawer } from '@/components/domain-cart-drawer';
+import { DomainCartButton, DomainCartDrawer } from '@/components/domain-cart-drawer';
 import { CART_ITEMS_KEY, cartTermTotal, loadCartItems, saveCartItems, type CartItem } from '@/lib/domain-cart';
 
 type DomainCartValue = {
@@ -61,6 +61,8 @@ export function DomainCartProvider({ children }: { children: ReactNode }) {
   return (
     <DomainCartContext.Provider value={value}>
       {children}
+      {/* One floating cart button for the whole app, so the cart is always visible. */}
+      <DomainCartButton count={items.length} total={total} onOpen={() => setOpen(true)} />
       <DomainCartDrawer
         open={open}
         onOpenChange={setOpen}

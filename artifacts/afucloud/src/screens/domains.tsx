@@ -4,7 +4,6 @@ import {
   Check, CheckCircle2, CircleAlert, Globe2, LoaderCircle, Search, Settings2, ShoppingCart,
 } from 'lucide-react';
 import { CloudflareResultToast } from '@/components/cloudflare-result';
-import { DomainCartButton } from '@/components/domain-cart-drawer';
 import { useDomainCart } from '@/components/domain-cart-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -109,7 +108,7 @@ export default function DomainsPage() {
   // from the last visit and only changes when the person edits it.
   const {
     items: cart, setItems: setCart, total: cartTotal, years, setYears,
-    open: cartOpen, setOpen: setCartOpen, checkoutRequest,
+    setOpen: setCartOpen, checkoutRequest,
   } = useDomainCart();
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [registrant, setRegistrant] = useState<CartRegistrant>(emptyCartRegistrant);
@@ -498,8 +497,6 @@ export default function DomainsPage() {
           );
         })}
       </section>
-
-      <DomainCartButton count={cart.length} total={cartTotal} onOpen={() => setCartOpen(true)} />
 
       {pastOrders.length > 0 && (
         <section className="overflow-hidden rounded-xl border border-card-border bg-card">

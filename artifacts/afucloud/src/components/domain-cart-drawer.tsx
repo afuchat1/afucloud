@@ -123,23 +123,33 @@ type DomainCartButtonProps = {
   onOpen: () => void;
 };
 
-/** Floating reminder that stays on screen while the person keeps searching. */
+/**
+ * Floating cart button, shown on every page for as long as the cart has
+ * something in it, so the cart is always one tap away.
+ */
 export function DomainCartButton({ count, total, onOpen }: DomainCartButtonProps) {
   if (count === 0) return null;
   return (
-    <div className="fixed bottom-5 left-4 z-40 sm:left-6">
+    <div className="fixed bottom-5 left-4 z-40 sm:left-6 lg:left-[16.5rem]">
       <button
         type="button"
         onClick={onOpen}
         data-testid="button-open-domain-cart"
         aria-label={`Open cart, ${count} domain${count === 1 ? '' : 's'}, ${formatMoney(total, 'USD')}`}
-        className="flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg transition hover:bg-primary/90"
+        className="flex items-center gap-2.5 rounded-full bg-primary py-2.5 pl-3 pr-5 text-sm font-semibold text-primary-foreground shadow-xl shadow-primary/25 ring-1 ring-primary-foreground/25 transition hover:-translate-y-0.5 hover:bg-primary/90 hover:shadow-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
-        <ShoppingCart className="h-4 w-4" />
-        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary-foreground/20 px-1.5 text-[11px] font-bold">
-          {count}
+        <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-primary-foreground/15">
+          <ShoppingCart className="h-5 w-5" />
+          <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-background px-1 text-[11px] font-bold text-primary ring-2 ring-primary">
+            {count}
+          </span>
         </span>
-        <span data-testid="text-cart-total">{formatMoney(total, 'USD')}</span>
+        <span className="flex flex-col items-start leading-tight">
+          <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-primary-foreground/75">
+            Your cart
+          </span>
+          <span data-testid="text-cart-total">{formatMoney(total, 'USD')}</span>
+        </span>
       </button>
     </div>
   );
