@@ -203,6 +203,17 @@ async function canReadZoneRecords(accessToken: string, zoneId: string): Promise<
     return true;
   } catch (error) {
     if (error instanceof CloudflareRequestError && (error.status === 401 || error.status === 403)) {
+      // The token may list zones yet not read their records: CLOUDFLARE_API_TOKEN
+      // needs Zone:Read and DNS:Read/Edit for this. Record the cause so the
+      // failure is diagnosable, and let the caller offer the manual path
+      // instead of a request that looks transiently broken.
+      console.error(JSON.stringify({
+        event: "cloudflare.dns.platform_credential_denied",
+        stage: "zone_record_read",
+        zone_id: zoneId,
+        status: error.status,
+        required_scopes: ["Zone:Read", "DNS:Read", "DNS:Edit"],
+      }));
       return false;
     }
     throw error;
@@ -249,7 +260,7 @@ async function dnsContext(
   // person has no connection that can either: reconnecting changes nothing.
   if (platformZone) {
     throw new CloudflareRequestError(
-      `AfuCloud cannot read the DNS records for ${domain.hostname} yet. Contact AfuCloud support and we will finish the DNS setup for you.`,
+      `AfuCloud cannot read the DNS records for ${domain.hostname} yet. Add the TXT record shown on the domain page at your DNS provider, or connect Cloudflare to let AfuCloud manage this domain's DNS.`,
       503,
     );
   }

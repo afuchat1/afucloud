@@ -98,6 +98,25 @@ export default function DomainDnsPage() {
   });
   const autoConfigureOwnership = useAutoConfigureDomainVerification();
   const autoConfigured = useRef(false);
+  /** Authorize Cloudflare so this page can read and write the domain's records. */
+  const connectCloudflare = async () => {
+    try {
+      const response = await customFetchResponse(`${API_BASE}/v1/cloudflare/connect`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ returnPath: `/domains/dns?domainId=${domainId}` }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.authorizationUrl) throw new Error(body.error || 'Could not start Cloudflare authorization');
+      window.location.assign(body.authorizationUrl);
+    } catch (error) {
+      toast({
+        title: 'Could not start Cloudflare authorization',
+        description: error instanceof Error ? error.message : 'Please try again',
+        variant: 'destructive',
+      });
+    }
+  };
   const createRecord = useCreateDomainDnsRecord();
   const autoConfigureHostnames = useAutoConfigureCdnHostnames();
   const updateRecord = useUpdateDomainDnsRecord();
@@ -255,11 +274,13 @@ export default function DomainDnsPage() {
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Cloud className="h-4 w-4 text-primary" />DNS configuration</div>
           {provider.isLoading ? <p className="mt-3 text-sm text-muted-foreground">Checking where this domain's DNS lives…</p>
             : matchedZone ? <div className="mt-3 flex items-center justify-between"><div><Badge good={matchedZone.status === 'active'}>{matchedZone.status}</Badge><p className="mt-2 font-mono text-sm">{matchedZone.name}</p></div><span className="text-xs text-muted-foreground">{provider.data?.provider === 'afucloud' ? 'Managed by AfuCloud' : 'Authoritative zone'}</span></div>
-            : <div className="mt-3"><Badge good={false}>{provider.data?.providerName ?? 'Not managed by AfuCloud'}</Badge><p className="mt-2 text-xs text-muted-foreground">{provider.data?.provider === 'cloudflare'
+            : <div className="mt-3"><Badge good={provider.data?.provider === 'afucloud'}>{provider.data?.providerName ?? 'Not managed by AfuCloud'}</Badge><p className="mt-2 text-xs text-muted-foreground">{provider.data?.provider === 'cloudflare'
               ? connection.data?.needsReconnect
                 ? 'Your Cloudflare authorization expired. Reconnect Cloudflare from the domains page to manage these records here.'
                 : 'Connect Cloudflare from the domains page to manage these records here.'
-              : "This domain's DNS is managed at your provider, so records are changed there."}</p></div>}
+              : provider.data?.provider === 'afucloud'
+                ? "AfuCloud holds this domain's DNS, so its records are managed here once AfuCloud can read the zone."
+                : "This domain's DNS is managed at your provider, so records are changed there."}</p></div>}
         </div>
         <div className="rounded-xl border border-card-border bg-card p-4" data-testid="public-dns-status">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Globe2 className="h-4 w-4 text-primary" />Public DNS propagation</div>
@@ -293,7 +314,10 @@ export default function DomainDnsPage() {
         {recordsQuery.isError && <div className="p-10 text-center" data-testid="dns-records-error">
           <CircleAlert className="mx-auto h-8 w-8 text-destructive" /><h3 className="mt-3 font-semibold">Records could not be loaded</h3>
           <p className="mt-1 text-sm text-muted-foreground">{recordsQuery.error instanceof Error ? recordsQuery.error.message : 'AfuCloud could not load the DNS records for this domain.'}</p>
-          <Button className="mt-4" variant="outline" onClick={() => recordsQuery.refetch()}>Retry records</Button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <Button variant="outline" onClick={() => recordsQuery.refetch()}>Retry records</Button>
+            {!connection.data?.connected && <Button onClick={connectCloudflare} data-testid="connect-cloudflare-from-dns">Connect Cloudflare</Button>}
+          </div>
         </div>}
         {!recordsQuery.isLoading && !recordsQuery.isError && recordList.length === 0 && <div className="p-10 text-center" data-testid="dns-records-empty">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary"><ShieldCheck className="h-5 w-5" /></div>
