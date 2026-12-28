@@ -344,6 +344,21 @@ domains.post("/:id/configure", requireAuth, async (c) => {
         : "AfuCloud configured this domain's DNS. No action is needed at your provider.",
     });
   } catch (error) {
+    // Cloudflare refuses the write when the platform credential holds Zone:Read
+    // but not DNS:Edit. That is not a transient failure, so name it and point at
+    // the manual record instead of asking the person to try again.
+    if (error instanceof CloudflareRequestError && (error.status === 401 || error.status === 403)) {
+      console.error(JSON.stringify({
+        event: "cloudflare.dns.platform_credential_denied",
+        stage: "zone_record_write",
+        hostname,
+        status: error.status,
+        required_scopes: ["Zone:Read", "DNS:Read", "DNS:Edit"],
+      }));
+      return c.json({
+        error: `AfuCloud's DNS credential cannot change records for ${hostname}. Add the TXT record shown on this page at your DNS provider, or connect Cloudflare and try again.`,
+      }, 502);
+    }
     const message = error instanceof CloudflareRequestError && error.status === 503
       ? error.message
       : "AfuCloud could not configure this domain's DNS. Add the record manually and check again.";
