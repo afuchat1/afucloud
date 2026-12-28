@@ -3,6 +3,7 @@ import { useLocation } from '@/lib/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '@/components/page-header';
 import { HostingPlanSection } from '@/components/hosting-plan-section';
+import { EcosystemPlanSection } from '@/components/ecosystem-plan-section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -346,7 +347,7 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">Subscription</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">One subscription covers AfuChat, Engagera AI and AfuCloud.</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Pay for one product on its own, or take one tier that includes everything.</p>
                 </div>
               </div>
               <Button
@@ -490,72 +491,76 @@ export default function SettingsPage() {
                 )}
 
                 {!pendingSubscription && !waitingForCheckoutVerification && (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-foreground">AfuCloud plans</p>
-                      <p className="text-xs text-muted-foreground">Billed in US dollars through Whop</p>
-                    </div>
-                    <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                      Every paid plan also unlocks AfuChat premium: Pro includes AfuChat Pro, Business includes AfuChat Platinum.
-                    </p>
-                    <div className="grid gap-3 md:grid-cols-3">
-                      {billingQuery.data.plans.map((plan: BillingPlan) => {
-                        const isCurrent = billingQuery.data?.currentTier === plan.key;
-                        const isPaid = plan.key !== 'free';
-                        return (
-                          <div
-                            key={plan.key}
-                            className={`flex flex-col rounded-lg border p-4 ${isCurrent ? 'border-primary ring-1 ring-primary/20' : 'border-border'}`}
-                          >
-                            <h3 className="text-sm font-semibold text-foreground">{plan.name}</h3>
-                            <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
-                              ${plan.monthlyPriceUsd}
-                              <span className="ml-1 text-xs font-normal text-muted-foreground">
-                                {isPaid ? '/month' : 'forever'}
-                              </span>
-                            </p>
-                            <p className="mt-1 min-h-10 text-xs leading-5 text-muted-foreground">{plan.description}</p>
-                            <ul className="my-4 space-y-2 text-xs text-muted-foreground">
-                              {billingLimitLabel(plan).map(feature => (
-                                <li key={feature} className="flex items-center gap-2">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
-                                  {feature}
-                                </li>
-                              ))}
-                              {isPaid && (
-                                <li className="flex items-center gap-2">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
-                                  AfuChat {plan.key === 'business' ? 'Platinum' : 'Pro'} premium
-                                </li>
+                  <div className="space-y-6">
+                    <EcosystemPlanSection ecosystem={ecosystem} />
+
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-medium text-foreground">AfuCloud cloud only</p>
+                        <p className="text-xs text-muted-foreground">Billed in US dollars through Whop</p>
+                      </div>
+                      <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+                        API projects, storage and keys, plus AfuChat premium: Pro includes AfuChat Pro, Business includes AfuChat Platinum. Hosting is included at your tier and can also be bought on its own below.
+                      </p>
+                      <div className="grid gap-3 md:grid-cols-3">
+                        {billingQuery.data.plans.map((plan: BillingPlan) => {
+                          const isCurrent = billingQuery.data?.currentTier === plan.key;
+                          const isPaid = plan.key !== 'free';
+                          return (
+                            <div
+                              key={plan.key}
+                              className={`flex flex-col rounded-lg border p-4 ${isCurrent ? 'border-primary ring-1 ring-primary/20' : 'border-border'}`}
+                            >
+                              <h3 className="text-sm font-semibold text-foreground">{plan.name}</h3>
+                              <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
+                                ${plan.monthlyPriceUsd}
+                                <span className="ml-1 text-xs font-normal text-muted-foreground">
+                                  {isPaid ? '/month' : 'forever'}
+                                </span>
+                              </p>
+                              <p className="mt-1 min-h-10 text-xs leading-5 text-muted-foreground">{plan.description}</p>
+                              <ul className="my-4 space-y-2 text-xs text-muted-foreground">
+                                {billingLimitLabel(plan).map(feature => (
+                                  <li key={feature} className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
+                                    {feature}
+                                  </li>
+                                ))}
+                                {isPaid && (
+                                  <li className="flex items-center gap-2">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-primary/70" aria-hidden="true" />
+                                    AfuChat {plan.key === 'business' ? 'Platinum' : 'Pro'} premium
+                                  </li>
+                                )}
+                              </ul>
+                              {isCurrent ? (
+                                <Button type="button" variant="outline" disabled className="w-full">
+                                  Current plan
+                                </Button>
+                              ) : !isPaid ? (
+                                <Button type="button" variant="outline" disabled className="w-full">
+                                  Included
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant={plan.key === 'pro' ? 'default' : 'outline'}
+                                  className="w-full"
+                                  disabled={!billingQuery.data?.checkoutConfigured || checkoutMutation.isPending}
+                                  onClick={() => setOfferPlanKey(plan.key as Exclude<BillingPlan['key'], 'free'>)}
+                                >
+                                  {billingQuery.data?.checkoutConfigured ? 'Start 7-day free trial' : 'Checkout unavailable'}
+                                </Button>
                               )}
-                            </ul>
-                            {isCurrent ? (
-                              <Button type="button" variant="outline" disabled className="w-full">
-                                Current plan
-                              </Button>
-                            ) : !isPaid ? (
-                              <Button type="button" variant="outline" disabled className="w-full">
-                                Included
-                              </Button>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant={plan.key === 'pro' ? 'default' : 'outline'}
-                                className="w-full"
-                                disabled={!billingQuery.data?.checkoutConfigured || checkoutMutation.isPending}
-                                onClick={() => setOfferPlanKey(plan.key as Exclude<BillingPlan['key'], 'free'>)}
-                              >
-                                {billingQuery.data?.checkoutConfigured ? 'Start 7-day free trial' : 'Checkout unavailable'}
-                              </Button>
-                            )}
-                          </div>
-                        );
-                      })}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
 
-                {/* Hosting is its own product with its own checkout. */}
+                {/* Hosting only: the same hosting plans, bought on their own. */}
                 <div className="border-t border-border pt-4">
                   <HostingPlanSection />
                 </div>

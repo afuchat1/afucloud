@@ -72,8 +72,8 @@ export function HostingPlanSection() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-medium text-foreground">AfuCloud Hosting</p>
-        <p className="text-xs text-muted-foreground">Included with your cloud plan</p>
+        <p className="text-xs font-medium text-foreground">AfuCloud Hosting only</p>
+        <p className="text-xs text-muted-foreground">Buy hosting on its own</p>
       </div>
 
       {hostingQuery.isLoading && (
