@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAccountAuth, requireAuth } from "../middleware/auth";
+import { hasOrganizationPermission, requireAccountAuth, requireAuth } from "../middleware/auth";
 import { copyObject, deleteObject, generateUploadUrl } from "../lib/storage";
 import { BillingError, getEntitlements } from "../lib/billing";
 import { publicStorageBase, publicStorageObjectUrl } from "../lib/public-storage-url";
@@ -9,6 +9,9 @@ import { publicStorageBase, publicStorageObjectUrl } from "../lib/public-storage
 const storageContainers = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 storageContainers.use("*", requireAuth, requireAccountAuth);
+
+/** Storage changes need the organization's cloud.storage permission; reads stay open. */
+const manageDenied = { error: "Your organization has not given you permission to change object storage." };
 
 function slugify(value: string): string {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
@@ -153,6 +156,7 @@ storageContainers.get("/", requireAuth, async (c) => {
 });
 
 storageContainers.post("/", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const body = await c.req.json().catch(() => ({}));
   const name = String(body.name ?? "").trim();
   if (name.length < 2) return c.json({ error: "Container name is required" }, 400);
@@ -194,6 +198,7 @@ storageContainers.get("/:id", requireAuth, async (c) => {
 });
 
 storageContainers.patch("/:id", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("id"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -212,6 +217,7 @@ storageContainers.patch("/:id", requireAuth, async (c) => {
 });
 
 storageContainers.delete("/:id", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("id"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -239,6 +245,7 @@ storageContainers.get("/:id/objects", requireAuth, async (c) => {
 });
 
 storageContainers.post("/:id/folders", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("id"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -258,6 +265,7 @@ storageContainers.post("/:id/folders", requireAuth, async (c) => {
 });
 
 storageContainers.post("/:id/upload-url", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("id"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -289,6 +297,7 @@ storageContainers.post("/:id/upload-url", requireAuth, async (c) => {
 });
 
 storageContainers.post("/:id/objects/confirm", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("id"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -354,6 +363,7 @@ storageContainers.get("/:containerId/objects/:objectId", requireAuth, async (c) 
 });
 
 storageContainers.patch("/:containerId/objects/:objectId", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("containerId"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -379,6 +389,7 @@ storageContainers.patch("/:containerId/objects/:objectId", requireAuth, async (c
 });
 
 storageContainers.delete("/:containerId/objects/:objectId", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("containerId"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);
@@ -390,6 +401,7 @@ storageContainers.delete("/:containerId/objects/:objectId", requireAuth, async (
 });
 
 storageContainers.patch("/:id/cdn", requireAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.storage")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const container = await db.getStorageContainer(c.req.param("id"), c.get("userId"));
   if (!container) return c.json({ error: "Container not found" }, 404);

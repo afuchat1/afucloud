@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
-import { requireAccountAuth, requireAuth, requireProjectAuth } from "../middleware/auth";
+import { hasOrganizationPermission, requireAccountAuth, requireAuth, requireProjectAuth } from "../middleware/auth";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError } from "../lib/billing";
 import { enforceProjectPauses, projectAccess } from "../lib/project-access";
@@ -10,6 +10,9 @@ import { activeProjects, resumeBlocker } from "@workspace/hosting-core";
 const projects = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
 projects.use("/:id", requireAuth, requireProjectAuth);
+
+/** Image projects are changed only with the organization's cloud.projects permission. */
+const manageDenied = { error: "Your organization has not given you permission to change image projects." };
 
 function slugify(name: string): string {
   return name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "").slice(0, 60)
@@ -51,6 +54,7 @@ projects.get("/", requireAuth, async (c) => {
 
 // POST /v1/projects
 projects.post("/", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const { name, description } = await c.req.json().catch(() => ({}));
   if (!name) return c.json({ error: "name is required" }, 400);
   const db = createDbClient(c.env);
@@ -88,6 +92,7 @@ projects.patch("/:id", requireAuth, requireAccountAuth, async (c) => {
   const db = createDbClient(c.env);
   const existing = await db.getProject(c.req.param("id"), c.get("userId"));
   if (!existing) return c.json({ error: "Project not found" }, 404);
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const { name, description } = await c.req.json().catch(() => ({}));
   const updates: Record<string, unknown> = {};
   if (name != null) updates.name = name;
@@ -98,6 +103,7 @@ projects.patch("/:id", requireAuth, requireAccountAuth, async (c) => {
 
 // DELETE /v1/projects/:id
 projects.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const existing = await db.getProject(c.req.param("id"), c.get("userId"));
   if (!existing) return c.json({ error: "Project not found" }, 404);
@@ -108,6 +114,7 @@ projects.delete("/:id", requireAuth, requireAccountAuth, async (c) => {
 
 // POST /v1/projects/:id/pause
 projects.post("/:id/pause", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const existing = await db.getProject(c.req.param("id"), c.get("userId"));
   if (!existing) return c.json({ error: "Project not found" }, 404);
@@ -123,6 +130,7 @@ projects.post("/:id/pause", requireAuth, requireAccountAuth, async (c) => {
 // Unpausing is a swap: the plan keeps its number of active projects, so the
 // person has to pause one before another can serve again.
 projects.post("/:id/resume", requireAuth, requireAccountAuth, async (c) => {
+  if (!hasOrganizationPermission(c, "cloud.projects")) return c.json(manageDenied, 403);
   const db = createDbClient(c.env);
   const existing = await db.getProject(c.req.param("id"), c.get("userId"));
   if (!existing) return c.json({ error: "Project not found" }, 404);
