@@ -22,7 +22,8 @@ import {
   saveCartRegistrant, withoutCartDomains,
   type CartRegistrant, type RegistrantField,
 } from '@/lib/domain-cart';
-import { formatRegistrantPhone } from '@/lib/phone';
+import { formatRegistrantPhone, withCountryCallingCode } from '@/lib/phone';
+import { CountrySelect } from '@/components/country-select';
 import { DomainReservedPanel } from '@/components/domain-reserved-panel';
 import { Link } from '@/lib/navigation';
 import { formatDate } from '@/lib/utils';
@@ -281,6 +282,8 @@ export default function DomainsPage() {
   // The purchase files the signed-in account's details, so the dialog shows them
   // and only asks for whatever the profile is still missing.
   const registrantMissing = missingRegistrantFields(registrant);
+  // The country is chosen from a list whenever it, or the phone it prefixes, is asked for.
+  const showsCountry = formFields.some(field => field.key === 'countryCode');
   // A value appears in the summary only while the form is not asking for it.
   const missingKeys = new Set([
     ...registrantMissing.map(field => field.key),
@@ -296,6 +299,16 @@ export default function DomainsPage() {
       if (key === 'phone') return { ...current, phone: formatRegistrantPhone(value, current.countryCode) };
       return { ...current, [key]: value };
     });
+  };
+
+  /** Picking a country sets the calling code in front of the phone number. */
+  const chooseCountry = (countryCode: string) => {
+    if (countryCode) rememberCountryCode(countryCode);
+    setRegistrant(current => ({
+      ...current,
+      countryCode,
+      phone: withCountryCallingCode(current.phone, countryCode),
+    }));
   };
 
   /** Keeps the profile in step with the registrant form. Never blocks checkout. */
@@ -631,21 +644,34 @@ export default function DomainsPage() {
                       filled in.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      {formFields.map(field => (
-                        <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
-                          <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
-                          <Input
-                            id={`cart-${field.key}`}
-                            type={field.type ?? 'text'}
-                            value={registrant[field.key]}
-                            onChange={event => setContact(field.key, event.target.value)}
-                            placeholder={field.placeholder}
-                            maxLength={120}
+                      {(showsCountry || formFields.some(field => field.key === 'phone')) && (
+                        <div>
+                          <Label htmlFor="cart-country">Country</Label>
+                          <CountrySelect
+                            id="cart-country"
+                            value={registrant.countryCode}
+                            onChange={chooseCountry}
                             className="mt-1"
-                            required
                           />
                         </div>
-                      ))}
+                      )}
+                      {formFields
+                        .filter(field => field.key !== 'countryCode')
+                        .map(field => (
+                          <div key={field.key} className={field.key === 'street' ? 'sm:col-span-2' : undefined}>
+                            <Label htmlFor={`cart-${field.key}`}>{field.label}</Label>
+                            <Input
+                              id={`cart-${field.key}`}
+                              type={field.type ?? 'text'}
+                              value={registrant[field.key]}
+                              onChange={event => setContact(field.key, event.target.value)}
+                              placeholder={field.placeholder}
+                              maxLength={120}
+                              className="mt-1"
+                              required
+                            />
+                          </div>
+                        ))}
                     </div>
                   </div>
                 )}

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const { formatRegistrantPhone } = await import("../src/lib/phone.ts");
+const { formatRegistrantPhone, withCountryCallingCode, countryName, COUNTRY_OPTIONS } = await import(
+  "../src/lib/phone.ts"
+);
 
 test("a number typed with its calling code gains the dot the registrar wants", () => {
   assert.equal(formatRegistrantPhone("+256700000000", "UG"), "+256.700000000");
@@ -29,4 +31,25 @@ test("an unfinished number keeps the characters typed so far", () => {
 
 test("a known country is not needed to keep the digits", () => {
   assert.equal(formatRegistrantPhone("+256700000000", ""), "+256.700000000");
+});
+
+test("choosing another country moves the number to its calling code", () => {
+  assert.equal(withCountryCallingCode("+256.700000000", "KE"), "+254.700000000");
+  assert.equal(withCountryCallingCode("+44.2071234567", "UG"), "+256.2071234567");
+});
+
+test("choosing a country with no number yet just writes its calling code", () => {
+  assert.equal(withCountryCallingCode("", "KE"), "+254");
+  assert.equal(withCountryCallingCode("+", "KE"), "+254");
+});
+
+test("an unknown country leaves the number alone", () => {
+  assert.equal(withCountryCallingCode("+256.700000000", ""), "+256.700000000");
+});
+
+test("the country list carries names and calling codes", () => {
+  assert.equal(countryName("UG"), "Uganda");
+  const uganda = COUNTRY_OPTIONS.find(country => country.code === "UG");
+  assert.deepEqual(uganda, { code: "UG", name: "Uganda", callingCode: "256" });
+  assert.ok(COUNTRY_OPTIONS.length > 200);
 });

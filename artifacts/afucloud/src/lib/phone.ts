@@ -257,8 +257,7 @@ const CALLING_CODES: Record<string, string> = {
  * favour of the country's calling code, and a dot typed by hand wins over the
  * country's own code.
  */
-export function formatRegistrantPhone(value: string, countryCode = ''): string {
-  const digits = value.replace(/\D/g, '');
+export function formatRegistrantPhone(value: string, countryCode = ''): string {  const digits = value.replace(/\D/g, '');
   if (!digits) return value.trim().startsWith('+') ? '+' : '';
 
   const mapped = CALLING_CODES[countryCode.trim().toUpperCase()] ?? '';
@@ -279,3 +278,39 @@ export function formatRegistrantPhone(value: string, countryCode = ''): string {
   const national = digits.slice(callingCodeLength);
   return national ? `+${callingCode}.${national}` : `+${callingCode}`;
 }
+
+/** Moves an existing number to another country's calling code. */
+export function withCountryCallingCode(value: string, countryCode: string): string {
+  const callingCode = CALLING_CODES[countryCode.trim().toUpperCase()] ?? '';
+  const dot = value.indexOf('.');
+  if (!callingCode) return value;
+  if (dot < 0) {
+    // Nothing typed yet: the field starts with the new calling code ready.
+    return value.replace(/\D/g, '') ? formatRegistrantPhone(value, countryCode) : `+${callingCode}`;
+  }
+  const national = value.slice(dot + 1).replace(/\D/g, '');
+  return national ? `+${callingCode}.${national}` : `+${callingCode}`;
+}
+
+let regionNames: Intl.DisplayNames | null = null;
+
+/** The country's everyday name, falling back to its two-letter code. */
+export function countryName(countryCode: string): string {
+  if (!regionNames) {
+    try {
+      regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+    } catch {
+      regionNames = null;
+    }
+  }
+  try {
+    return regionNames?.of(countryCode) ?? countryCode;
+  } catch {
+    return countryCode;
+  }
+}
+
+/** Every country the registrar can file, by name, with its calling code. */
+export const COUNTRY_OPTIONS = Object.keys(CALLING_CODES)
+  .map(code => ({ code, name: countryName(code), callingCode: CALLING_CODES[code] }))
+  .sort((left, right) => left.name.localeCompare(right.name));

@@ -63,20 +63,27 @@ export function DomainCartProvider({ children }: { children: ReactNode }) {
       {children}
       {/* One floating cart button for the whole app, so the cart is always visible. */}
       <DomainCartButton count={items.length} total={total} onOpen={() => setOpen(true)} />
-      <DomainCartDrawer
-        open={open}
-        onOpenChange={setOpen}
-        items={items}
-        total={total}
-        years={years}
-        onYearsChange={setYears}
-        onRemove={domainName => setItems(current => current.filter(item => item.domainName !== domainName))}
-        onEmpty={() => {
-          setItems([]);
-          setOpen(false);
-        }}
-        onCheckout={continueToCheckout}
-      />
+      {/*
+        The panel is mounted only while it is open. Left mounted, its modal layer
+        kept the page blocked and pulled focus back after it closed, so the
+        checkout form it opens could not be typed into.
+      */}
+      {open && (
+        <DomainCartDrawer
+          open
+          onOpenChange={setOpen}
+          items={items}
+          total={total}
+          years={years}
+          onYearsChange={setYears}
+          onRemove={domainName => setItems(current => current.filter(item => item.domainName !== domainName))}
+          onEmpty={() => {
+            setItems([]);
+            setOpen(false);
+          }}
+          onCheckout={continueToCheckout}
+        />
+      )}
     </DomainCartContext.Provider>
   );
 }
