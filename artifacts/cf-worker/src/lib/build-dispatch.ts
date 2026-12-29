@@ -88,11 +88,17 @@ export async function dispatchSiteBuild(
     resolved.getGitToken(input.installation.installation_id),
     resolved.getProviderToken(input.project.organization_id),
   ]);
+  // A preview build of a Worker site deploys to its own Worker: the production
+  // Worker keeps the site's address and any custom domain pointed at it, so a
+  // pull request can never replace what visitors see.
+  const previewWorker = input.project.runtime === "worker" && input.deployment.environment === "preview";
   const body = {
     deploymentId: input.deployment.id,
     organizationId: input.deployment.organization_id,
     accountId: input.project.provider_account_id,
-    projectName: input.project.provider_project_name,
+    projectName: previewWorker
+      ? `${input.project.provider_project_name}-preview`
+      : input.project.provider_project_name,
     repositoryFullName: input.project.repository_full_name,
     commitSha: input.deployment.commit_sha,
     branch: input.deployment.branch,

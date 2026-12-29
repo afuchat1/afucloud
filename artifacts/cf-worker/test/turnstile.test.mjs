@@ -91,6 +91,23 @@ test("Siteverify accepts a matching action and production hostname", async () =>
   });
 });
 
+test("Siteverify accepts tokens minted for a hosted AfuCloud site", async () => {
+  const productionEnv = {
+    NODE_ENV: "production",
+    TURNSTILE_SECRET_KEY: "test-secret",
+    PUBLIC_SITE_URL: "https://cloud.afuchat.com",
+  };
+  for (const hostname of ["preview-afucloud-2.afuchat.com", "afuchat.com"]) {
+    await withMockFetch(async () => new Response(JSON.stringify({
+      success: true,
+      action: "afu_login",
+      hostname,
+    }), { status: 200 }), async () => {
+      assert.equal(await verifyTurnstileToken(productionEnv, "single-use-token", "afu_login"), "verified");
+    });
+  }
+});
+
 test("Siteverify rejects wrong actions and production hostnames", async () => {
   await withMockFetch(async () => new Response(JSON.stringify({
     success: true,

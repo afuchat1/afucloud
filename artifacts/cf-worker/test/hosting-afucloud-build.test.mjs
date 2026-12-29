@@ -142,6 +142,25 @@ test("dispatchSiteBuild posts the build job with tokens in the body and header",
   }
 });
 
+test("a preview build of a Worker site deploys to its own Worker", async () => {
+  const stub = stubFetch(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  try {
+    const input = dispatchInput();
+    input.project.runtime = "worker";
+    input.deployment.environment = "preview";
+    await dispatchSiteBuild(baseEnv(), {}, input, deps);
+    const preview = JSON.parse(String(stub.calls[0].init.body));
+    assert.equal(preview.projectName, "afu-demo-site-ab12cd34-preview");
+
+    input.deployment.environment = "production";
+    await dispatchSiteBuild(baseEnv(), {}, input, deps);
+    const production = JSON.parse(String(stub.calls[1].init.body));
+    assert.equal(production.projectName, "afu-demo-site-ab12cd34");
+  } finally {
+    stub.restore();
+  }
+});
+
 test("dispatchSiteBuild surfaces the runner's HTTP status on rejection", async () => {
   const stub = stubFetch(async () => new Response("forbidden", { status: 403 }));
   try {

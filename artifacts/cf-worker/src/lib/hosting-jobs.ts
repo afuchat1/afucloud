@@ -562,8 +562,14 @@ export async function finalizeRunnerDeployment(
 
   const platformUrl = platformSiteUrlFor(env, project);
   const accessToken = getCloudflarePlatformAccessToken(env);
+  // Only the production deployment is served on the site's own address: a
+  // preview build runs on its own Worker, so it never takes over the site or a
+  // custom domain pointed at it.
+  const isProduction = deployment.environment === "production";
   try {
-    if (project.runtime === "worker") {
+    if (!isProduction) {
+      // A preview deployment has no site address to attach.
+    } else if (project.runtime === "worker") {
       // A site switched from static still has its address attached to the old
       // Pages project, and Cloudflare refuses a hostname that is already taken.
       await releasePlatformHostnameFromPages(
@@ -598,7 +604,7 @@ export async function finalizeRunnerDeployment(
     {
       deploymentUrl: deployment.deployment_url ?? null,
       platformUrl,
-      isProduction: deployment.environment === "production",
+      isProduction,
       readyAt: deploymentReadyAt({}, deployment),
     },
     options.retryDelaysMs ?? FINALIZE_RETRY_DELAYS_MS,
@@ -608,10 +614,14 @@ export async function finalizeRunnerDeployment(
   if (verdict === "waiting") return;
 
   const now = new Date().toISOString();
-  const failure = verdict === "unavailable" ? previewUnavailableMessage(platformUrl) : null;
+  // A preview keeps the address its own Worker answers on; production is served
+  // on the site's AfuCloud address.
+  const readyUrl = isProduction ? platformUrl : (deployment.deployment_url ?? platformUrl);
+  const failure = verdict === "unavailable" ? previewUnavailableMessage(readyUrl) : null;
   await db.updateHostingDeployment(deployment.id, organizationId, {
     status: failure ? "failed" : "ready",
-    deployment_url: failure ? deployment.deployment_url : platformUrl,
+    deployment_url: failure ? deployment.deployment_url : readyUrl,
+    ...(isProduction ? {} : { preview_url: failure ? null : readyUrl }),
     error_code: failure ? "preview_unavailable" : null,
     error_message: failure,
     completed_at: now,
