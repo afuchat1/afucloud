@@ -8,8 +8,12 @@
  * project back to the deployment that was live before the pause, so nothing has
  * to be rebuilt to serve again.
  *
- * Worker-runtime sites have no such placeholder, so their hostnames are detached
- * on pause and the platform hostname is attached again on resume.
+ * Worker-runtime sites have no Pages project to publish a placeholder into, so
+ * the site's own Worker is replaced by the same paused page: its hostnames and
+ * DNS records stay attached, every address answers with the page, and resuming
+ * deploys the version Cloudflare kept from before the pause. A pause therefore
+ * never removes a DNS record — a paused site is a site that answers, not one
+ * that fails.
  *
  * The page says why the site stopped: a site a person paused keeps the owner
  * copy, and a site AfuCloud paused for billing says the hosting fees that keep
@@ -30,7 +34,13 @@ import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
 import { createDirectUploadPagesDeployment, rollbackPagesDeployment } from "./cloudflare-pages";
-import { attachWorkerDomain, detachWorkerHostedSiteDomains, ensureWorkerPlatformHostname } from "./cloudflare-workers";
+import {
+  attachWorkerDomain,
+  deployWorkerVersion,
+  ensureWorkerPlatformHostname,
+  listWorkerDeployments,
+  uploadPausedWorkerPage,
+} from "./cloudflare-workers";
 import { hostingCnameDomain } from "./hosting-dns";
 import { enqueueEmailForUser } from "./email-outbox";
 import type { PagesFile } from "./pages-upload-form";
@@ -291,12 +301,13 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
   const token = getCloudflarePlatformAccessToken(env);
   try {
     if (project.runtime === "worker") {
-      await detachWorkerHostedSiteDomains(
+      // The site's own Worker serves the paused page, so its hostnames and DNS
+      // records stay attached: the site answers as paused instead of vanishing.
+      await uploadPausedWorkerPage(
         token,
-        env,
         providerAccountId(env, project),
         project.provider_project_name,
-        project.platform_hostname,
+        pausedSiteHtml(project.pause_reason),
       );
     } else {
       await createDirectUploadPagesDeployment(
@@ -359,6 +370,32 @@ async function restoreWorkerCustomDomains(env: Env, db: Db, project: any, token:
 }
 
 /**
+ * Deploys the version the site served before the pause again. A paused site does
+ * not publish, so the paused page is the newest deployment and the one before it
+ * is the site itself; Cloudflare kept both versions, so nothing is rebuilt.
+ */
+async function restoreWorkerSiteVersion(env: Env, project: any, token: string): Promise<void> {
+  const deployments = await listWorkerDeployments(
+    token,
+    providerAccountId(env, project),
+    project.provider_project_name,
+  );
+  const versionId = deployments
+    .slice(1)
+    .map(deployment => deployment.versions?.find(version => version.version_id)?.version_id)
+    .find(Boolean);
+  if (!versionId) {
+    throw new Error("the paused page is the only version of this site");
+  }
+  await deployWorkerVersion(
+    token,
+    providerAccountId(env, project),
+    project.provider_project_name,
+    versionId,
+  );
+}
+
+/**
  * Puts the site that was live before the pause back in front of every address.
  * The paused page is the newest deployment, so the previous ready production
  * deployment is the one to roll back to.
@@ -368,6 +405,9 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
   const token = getCloudflarePlatformAccessToken(env);
   try {
     if (project.runtime === "worker") {
+      // The paused page is what the site's Worker serves now, so the version from
+      // before the pause is deployed again before the addresses are checked.
+      await restoreWorkerSiteVersion(env, project, token);
       await ensureWorkerPlatformHostname(
         token,
         env,
@@ -375,9 +415,10 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         project.provider_project_name,
         project.platform_hostname,
       );
-      // The pause detached every hostname, so the customer's own domains have to
-      // be attached again too: restoring only the platform address leaves them
-      // pointing at nothing and the site unreachable on the address people use.
+      // A site paused before the paused page was served this way had every
+      // hostname detached, so the customer's own domains have to be attached
+      // again too: restoring only the platform address leaves them pointing at
+      // nothing and the site unreachable on the address people use.
       await restoreWorkerCustomDomains(env, db, project, token);
     } else {
       const deployments = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);

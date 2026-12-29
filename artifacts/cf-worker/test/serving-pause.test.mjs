@@ -96,6 +96,121 @@ test("resuming a site that was never taken down changes nothing", async () => {
   assert.deepEqual(db.writes, [], "a site that kept serving needs no rollback");
 });
 
+test("a paused Worker site keeps its DNS and answers with the paused page", async () => {
+  // Pausing must never remove a hostname or DNS record: every address of the
+  // site has to answer with the paused page instead of failing.
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  let uploaded = null;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    requests.push(`${method} ${url}`);
+    if (method === "PUT" && url.includes("/workers/scripts/")) {
+      uploaded = { url, body: init.body };
+    }
+    return new Response(JSON.stringify({ success: true, result: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  const db = fakeDb();
+  try {
+    await pauseHostedSite(
+      { CLOUDFLARE_API_TOKEN: "token", CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de" },
+      db,
+      site({
+        runtime: "worker",
+        pause_reason: "plan_limit",
+        provider_account_id: "42e79186125e8ff83e51f15816e074de",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(requests.filter(request => request.startsWith("DELETE")).length, 0, "no hostname is detached");
+  assert.equal(
+    requests.filter(request => !request.includes("/workers/scripts/")).length,
+    0,
+    "no DNS record or Worker domain is touched",
+  );
+  assert.ok(uploaded, "the site's own Worker serves the paused page");
+  assert.match(uploaded.url, /\/workers\/scripts\/afu-site-1$/);
+  const module = await uploaded.body.get("worker.js").text();
+  assert.match(module, /This site is paused/);
+  assert.match(module, /hosting fees that keep it online are not paid/);
+  assert.deepEqual(
+    db.writes.map(write => Object.keys(write.data)),
+    [["serving_paused_at"]],
+    "the site is recorded as paused",
+  );
+});
+
+test("resuming a Worker site deploys the version from before the pause", async () => {
+  // The paused page replaced the site's code, so a resume has to deploy the
+  // version Cloudflare kept instead of waiting for a rebuild.
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  const bodies = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    requests.push(`${method} ${url}`);
+    if (method === "POST" && url.includes("/deployments")) bodies.push(JSON.parse(init.body));
+    const reply = result =>
+      new Response(JSON.stringify({ success: true, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    if (url.includes("/deployments") && method === "GET") {
+      return reply({
+        deployments: [
+          { id: "deployment-paused", versions: [{ version_id: "11111111-1111-1111-1111-111111111111", percentage: 100 }] },
+          { id: "deployment-site", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] },
+        ],
+      });
+    }
+    if (url.includes("/zones?")) return reply([{ id: "zone-1", name: "afuchat.com" }]);
+    if (url.includes("/workers/domains") && method === "GET") return reply([]);
+    if (url.includes("/workers/domains") && method === "PUT") {
+      const body = JSON.parse(init.body);
+      return reply({ id: `domain-${body.hostname}`, hostname: body.hostname });
+    }
+    return reply({});
+  };
+
+  const db = {
+    updateHostingProject: async () => ({}),
+    getHostingDomains: async () => [],
+    updateHostingDomain: async () => ({}),
+  };
+  try {
+    await resumeHostedSite(
+      {
+        CLOUDFLARE_API_TOKEN: "token",
+        CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de",
+        AFU_HOSTING_CNAME_DOMAIN: "afuchat.com",
+      },
+      db,
+      site({
+        runtime: "worker",
+        serving_paused_at: "2026-12-28T10:05:00.000Z",
+        provider_account_id: "42e79186125e8ff83e51f15816e074de",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(
+    bodies,
+    [{ strategy: "percentage", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] }],
+    "the site's own version is deployed again, not the paused page",
+  );
+});
+
 test("resuming a Worker site attaches the customer's domains again", async () => {
   // A pause detaches every hostname of a Worker site, so a resume that only puts
   // the platform address back leaves the site unreachable on its own domain.
@@ -110,6 +225,14 @@ test("resuming a Worker site attaches the customer's domains again", async () =>
         status: 200,
         headers: { "content-type": "application/json" },
       });
+    if (url.includes("/deployments") && method === "GET") {
+      return reply({
+        deployments: [
+          { id: "deployment-paused", versions: [{ version_id: "11111111-1111-1111-1111-111111111111", percentage: 100 }] },
+          { id: "deployment-site", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] },
+        ],
+      });
+    }
     if (url.includes("/zones?")) return reply([{ id: "zone-1", name: "afuchat.com" }]);
     if (url.includes("/workers/domains") && method === "GET") return reply([]);
     if (url.includes("/workers/domains") && method === "PUT") {

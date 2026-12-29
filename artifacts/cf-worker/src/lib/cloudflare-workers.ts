@@ -145,6 +145,118 @@ export async function detachWorkerHostedSiteDomains(
   await removeApexWwwRedirect(accessToken, platformHost).catch(() => {});
 }
 
+/** A deployment of a Worker script, as Cloudflare records each upload. */
+export interface WorkerDeployment {
+  id?: string;
+  created_on?: string;
+  versions?: Array<{ version_id?: string; percentage?: number }>;
+}
+
+/**
+ * The paused page as a Worker module: every request to every hostname of the
+ * site answers with the page, whatever path was asked for.
+ */
+export function pausedPageWorkerSource(html: string): string {
+  return `const PAGE = ${JSON.stringify(html)};
+
+export default {
+  fetch() {
+    return new Response(PAGE, {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  },
+};
+`;
+}
+
+/**
+ * Replaces the code of a Worker site with the paused page. Its hostnames and
+ * DNS records stay exactly as they are, so every address of the site answers
+ * with the paused page instead of failing, and Cloudflare keeps the version that
+ * was live so a resume can deploy it again.
+ */
+export async function uploadPausedWorkerPage(
+  accessToken: string,
+  accountId: string,
+  workerName: string,
+  html: string,
+): Promise<void> {
+  const name = assertWorkerName(workerName);
+  const form = new FormData();
+  form.append(
+    "metadata",
+    new Blob(
+      [JSON.stringify({
+        main_module: "worker.js",
+        compatibility_date: "2024-11-01",
+        // Keep whatever static assets the live version uploaded; the paused page
+        // needs none of them, and Cloudflare rejects an upload that drops them.
+        keep_assets: true,
+      })],
+      { type: "application/json" },
+    ),
+  );
+  form.append(
+    "worker.js",
+    new Blob([pausedPageWorkerSource(html)], { type: "application/javascript+module" }),
+    "worker.js",
+  );
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${assertAccountId(accountId)}/workers/scripts/${name}`,
+    {
+      method: "PUT",
+      headers: { authorization: `Bearer ${accessToken}` },
+      body: form,
+    },
+  );
+  const envelope = await response.json().catch(() => ({})) as {
+    success?: boolean;
+    errors?: Array<{ message?: string }>;
+  };
+  if (!response.ok || envelope.success !== true) {
+    throw new CloudflareRequestError(
+      envelope.errors?.find(error => error.message)?.message || "Cloudflare rejected the paused page",
+      response.status || 502,
+    );
+  }
+}
+
+/** The deployments of a Worker script, newest first. */
+export async function listWorkerDeployments(
+  accessToken: string,
+  accountId: string,
+  workerName: string,
+  perPage = 10,
+): Promise<WorkerDeployment[]> {
+  const result = await cloudflareApi<{ deployments?: WorkerDeployment[] }>(
+    accessToken,
+    `accounts/${assertAccountId(accountId)}/workers/scripts/${assertWorkerName(workerName)}/deployments?per_page=${perPage}`,
+  );
+  return result.result?.deployments ?? [];
+}
+
+/** Puts a version of the Worker back in front of every request. */
+export async function deployWorkerVersion(
+  accessToken: string,
+  accountId: string,
+  workerName: string,
+  versionId: string,
+): Promise<void> {
+  if (!/^[a-f0-9-]{36}$/i.test(versionId)) throw new Error("Invalid Worker version identifier");
+  await cloudflareApi<unknown>(
+    accessToken,
+    `accounts/${assertAccountId(accountId)}/workers/scripts/${assertWorkerName(workerName)}/deployments`,
+    {
+      method: "POST",
+      body: JSON.stringify({ strategy: "percentage", versions: [{ version_id: versionId, percentage: 100 }] }),
+    },
+  );
+}
+
 /** Removes a hostname from a Worker by name, ignoring one that is not attached. */
 export async function detachWorkerHostname(
   accessToken: string,
