@@ -80,6 +80,8 @@ export const hostingProjectsTable = afucloudSchema.table("hosting_projects", {
   pauseReason: text("pause_reason"),
   /** Set when the paused site's addresses were replaced by the paused page. */
   servingPausedAt: timestamp("serving_paused_at", { withTimezone: true }),
+  /** The Worker version that was live before the pause, deployed again on resume. */
+  pausedWorkerVersionId: text("paused_worker_version_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 }, (table) => ({

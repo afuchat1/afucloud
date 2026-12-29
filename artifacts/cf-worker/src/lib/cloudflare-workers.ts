@@ -193,9 +193,10 @@ export async function uploadPausedWorkerPage(
       [JSON.stringify({
         main_module: "worker.js",
         compatibility_date: "2024-11-01",
-        // Keep whatever static assets the live version uploaded; the paused page
-        // needs none of them, and Cloudflare rejects an upload that drops them.
-        keep_assets: true,
+        // The live version's static assets are deliberately not kept: Cloudflare
+        // answers a request that matches an asset without running the Worker, so
+        // keeping them would keep serving the site's own pages.
+        keep_assets: false,
       })],
       { type: "application/json" },
     ),
@@ -237,6 +238,19 @@ export async function listWorkerDeployments(
     `accounts/${assertAccountId(accountId)}/workers/scripts/${assertWorkerName(workerName)}/deployments?per_page=${perPage}`,
   );
   return result.result?.deployments ?? [];
+}
+
+/**
+ * The version the Worker serves right now, so a pause can put exactly that one
+ * back on resume whatever else is uploaded in the meantime.
+ */
+export async function currentWorkerVersionId(
+  accessToken: string,
+  accountId: string,
+  workerName: string,
+): Promise<string | null> {
+  const deployments = await listWorkerDeployments(accessToken, accountId, workerName, 1);
+  return deployments[0]?.versions?.find(version => version.version_id)?.version_id ?? null;
 }
 
 /** Puts a version of the Worker back in front of every request. */

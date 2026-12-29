@@ -31,6 +31,7 @@ function fakeDb() {
       { environment: "preview", status: "ready", provider_deployment_id: "preview-1" },
       { environment: "production", status: "ready", provider_deployment_id: "production-1" },
     ],
+    getHostingDomains: async () => [{ id: "dom-1", hostname: "site.example.com" }],
   };
 }
 
@@ -109,7 +110,10 @@ test("a paused Worker site keeps its DNS and answers with the paused page", asyn
     if (method === "PUT" && url.includes("/workers/scripts/")) {
       uploaded = { url, body: init.body };
     }
-    return new Response(JSON.stringify({ success: true, result: {} }), {
+    const result = method === "GET" && url.includes("/deployments")
+      ? { deployments: [{ id: "deployment-site", versions: [{ version_id: "44444444-4444-4444-4444-444444444444", percentage: 100 }] }] }
+      : {};
+    return new Response(JSON.stringify({ success: true, result }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
@@ -123,6 +127,7 @@ test("a paused Worker site keeps its DNS and answers with the paused page", asyn
       site({
         runtime: "worker",
         pause_reason: "plan_limit",
+        platform_hostname: "preview-afu-site-1.afuchat.com",
         provider_account_id: "42e79186125e8ff83e51f15816e074de",
       }),
     );
@@ -132,20 +137,25 @@ test("a paused Worker site keeps its DNS and answers with the paused page", asyn
 
   assert.equal(requests.filter(request => request.startsWith("DELETE")).length, 0, "no hostname is detached");
   assert.equal(
-    requests.filter(request => !request.includes("/workers/scripts/")).length,
+    requests.filter(request => request.includes("/dns_records") || request.includes("/workers/domains")).length,
     0,
     "no DNS record or Worker domain is touched",
+  );
+  assert.deepEqual(
+    db.writes.map(write => write.data),
+    [
+      {
+        serving_paused_at: db.writes[0].data.serving_paused_at,
+        paused_worker_version_id: "44444444-4444-4444-4444-444444444444",
+      },
+    ],
+    "the version that was live is recorded, so a resume deploys it back",
   );
   assert.ok(uploaded, "the site's own Worker serves the paused page");
   assert.match(uploaded.url, /\/workers\/scripts\/afu-site-1$/);
   const module = await uploaded.body.get("worker.js").text();
   assert.match(module, /This site is paused/);
   assert.match(module, /hosting fees that keep it online are not paid/);
-  assert.deepEqual(
-    db.writes.map(write => Object.keys(write.data)),
-    [["serving_paused_at"]],
-    "the site is recorded as paused",
-  );
 });
 
 test("resuming a Worker site deploys the version from before the pause", async () => {
@@ -167,8 +177,9 @@ test("resuming a Worker site deploys the version from before the pause", async (
     if (url.includes("/deployments") && method === "GET") {
       return reply({
         deployments: [
-          { id: "deployment-paused", versions: [{ version_id: "11111111-1111-1111-1111-111111111111", percentage: 100 }] },
-          { id: "deployment-site", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] },
+          { id: "deployment-paused-2", versions: [{ version_id: "11111111-1111-1111-1111-111111111111", percentage: 100 }] },
+          { id: "deployment-paused-1", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] },
+          { id: "deployment-site", versions: [{ version_id: "99999999-9999-9999-9999-999999999999", percentage: 100 }] },
         ],
       });
     }
@@ -197,6 +208,7 @@ test("resuming a Worker site deploys the version from before the pause", async (
       site({
         runtime: "worker",
         serving_paused_at: "2026-12-28T10:05:00.000Z",
+        paused_worker_version_id: "33333333-3333-3333-3333-333333333333",
         provider_account_id: "42e79186125e8ff83e51f15816e074de",
       }),
     );
@@ -206,8 +218,8 @@ test("resuming a Worker site deploys the version from before the pause", async (
 
   assert.deepEqual(
     bodies,
-    [{ strategy: "percentage", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] }],
-    "the site's own version is deployed again, not the paused page",
+    [{ strategy: "percentage", versions: [{ version_id: "33333333-3333-3333-3333-333333333333", percentage: 100 }] }],
+    "the recorded version is deployed again, not one of the paused pages",
   );
 });
 
