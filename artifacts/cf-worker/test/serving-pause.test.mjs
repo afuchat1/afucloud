@@ -96,6 +96,68 @@ test("resuming a site that was never taken down changes nothing", async () => {
   assert.deepEqual(db.writes, [], "a site that kept serving needs no rollback");
 });
 
+test("resuming a Worker site attaches the customer's domains again", async () => {
+  // A pause detaches every hostname of a Worker site, so a resume that only puts
+  // the platform address back leaves the site unreachable on its own domain.
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    requests.push(`${method} ${url}`);
+    const reply = result =>
+      new Response(JSON.stringify({ success: true, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    if (url.includes("/zones?")) return reply([{ id: "zone-1", name: "afuchat.com" }]);
+    if (url.includes("/workers/domains") && method === "GET") return reply([]);
+    if (url.includes("/workers/domains") && method === "PUT") {
+      const body = JSON.parse(init.body);
+      return reply({ id: `domain-${body.hostname}`, hostname: body.hostname });
+    }
+    return reply({});
+  };
+
+  const domainWrites = [];
+  const db = {
+    updateHostingProject: async () => ({}),
+    getHostingDomains: async () => [
+      { id: "dom-1", hostname: "cloud.example.com", provider_domain_id: "detached-by-pause" },
+    ],
+    updateHostingDomain: async (id, organizationId, data) => {
+      domainWrites.push({ id, ...data });
+      return { id, ...data };
+    },
+  };
+  const env = {
+    CLOUDFLARE_API_TOKEN: "token",
+    CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de",
+    AFU_HOSTING_CNAME_DOMAIN: "afuchat.com",
+  };
+  try {
+    await resumeHostedSite(
+      env,
+      db,
+      site({
+        runtime: "worker",
+        serving_paused_at: "2026-12-28T10:05:00.000Z",
+        provider_account_id: "42e79186125e8ff83e51f15816e074de",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const attached = requests.filter(r => r.startsWith("PUT") && r.includes("/workers/domains"));
+  assert.equal(attached.length, 2, "the platform address and the customer domain are both attached");
+  assert.deepEqual(
+    domainWrites.map(write => [write.id, write.verification_status]),
+    [["dom-1", "verified"]],
+    "the customer domain is recorded as serving again",
+  );
+});
+
 test("the CDN marker is written beside the project's images", () => {
   // The API worker writes the marker and the CDN worker reads it, so both have
   // to agree on the key even though they never share code.

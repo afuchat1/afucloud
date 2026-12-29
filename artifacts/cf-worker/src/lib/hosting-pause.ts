@@ -30,7 +30,8 @@ import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
 import { createDirectUploadPagesDeployment, rollbackPagesDeployment } from "./cloudflare-pages";
-import { detachWorkerHostedSiteDomains, ensureWorkerPlatformHostname } from "./cloudflare-workers";
+import { attachWorkerDomain, detachWorkerHostedSiteDomains, ensureWorkerPlatformHostname } from "./cloudflare-workers";
+import { hostingCnameDomain } from "./hosting-dns";
 import { enqueueEmailForUser } from "./email-outbox";
 import type { PagesFile } from "./pages-upload-form";
 
@@ -320,6 +321,44 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
 }
 
 /**
+ * Attaches the site's own domains to its Worker again, so the addresses the
+ * customer uses answer once the site is resumed. A hostname AfuCloud cannot
+ * attach back is recorded as pending instead of staying marked as serving, which
+ * is what it was before the pause took it away.
+ */
+async function restoreWorkerCustomDomains(env: Env, db: Db, project: any, token: string): Promise<void> {
+  const domains = await db.getHostingDomains(project.id, project.organization_id).catch(() => [] as any[]);
+  for (const domain of domains ?? []) {
+    const hostname = typeof domain?.hostname === "string" ? domain.hostname : "";
+    if (!hostname) continue;
+    try {
+      const attached = await attachWorkerDomain(token, providerAccountId(env, project), {
+        hostname,
+        service: project.provider_project_name,
+        zoneName: hostingCnameDomain(env),
+      });
+      await db.updateHostingDomain(domain.id, project.organization_id, {
+        verification_status: "verified",
+        ssl_status: "active",
+        provider_domain_id: attached.id ?? domain.provider_domain_id,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("[AfuCloud Hosting] resumed site domain could not be attached", {
+        projectId: project.id,
+        hostname,
+        error,
+      });
+      await db.updateHostingDomain(domain.id, project.organization_id, {
+        verification_status: "pending",
+        ssl_status: "pending",
+        updated_at: new Date().toISOString(),
+      }).catch(() => {});
+    }
+  }
+}
+
+/**
  * Puts the site that was live before the pause back in front of every address.
  * The paused page is the newest deployment, so the previous ready production
  * deployment is the one to roll back to.
@@ -336,6 +375,10 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         project.provider_project_name,
         project.platform_hostname,
       );
+      // The pause detached every hostname, so the customer's own domains have to
+      // be attached again too: restoring only the platform address leaves them
+      // pointing at nothing and the site unreachable on the address people use.
+      await restoreWorkerCustomDomains(env, db, project, token);
     } else {
       const deployments = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);
       const previous = (deployments ?? []).find((deployment: any) =>
