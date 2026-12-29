@@ -3,6 +3,17 @@ import type { Env } from "../types";
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const DEVELOPMENT_SITE_KEY = "1x00000000000000000000AA";
 const DEVELOPMENT_SECRET_KEY = "1x0000000000000000000000000000000AA";
+const PLATFORM_HOSTNAME_ROOT = "afuchat.com";
+const PLATFORM_HOSTNAME_SUFFIX = ".afuchat.com";
+
+// Hosted AfuCloud sites answer on their own <site>.afuchat.com hostname, and the
+// widget's domain list authorizes the whole afuchat.com zone, so a token minted
+// on one of those hostnames is as legitimate as one from the dashboard hostname.
+function isAllowedTurnstileHostname(hostname: unknown, expectedHostname: string): boolean {
+  if (typeof hostname !== "string") return false;
+  const value = hostname.toLowerCase();
+  return value === expectedHostname || value === PLATFORM_HOSTNAME_ROOT || value.endsWith(PLATFORM_HOSTNAME_SUFFIX);
+}
 
 export type TurnstileVerification = "verified" | "invalid" | "unavailable";
 
@@ -61,7 +72,7 @@ export async function verifyTurnstileToken(
       try {
         expectedHostname = new URL(env.PUBLIC_SITE_URL ?? "https://cloud.afuchat.com").hostname.toLowerCase();
       } catch {}
-      if (typeof result.hostname !== "string" || result.hostname.toLowerCase() !== expectedHostname) {
+      if (!isAllowedTurnstileHostname(result.hostname, expectedHostname)) {
         return "invalid";
       }
     }
