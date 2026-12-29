@@ -8,8 +8,12 @@
  * project back to the deployment that was live before the pause, so nothing has
  * to be rebuilt to serve again.
  *
- * Worker-runtime sites have no such placeholder, so their hostnames are detached
- * on pause and the platform hostname is attached again on resume.
+ * Worker-runtime sites have no Pages project to publish a placeholder into, so
+ * the site's own Worker is replaced by the same paused page: its hostnames and
+ * DNS records stay attached, every address answers with the page, and resuming
+ * deploys the version Cloudflare kept from before the pause. A pause therefore
+ * never removes a DNS record — a paused site is a site that answers, not one
+ * that fails.
  *
  * The page says why the site stopped: a site a person paused keeps the owner
  * copy, and a site AfuCloud paused for billing says the hosting fees that keep
@@ -30,7 +34,15 @@ import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
 import { createDirectUploadPagesDeployment, rollbackPagesDeployment } from "./cloudflare-pages";
-import { detachWorkerHostedSiteDomains, ensureWorkerPlatformHostname } from "./cloudflare-workers";
+import {
+  attachWorkerDomain,
+  currentWorkerVersionId,
+  deployWorkerVersion,
+  ensureWorkerPlatformHostname,
+  listWorkerDeployments,
+  uploadPausedWorkerPage,
+} from "./cloudflare-workers";
+import { hostingCnameDomain } from "./hosting-dns";
 import { enqueueEmailForUser } from "./email-outbox";
 import type { PagesFile } from "./pages-upload-form";
 
@@ -288,14 +300,23 @@ function providerAccountId(env: Env, project: any): string {
 export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<void> {
   if (!project?.provider_project_name || !project.paused_at || project.serving_paused_at) return;
   const token = getCloudflarePlatformAccessToken(env);
+  let pausedVersionId: string | null = null;
   try {
     if (project.runtime === "worker") {
-      await detachWorkerHostedSiteDomains(
+      // The version serving now is the one a resume has to bring back, so it is
+      // read before the paused page replaces it.
+      pausedVersionId = await currentWorkerVersionId(
         token,
-        env,
         providerAccountId(env, project),
         project.provider_project_name,
-        project.platform_hostname,
+      ).catch(() => null);
+      // The site's own Worker serves the paused page, so its hostnames and DNS
+      // records stay attached: the site answers as paused instead of vanishing.
+      await uploadPausedWorkerPage(
+        token,
+        providerAccountId(env, project),
+        project.provider_project_name,
+        pausedSiteHtml(project.pause_reason),
       );
     } else {
       await createDirectUploadPagesDeployment(
@@ -307,6 +328,7 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
     }
     await db.updateHostingProject(project.id, project.organization_id, {
       serving_paused_at: new Date().toISOString(),
+      ...(pausedVersionId ? { paused_worker_version_id: pausedVersionId } : {}),
     });
   } catch (error) {
     console.error("[AfuCloud Hosting] paused site is still serving", {
@@ -320,6 +342,68 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
 }
 
 /**
+ * Attaches the site's own domains to its Worker again, so the addresses the
+ * customer uses answer once the site is resumed. A hostname AfuCloud cannot
+ * attach back is recorded as pending instead of staying marked as serving, which
+ * is what it was before the pause took it away.
+ */
+async function restoreWorkerCustomDomains(env: Env, db: Db, project: any, token: string): Promise<void> {
+  const domains = await db.getHostingDomains(project.id, project.organization_id).catch(() => [] as any[]);
+  for (const domain of domains ?? []) {
+    const hostname = typeof domain?.hostname === "string" ? domain.hostname : "";
+    if (!hostname) continue;
+    try {
+      const attached = await attachWorkerDomain(token, providerAccountId(env, project), {
+        hostname,
+        service: project.provider_project_name,
+        zoneName: hostingCnameDomain(env),
+      });
+      await db.updateHostingDomain(domain.id, project.organization_id, {
+        verification_status: "verified",
+        ssl_status: "active",
+        provider_domain_id: attached.id ?? domain.provider_domain_id,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("[AfuCloud Hosting] resumed site domain could not be attached", {
+        projectId: project.id,
+        hostname,
+        error,
+      });
+      await db.updateHostingDomain(domain.id, project.organization_id, {
+        verification_status: "pending",
+        ssl_status: "pending",
+        updated_at: new Date().toISOString(),
+      }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Deploys the version the site served before the pause again. A paused site does
+ * not publish, so the paused page is the newest deployment and the one before it
+ * is the site itself; Cloudflare kept both versions, so nothing is rebuilt.
+ */
+async function restoreWorkerSiteVersion(env: Env, project: any, token: string): Promise<void> {
+  const accountId = providerAccountId(env, project);
+  let versionId = typeof project.paused_worker_version_id === "string" ? project.paused_worker_version_id : "";
+  if (!versionId) {
+    // A site paused before the version was recorded has only its deployment
+    // order to go on: the paused page is the newest deployment, the site the one
+    // before it.
+    const deployments = await listWorkerDeployments(token, accountId, project.provider_project_name);
+    versionId = deployments
+      .slice(1)
+      .map(deployment => deployment.versions?.find(version => version.version_id)?.version_id)
+      .find(Boolean) ?? "";
+  }
+  if (!versionId) {
+    throw new Error("the paused page is the only version of this site");
+  }
+  await deployWorkerVersion(token, accountId, project.provider_project_name, versionId);
+}
+
+/**
  * Puts the site that was live before the pause back in front of every address.
  * The paused page is the newest deployment, so the previous ready production
  * deployment is the one to roll back to.
@@ -329,6 +413,9 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
   const token = getCloudflarePlatformAccessToken(env);
   try {
     if (project.runtime === "worker") {
+      // The paused page is what the site's Worker serves now, so the version from
+      // before the pause is deployed again before the addresses are checked.
+      await restoreWorkerSiteVersion(env, project, token);
       await ensureWorkerPlatformHostname(
         token,
         env,
@@ -336,6 +423,13 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         project.provider_project_name,
         project.platform_hostname,
       );
+      // Only a site paused before the paused page replaced its Worker lost its
+      // hostnames: that pause detached them, so they have to be attached again or
+      // the site stays unreachable on the address people use. A site paused since
+      // kept every hostname and DNS record, so there is nothing to attach back.
+      if (!project.paused_worker_version_id) {
+        await restoreWorkerCustomDomains(env, db, project, token);
+      }
     } else {
       const deployments = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);
       const previous = (deployments ?? []).find((deployment: any) =>
@@ -352,7 +446,10 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         );
       }
     }
-    await db.updateHostingProject(project.id, project.organization_id, { serving_paused_at: null });
+    await db.updateHostingProject(project.id, project.organization_id, {
+      serving_paused_at: null,
+      paused_worker_version_id: null,
+    });
   } catch (error) {
     console.error("[AfuCloud Hosting] resumed site did not restore", {
       projectId: project.id,
