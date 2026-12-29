@@ -11,9 +11,10 @@ workers_dev = true
 previews = { }
 preview_urls = true
 
-routes = [
-  { pattern = "cloud.afuchat.com/*", zone_name = "afuchat.com" }
-]
+# cloud.afuchat.com is an AfuCloud-managed custom domain on this product's
+# hosting site (project "afucloud"), so the dashboard is published by the
+# AfuCloud hosting pipeline rather than by a route on this Worker. Keeping a
+# route here would take the hostname back from that site.
 
 [assets]
 directory = ".open-next/assets"
