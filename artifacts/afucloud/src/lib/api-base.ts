@@ -42,10 +42,10 @@ function publicUrlForCdnPath(url: string): string | null {
   if (!pathname || (hostname && !PUBLIC_CDN_SOURCE_HOSTS.has(hostname))) return null;
 
   const normalizedPath = pathname.replace(/^\/(?:api\/)?(?:afucloud\/)?(?=cloud\/)/, '/');
-  const match = normalizedPath.match(/^\/cloud\/(images|object|storage)\/(.+)$/);
+  const match = normalizedPath.match(/^\/cloud\/(images|media|object|storage)\/(.+)$/);
   if (!match) return null;
 
-  const route = match[1] === 'images' ? 'images' : 'object';
+  const route = match[1] === 'images' || match[1] === 'media' ? match[1] : 'object';
   let publicKey = match[2].split('/').map((segment) => {
     try {
       return decodeURIComponent(segment);

@@ -60,6 +60,35 @@ test("image previews remain on the image CDN path, not the API gateway", () => {
   assert.equal(objectKeyFromPath("/cloud/images/user-id/project-id/image-id.png"), "user-id/project-id/image-id.png");
 });
 
+test("video, audio and file uploads use their own /cloud/media namespace", async () => {
+  const { getPublicUrl: workerPublicUrl } = await import("../../artifacts/cf-worker/src/lib/storage.ts");
+
+  assert.equal(
+    workerPublicUrl("user-id/project-id/track.mp3", "audio"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/track.mp3",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/clip.mp4", "video"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/clip.mp4",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/report.pdf", "file"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/report.pdf",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/photo.jpg", "image"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.jpg",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/photo.jpg"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.jpg",
+  );
+
+  // Media keys live beside image keys in the bucket, so both paths read the same object.
+  assert.equal(objectKeyFromPath("/cloud/media/user-id/project-id/track.mp3"), "user-id/project-id/track.mp3");
+  assert.equal(objectKeyFromPath("/cloud/media/../private.txt"), null);
+});
+
 test("the CDN worker reads objects from the R2 container prefix", async () => {
   let requestedKey = "";
   const objectBody = new TextEncoder().encode("bucket object");

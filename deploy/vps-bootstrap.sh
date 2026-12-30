@@ -61,8 +61,9 @@ log "Building the runner image"
 cat > "$ROOT/runner/Dockerfile" <<'DOCKERFILE'
 FROM node:22-bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends git ca-certificates ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+# ffmpeg/ffprobe re-encode uploaded video and audio for the media pipeline.
 # pnpm: most AfuCloud repositories are pnpm workspaces, and the build runs the
 # project's own install command inside this image.
 RUN npm install --global pnpm@10.11.1

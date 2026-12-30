@@ -19,6 +19,11 @@ const DECODABLE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/
  * at display size and typically halves the bytes of a camera or phone JPEG. */
 const JPEG_QUALITY = 72;
 
+/** The tighter pass, used only when the first two are not smaller than the
+ * upload — a file a phone already compressed hard, which would otherwise be
+ * stored untouched. Still visually indistinguishable at display size. */
+const TIGHT_JPEG_QUALITY = 60;
+
 /** A Worker has 128 MB of memory, so the largest file the pass will decode is
  * bounded by both bytes and pixels. Anything above these is stored untouched
  * instead of risking the isolate on one upload. */
@@ -86,11 +91,22 @@ export async function compressImage(
     if (!width || !height || width * height > MAX_INPUT_PIXELS) return null;
 
     const lossy = type === "image/jpeg" || type === "image/jpg";
-    const bytes = lossy ? image.get_bytes_jpeg(JPEG_QUALITY) : image.get_bytes_webp();
-    if (!bytes || bytes.byteLength === 0 || bytes.byteLength >= input.byteLength) return null;
-    return lossy
-      ? { bytes, width, height, format: "jpg", mimeType: "image/jpeg" }
-      : { bytes, width, height, format: "webp", mimeType: "image/webp" };
+    // A photo gets the smallest of three lossy encodes, all at the same pixels:
+    // WebP usually beats JPEG at equal visual quality, and a JPEG that a phone
+    // already tightened still gives up bytes at the tighter quality. A PNG or
+    // BMP goes to lossless WebP, which keeps every pixel and any transparency.
+    const candidates = lossy
+      ? [
+          { bytes: image.get_bytes_webp(), format: "webp" as const, mimeType: "image/webp" as const },
+          { bytes: image.get_bytes_jpeg(JPEG_QUALITY), format: "jpg" as const, mimeType: "image/jpeg" as const },
+          { bytes: image.get_bytes_jpeg(TIGHT_JPEG_QUALITY), format: "jpg" as const, mimeType: "image/jpeg" as const },
+        ]
+      : [{ bytes: image.get_bytes_webp(), format: "webp" as const, mimeType: "image/webp" as const }];
+    const best = candidates
+      .filter(candidate => candidate.bytes && candidate.bytes.byteLength > 0)
+      .sort((a, b) => a.bytes.byteLength - b.bytes.byteLength)[0];
+    if (!best || best.bytes.byteLength >= input.byteLength) return null;
+    return { bytes: best.bytes, width, height, format: best.format, mimeType: best.mimeType };
   } catch {
     // A file that claims to be an image but cannot be decoded is stored as-is.
     return null;

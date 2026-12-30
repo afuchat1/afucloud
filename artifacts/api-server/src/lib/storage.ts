@@ -12,6 +12,9 @@ const ACCESS_KEY_ID = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID ?? "";
 const SECRET_ACCESS_KEY = process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY ?? "";
 const BUCKET_NAME = process.env.R2_BUCKET_NAME ?? "afucloud-images";
 const PUBLIC_IMAGE_BASE_URL = "https://cdn.afuchat.com/cloud/images";
+/** Video, audio and other files are served from their own namespace so an
+ * audio or document link never looks like — or lands on — an image URL. */
+const PUBLIC_MEDIA_BASE_URL = "https://cdn.afuchat.com/cloud/media";
 const DEV_STORAGE_ROOT = path.resolve(
   process.env.AFU_DEV_STORAGE_DIR ?? path.join(process.cwd(), ".dev-storage"),
 );
@@ -46,9 +49,10 @@ export async function readDevObject(key: string): Promise<Buffer | null> {
  * Canonical public URL for a stored object. Always the CDN URL — API responses
  * must never expose the /v1/storage serving endpoint as an object's URL.
  */
-export function getPublicUrl(key: string): string {
+export function getPublicUrl(key: string, mediaKind?: string | null): string {
   const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  return `${PUBLIC_IMAGE_BASE_URL}/${encodedKey}`;
+  const base = mediaKind && mediaKind !== "image" ? PUBLIC_MEDIA_BASE_URL : PUBLIC_IMAGE_BASE_URL;
+  return `${base}/${encodedKey}`;
 }
 
 export function getDownloadUrl(key: string, filename: string): string {

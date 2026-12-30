@@ -4,6 +4,7 @@ import { createDbClient } from "../lib/db";
 import { requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject, putObject } from "../lib/storage";
 import { compressImage } from "@workspace/hosting-core/compress";
+import { dispatchTranscode } from "../lib/transcode-dispatch";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError, getOrganizationEntitlements } from "../lib/billing";
 import { formatStorageSize } from "../lib/ecosystem-plans";
@@ -19,8 +20,8 @@ function toApiImage(img: any, env: Env) {
     projectId: img.project_id,
     name: img.name,
     originalName: img.original_name,
-    url: getPublicUrl(img.storage_key),
-    publicUrl: getPublicUrl(img.storage_key),
+    url: getPublicUrl(img.storage_key, img.media_kind),
+    publicUrl: getPublicUrl(img.storage_key, img.media_kind),
     format: img.format,
     mimeType: img.mime_type ?? null,
     mediaKind: img.media_kind ?? "image",
@@ -281,6 +282,26 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   if (!img) return c.json({ error: "Image not found" }, 404);
   await db.logActivity({ user_id: c.get("userId"), project_id: projectId, action: "upload", resource: "image", resource_id: imageId });
   c.executionCtx.waitUntil(dispatchWebhook(projectId, "image.uploaded", toApiImage(img, c.env), c.env));
+  // A video or a recording is too heavy for the Worker, so it is handed to the
+  // transcoder on AfuCloud's server; the callback records the smaller copy.
+  const transcode = dispatchTranscode(c.env, {
+    imageId: img.id,
+    projectId,
+    organizationId: c.get("organizationId")!,
+    storageKey: img.storage_key,
+    mimeType: img.mime_type,
+    mediaKind: img.media_kind,
+    size: img.size,
+  }).catch((error) => {
+    // Transcoding never blocks or fails an upload: the file stays as sent.
+    console.error("[AfuCloud Images] transcode dispatch failed", error instanceof Error ? error.message : "unknown error");
+    return false;
+  });
+  try {
+    c.executionCtx.waitUntil(transcode);
+  } catch {
+    // Outside a Worker request (tests) there is no context to attach to.
+  }
   return c.json(toApiImage(img, c.env), 201);
 });
 

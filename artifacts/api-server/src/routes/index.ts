@@ -14,6 +14,7 @@ import storageContainersRouter from "./storage-containers";
 import cloudflareRouter from "./cloudflare";
 import billingRouter from "./billing";
 import aiRouter from "./ai";
+import internalRouter from "./internal";
 
 const router: IRouter = Router();
 
@@ -32,5 +33,6 @@ router.use(storageContainersRouter);
 router.use(cloudflareRouter);
 router.use(billingRouter);
 router.use(aiRouter);
+router.use(internalRouter);
 
 export default router;

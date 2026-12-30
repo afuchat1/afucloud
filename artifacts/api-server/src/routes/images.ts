@@ -4,6 +4,7 @@ import { db, imagesTable, projectsTable } from "@workspace/db";
 import { requireAuth, requireOrganization, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject, readObject, putObject } from "../lib/storage";
 import { compressImage } from "@workspace/hosting-core/compress";
+import { dispatchTranscode } from "../lib/transcode-dispatch";
 import { BillingError } from "../lib/billing";
 import { checkUploadQuota, type UploadQuotaCheck } from "../lib/storage-quota";
 import { mediaKindFor } from "@workspace/hosting-core";
@@ -13,6 +14,25 @@ const router: IRouter = Router();
 
 router.use("/v1/projects/:projectId/images", requireAuth, requireProjectAuth, requireOrganization);
 
+/**
+ * Sends a confirmed video or recording to the transcoder. It runs after the
+ * response is produced, so an unreachable runner never delays or fails an
+ * upload — the file simply stays as it was sent.
+ */
+function queueTranscode(img: typeof imagesTable.$inferSelect, organizationId: string) {
+  dispatchTranscode({
+    imageId: img.id,
+    projectId: img.projectId,
+    organizationId,
+    storageKey: img.storageKey,
+    mimeType: img.mimeType,
+    mediaKind: img.mediaKind,
+    size: img.size,
+  }).catch((error) => {
+    console.error("[AfuCloud Images] transcode dispatch failed", error instanceof Error ? error.message : "unknown error");
+  });
+}
+
 function toApiImage(img: typeof imagesTable.$inferSelect) {
   const downloadName = `afuchat-${(img.originalName || img.name || "image").split(/[\\/]/).pop()!.replace(/["\\\r\n]/g, "_")}`;
   return {
@@ -20,8 +40,8 @@ function toApiImage(img: typeof imagesTable.$inferSelect) {
     projectId: img.projectId,
     name: img.name,
     originalName: img.originalName,
-    url: getPublicUrl(img.storageKey),
-    publicUrl: getPublicUrl(img.storageKey),
+    url: getPublicUrl(img.storageKey, img.mediaKind),
+    publicUrl: getPublicUrl(img.storageKey, img.mediaKind),
     downloadUrl: getDownloadUrl(img.storageKey, downloadName),
     format: img.format,
     mimeType: img.mimeType,
@@ -386,6 +406,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     if (album != null) updates.album = album;
     Object.assign(updates, await compressionPatch(key, mimeType, mediaKind, size));
     const [updated] = await db.update(imagesTable).set(updates).where(eq(imagesTable.id, imageId)).returning();
+    queueTranscode(updated, req.organizationId!);
     res.status(200).json(toApiImage(updated));
     return;
   }
@@ -411,6 +432,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     tags: Array.isArray(tags) ? tags : [],
     ...updates,
   }).returning();
+  queueTranscode(img, req.organizationId!);
   res.status(201).json(toApiImage(img));
 });
 

@@ -33,7 +33,7 @@ import {
   Upload, HardDrive, Star, Search,
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
   CloudUpload, X, CheckCircle2, AlertCircle, RotateCcw,
-  RefreshCw, Check, Tag, FolderOpen, Layers,
+  RefreshCw, Check, Copy, Tag, FolderOpen, Layers,
   Loader2, PauseCircle, Play,
 } from 'lucide-react';
 import { projectPauseLabel } from '@/lib/pause';
@@ -167,6 +167,7 @@ export default function ProjectDetailPage() {
   const [selectedImage, setSelectedImage] = useState<Image | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [uploadQueue, setUploadQueue] = useState<UploadItem[]>([]);
+  const [idCopied, setIdCopied] = useState(false);
 
   // ── Bulk select state ─────────────────────────────────────────────────────
   const [bulkMode, setBulkMode] = useState(false);
@@ -698,6 +699,21 @@ export default function ProjectDetailPage() {
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            title={`Project ID: ${projectId}`}
+            onClick={() => {
+              navigator.clipboard.writeText(projectId);
+              setIdCopied(true);
+              toast({ title: 'Project ID copied', description: 'Use it with your API key to call the API.' });
+              setTimeout(() => setIdCopied(false), 2000);
+            }}
+          >
+            {idCopied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+            {idCopied ? 'Copied' : 'Copy project ID'}
+          </Button>
           <Link href={`/projects/detail/analytics?id=${projectId}`}>
             <Button variant="outline" size="sm" className="gap-2"><BarChart3 className="h-4 w-4" />Analytics</Button>
           </Link>
