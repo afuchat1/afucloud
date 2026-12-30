@@ -132,6 +132,9 @@ export default function HostingPage() {
   const [rootDirectory, setRootDirectory] = useState('.');
   const [settingsRoot, setSettingsRoot] = useState('.');
   const [framework, setFramework] = useState('auto');
+  // Where the site runs: the AfuCloud edge for static and server-rendered sites,
+  // or AfuCloud's own server for a Node.js or Python application.
+  const [hostingTarget, setHostingTarget] = useState<'edge' | 'vps-node' | 'vps-python'>('edge');
   const [installCommand, setInstallCommand] = useState('');
   const [buildCommand, setBuildCommand] = useState('');
   const [outputDirectory, setOutputDirectory] = useState('');
@@ -244,7 +247,8 @@ export default function HostingPage() {
           productionBranch: branch,
           rootDirectory,
           framework: framework || 'auto',
-          runtime: 'static',
+          runtime: hostingTarget === 'vps-python' ? 'python' : hostingTarget === 'vps-node' ? 'node' : 'static',
+          ...(hostingTarget === 'edge' ? {} : { provider: 'vps' }),
           ...(installCommand.trim() ? { installCommand: installCommand.trim() } : {}),
           ...(buildCommand.trim() ? { buildCommand: buildCommand.trim() } : {}),
           ...(outputDirectory.trim() ? { outputDirectory: outputDirectory.trim() } : {}),
@@ -259,6 +263,7 @@ export default function HostingPage() {
       setRootDirectory('.');
       setSettingsRoot('.');
       setFramework('auto');
+      setHostingTarget('edge');
       setInstallCommand('');
       setBuildCommand('');
       setOutputDirectory('');
@@ -631,6 +636,28 @@ export default function HostingPage() {
               {branchesQuery.error && (
                 <p className="text-xs text-destructive">{(branchesQuery.error as Error).message}</p>
               )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="site-target">Where it runs</Label>
+              <select
+                id="site-target"
+                value={hostingTarget}
+                onChange={(event) =>
+                  setHostingTarget(event.target.value as 'edge' | 'vps-node' | 'vps-python')
+                }
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                data-testid="select-site-target"
+              >
+                <option value="edge">AfuCloud edge — static and server-rendered sites</option>
+                <option value="vps-node">AfuCloud server — Node.js application</option>
+                <option value="vps-python">AfuCloud server — Python application</option>
+              </select>
+              <p className="text-xs text-muted-foreground">
+                {hostingTarget === 'edge'
+                  ? 'Static sites and server-rendered apps are served from AfuCloud’s edge.'
+                  : 'Your app runs in its own container on AfuCloud’s server with the site’s environment variables. A Dockerfile in the repository is used as-is and decides the port; otherwise the app starts from its own start script or Procfile.'}
+              </p>
             </div>
 
             <div className="space-y-2">
