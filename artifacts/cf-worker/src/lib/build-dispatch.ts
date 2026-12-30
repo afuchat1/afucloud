@@ -141,6 +141,16 @@ export async function dispatchSiteBuild(
     throw unreachable;
   }
   if (!response.ok) {
+    // A rejected credential is the build service's own configuration, not a
+    // hosting permission the customer could approve, so it is reported as
+    // infrastructure to retry instead of sending them to reconnect Cloudflare.
+    if (response.status === 401 || response.status === 403) {
+      const unauthorized = new Error(
+        "AfuCloud's build service rejected the build request because its credentials are out of date. AfuCloud will retry this deployment once they are renewed.",
+      );
+      (unauthorized as { retryable?: boolean }).retryable = true;
+      throw unauthorized;
+    }
     const rejected = new Error(`The AfuCloud build runner rejected the build request`);
     (rejected as { status?: number }).status = response.status;
     throw rejected;
