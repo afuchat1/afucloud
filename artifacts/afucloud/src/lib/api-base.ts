@@ -37,6 +37,20 @@ function encodePathSegments(path: string): string {
   }).join('/');
 }
 
+/** Image formats keep the image namespace. Every other file — video, audio,
+ * documents — belongs to the media namespace, so an audio or document link
+ * never looks like an image URL. */
+const IMAGE_EXTENSIONS = new Set([
+  'avif', 'bmp', 'gif', 'heic', 'heif', 'ico', 'jpeg', 'jpg', 'png', 'svg', 'tif', 'tiff', 'webp',
+]);
+
+function namespaceForKey(key: string): 'images' | 'media' {
+  const base = key.split('/').pop() ?? '';
+  const dot = base.lastIndexOf('.');
+  const extension = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+  return IMAGE_EXTENSIONS.has(extension) ? 'images' : 'media';
+}
+
 function publicUrlForCdnPath(url: string): string | null {
   const { pathname, hostname } = parseUrlPath(url);
   if (!pathname || (hostname && !PUBLIC_CDN_SOURCE_HOSTS.has(hostname))) return null;
@@ -45,7 +59,6 @@ function publicUrlForCdnPath(url: string): string | null {
   const match = normalizedPath.match(/^\/cloud\/(images|media|object|storage)\/(.+)$/);
   if (!match) return null;
 
-  const route = match[1] === 'images' || match[1] === 'media' ? match[1] : 'object';
   let publicKey = match[2].split('/').map((segment) => {
     try {
       return decodeURIComponent(segment);
@@ -53,6 +66,10 @@ function publicUrlForCdnPath(url: string): string | null {
       return segment;
     }
   }).join('/');
+  // An object path is object storage; a media-library path is decided by what
+  // the file is, so an audio key that arrived as /cloud/images/... is served
+  // from the media namespace instead.
+  const route = match[1] === 'object' || match[1] === 'storage' ? 'object' : namespaceForKey(publicKey);
   if (route === 'object' && publicKey.startsWith('containers/')) {
     publicKey = publicKey.slice('containers/'.length);
   }
@@ -73,7 +90,7 @@ function publicUrlForStorageEndpoint(url: string): string | null {
     // Keep the original path if a legacy URL contains malformed escaping.
   }
   const isContainerObject = key.startsWith('containers/');
-  const route = isContainerObject ? 'object' : 'images';
+  const route = isContainerObject ? 'object' : namespaceForKey(key);
   const publicKey = isContainerObject ? key.slice('containers/'.length) : key;
   return `${PUBLIC_CDN_BASE_URL}/${route}/${encodePathSegments(publicKey)}`;
 }

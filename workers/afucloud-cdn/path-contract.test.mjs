@@ -89,6 +89,44 @@ test("video, audio and file uploads use their own /cloud/media namespace", async
   assert.equal(objectKeyFromPath("/cloud/media/../private.txt"), null);
 });
 
+test("audio files resolve to the media namespace, never the image one", () => {
+  const audioKey = "user-id/project-id/track.mp3";
+  const expected = "https://cdn.afuchat.com/cloud/media/user-id/project-id/track.mp3";
+  const encoded = encodeURIComponent(audioKey);
+
+  // A storage key or storage-endpoint path for audio resolves to /cloud/media.
+  assert.equal(getStorageFileUrl(audioKey), expected);
+  assert.equal(resolveImageUrl(`/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`/api/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`/afucloud/v1/storage/${encoded}`), expected);
+  // An audio URL that arrived under the image namespace is corrected, so one
+  // file always has one public URL structure.
+  assert.equal(resolveImageUrl("https://cdn.afuchat.com/cloud/images/user-id/project-id/track.mp3"), expected);
+  assert.equal(resolveImageUrl("/api/cloud/images/user-id/project-id/track.mp3"), expected);
+  assert.equal(resolveStorageObjectUrl("https://api.afuchat.com/cloud/images/user-id/project-id/track.mp3"), expected);
+
+  // Video and documents take the same namespace; images keep theirs.
+  assert.equal(
+    getStorageFileUrl("user-id/project-id/clip.mp4"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/clip.mp4",
+  );
+  assert.equal(
+    getStorageFileUrl("user-id/project-id/report.pdf"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/report.pdf",
+  );
+  assert.equal(
+    getStorageFileUrl("user-id/project-id/photo.webp"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.webp",
+  );
+  assert.equal(
+    resolveImageUrl("https://cdn.afuchat.com/cloud/media/user-id/project-id/photo.webp"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.webp",
+  );
+
+  // Both namespaces read the same bucket object, so the corrected URL still serves.
+  assert.equal(objectKeyFromPath("/cloud/media/user-id/project-id/track.mp3"), audioKey);
+});
+
 test("the CDN worker reads objects from the R2 container prefix", async () => {
   let requestedKey = "";
   const objectBody = new TextEncoder().encode("bucket object");
