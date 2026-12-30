@@ -4,6 +4,7 @@ import { createDbClient } from "../lib/db";
 import { requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject, putObject } from "../lib/storage";
 import { compressImage } from "@workspace/hosting-core/compress";
+import { planIncludesTranscode } from "@workspace/hosting-core/transcode";
 import { dispatchTranscode } from "../lib/transcode-dispatch";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError, getOrganizationEntitlements } from "../lib/billing";
@@ -284,6 +285,8 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   c.executionCtx.waitUntil(dispatchWebhook(projectId, "image.uploaded", toApiImage(img, c.env), c.env));
   // A video or a recording is too heavy for the Worker, so it is handed to the
   // transcoder on AfuCloud's server; the callback records the smaller copy.
+  // That server is what a paid plan buys: on Free the file stays as uploaded.
+  if (!planIncludesTranscode(entitlements.tierKey)) return c.json(toApiImage(img, c.env), 201);
   const transcode = dispatchTranscode(c.env, {
     imageId: img.id,
     projectId,

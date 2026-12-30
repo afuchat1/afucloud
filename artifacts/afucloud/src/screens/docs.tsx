@@ -318,6 +318,7 @@ curl -X POST ${BASE}/v1/projects \\
                       <li><strong className="text-foreground">Images</strong> — re-encoded by AfuCloud, keeping the width and height you uploaded.</li>
                       <li><strong className="text-foreground">Video</strong> — queued for H.264 MP4 at the same resolution, then swapped in once the smaller copy is stored.</li>
                       <li><strong className="text-foreground">Audio</strong> — queued for AAC in an M4A container.</li>
+                      <li><strong className="text-foreground">Compression by plan</strong> — image compression runs on every plan; video, audio and oversized-image compression is included from the Standard plan up.</li>
                       <li><strong className="text-foreground">Documents and archives</strong> — stored exactly as sent; re-encoding them would not shrink them.</li>
                       <li>A re-encode that is not smaller is discarded, and anything over 512 MB stays as uploaded.</li>
                     </ul>
