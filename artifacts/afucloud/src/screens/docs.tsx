@@ -280,7 +280,7 @@ export default function DocsPage({ sectionId = null }: { sectionId?: DocsSection
               <div className="space-y-4 rounded-lg border border-card-border bg-card p-4 sm:p-6">
                 <h2 className="text-base font-semibold">Quick Start</h2>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  Get your first file uploaded to AfuCloud in under 5 minutes.
+                  Get your first media file — an image, a video, a recording or a document — uploaded to AfuCloud in under 5 minutes.
                 </p>
                 <ol className="space-y-4 text-sm text-muted-foreground">
                   <li className="flex gap-3"><span className="shrink-0 h-5 w-5 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center">1</span><span>Create an AfuCloud project from the dashboard.</span></li>
@@ -289,7 +289,8 @@ export default function DocsPage({ sectionId = null }: { sectionId?: DocsSection
                 </ol>
               </div>
               <CodeBlock language="bash" code={`# Use a project API key created in the dashboard
-curl -X GET ${BASE}/v1/projects/{projectId}/images \\
+# One library holds images, video, audio and files
+curl -X GET ${BASE}/v1/projects/{projectId}/images?kind=video \\
   -H "Authorization: Bearer afu_prod_..."
 
 # Account access tokens can manage all projects and account resources
@@ -310,6 +311,27 @@ curl -X POST ${BASE}/v1/projects \\
                   Request a temporary upload URL, send the file to that URL, then confirm the upload. AfuCloud returns the delivery URL and records what the file is, so one library holds images, video, audio and every other format.
                 </p>
                 <p className="text-sm text-muted-foreground">Any format: images (PNG · JPEG · WebP · GIF · AVIF · SVG · HEIC), video (MP4 · WebM · MOV), audio (MP3 · WAV · M4A) and any other file.</p>
+                <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                  <div className="rounded-lg border border-card-border bg-background/40 p-4">
+                    <p className="text-xs font-semibold text-foreground">What happens after you confirm</p>
+                    <ul className="mt-2 space-y-1.5 text-xs leading-5 text-muted-foreground">
+                      <li><strong className="text-foreground">Images</strong> — re-encoded by AfuCloud, keeping the width and height you uploaded.</li>
+                      <li><strong className="text-foreground">Video</strong> — queued for H.264 MP4 at the same resolution, then swapped in once the smaller copy is stored.</li>
+                      <li><strong className="text-foreground">Audio</strong> — queued for AAC in an M4A container.</li>
+                      <li><strong className="text-foreground">Documents and archives</strong> — stored exactly as sent; re-encoding them would not shrink them.</li>
+                      <li>A re-encode that is not smaller is discarded, and anything over 512 MB stays as uploaded.</li>
+                    </ul>
+                  </div>
+                  <div className="rounded-lg border border-card-border bg-background/40 p-4">
+                    <p className="text-xs font-semibold text-foreground">Where the returned URL points</p>
+                    <ul className="mt-2 space-y-1.5 text-xs leading-5 text-muted-foreground">
+                      <li>Images — <code className="rounded bg-muted px-1.5 font-mono text-[11px]">/cloud/images/&lt;key&gt;</code></li>
+                      <li>Video, audio and other files — <code className="rounded bg-muted px-1.5 font-mono text-[11px]">/cloud/media/&lt;key&gt;</code></li>
+                      <li>Your original upload is never overwritten: the library entry switches over only after the new file is stored.</li>
+                      <li>The response carries <code className="rounded bg-muted px-1.5 font-mono text-[11px]">mediaKind</code>, <code className="rounded bg-muted px-1.5 font-mono text-[11px]">size</code>, <code className="rounded bg-muted px-1.5 font-mono text-[11px]">originalSize</code> and <code className="rounded bg-muted px-1.5 font-mono text-[11px]">savedPercent</code>.</li>
+                    </ul>
+                  </div>
+                </div>
               </div>
               <CodeBlock language="typescript" code={`// Step 1: Request a temporary upload URL
 const { uploadUrl, imageId, key } = await fetch(
@@ -372,7 +394,7 @@ console.log(media.url); // https://cdn.afuchat.com/cloud/media/...  (images use 
                   <tbody className="divide-y divide-card-border">
                     {[
                       ['GET', '/afucloud/v1/projects/{id}/images', 'List media (search, tag, album, format, kind, favorite filters)'],
-                      ['GET', '/afucloud/v1/projects/{id}/images/{imageId}', 'Get a single image'],
+                      ['GET', '/afucloud/v1/projects/{id}/images/{imageId}', 'Get one media item'],
                       ['PATCH', '/afucloud/v1/projects/{id}/images/{imageId}', 'Update name, tags, or album'],
                       ['DELETE', '/afucloud/v1/projects/{id}/images/{imageId}', 'Soft delete (moves to trash)'],
                       ['PATCH', '/afucloud/v1/projects/{id}/images/{imageId}/favorite', 'Toggle favorite'],
@@ -395,6 +417,9 @@ console.log(media.url); // https://cdn.afuchat.com/cloud/media/...  (images use 
                   </tbody>
                 </table>
               </div>
+              <p className="text-sm text-muted-foreground">
+                Filter with <code className="rounded bg-muted px-1.5 font-mono text-xs">kind</code> set to <code className="rounded bg-muted px-1.5 font-mono text-xs">image</code>, <code className="rounded bg-muted px-1.5 font-mono text-xs">video</code>, <code className="rounded bg-muted px-1.5 font-mono text-xs">audio</code> or <code className="rounded bg-muted px-1.5 font-mono text-xs">file</code>. Every item reports <code className="rounded bg-muted px-1.5 font-mono text-xs">mediaKind</code>, <code className="rounded bg-muted px-1.5 font-mono text-xs">size</code>, <code className="rounded bg-muted px-1.5 font-mono text-xs">originalSize</code> and <code className="rounded bg-muted px-1.5 font-mono text-xs">savedPercent</code>, whatever its type.
+              </p>
               <CodeBlock language="bash" code={`# List media with search, or only the videos
 GET ${BASE}/v1/projects/{projectId}/images?search=logo&format=png&page=1&limit=50
 GET ${BASE}/v1/projects/{projectId}/images?kind=video
@@ -488,6 +513,7 @@ Authorization: Bearer afu_prod_abc123...`} />
                 <p className="text-sm text-muted-foreground leading-relaxed">
                   Subscribe to project events and receive signed POST requests to your endpoint.
                   Deliveries are retried up to 3 times with exponential backoff on failure.
+                  Media events fire for every kind — an uploaded video or recording sends the same events as an image.
                 </p>
               </div>
               <div className="space-y-2 rounded-lg border border-card-border bg-card p-4 sm:p-5">
@@ -510,7 +536,7 @@ POST ${BASE}/v1/projects/{projectId}/webhooks
 {
   "event": "image.uploaded",
   "projectId": "...",
-  "data": { /* image object */ },
+  "data": { /* media object */ },
   "timestamp": "2026-07-30T..."
 }
 
@@ -531,7 +557,7 @@ const isValid = crypto.timingSafeEqual(
             <div className="space-y-3 rounded-lg border border-card-border bg-card p-4 sm:p-6">
               <h2 className="text-base font-semibold">Analytics</h2>
               <p className="text-sm text-muted-foreground">
-                Review image totals, storage use, and upload activity by project or across your account.
+                Review media totals by kind, storage use, and upload activity by project or across your account.
               </p>
             </div>
           </article>
@@ -645,12 +671,12 @@ curl -X POST "${BASE}/v1/domains/registrations/orders/ORDER_ID/register" \\
                       ['PATCH', '/afucloud/v1/projects/:id', '✓', 'Update project'],
                       ['DELETE', '/afucloud/v1/projects/:id', '✓', 'Delete project'],
                       ['GET', '/afucloud/v1/projects/:id/stats', '✓', 'Project storage stats'],
-                      ['GET', '/afucloud/v1/projects/:id/images', '✓', 'List images'],
+                      ['GET', '/afucloud/v1/projects/:id/images', '✓', 'List media (any kind)'],
                       ['POST', '/afucloud/v1/projects/:id/images/upload-url', '✓', 'Request temporary upload URL'],
                       ['POST', '/afucloud/v1/projects/:id/images/confirm-upload', '✓', 'Confirm upload'],
-                      ['GET', '/afucloud/v1/projects/:id/images/:imgId', '✓', 'Get image'],
-                      ['PATCH', '/afucloud/v1/projects/:id/images/:imgId', '✓', 'Update image'],
-                      ['DELETE', '/afucloud/v1/projects/:id/images/:imgId', '✓', 'Soft delete image'],
+                      ['GET', '/afucloud/v1/projects/:id/images/:imgId', '✓', 'Get one media item'],
+                      ['PATCH', '/afucloud/v1/projects/:id/images/:imgId', '✓', 'Update media item'],
+                      ['DELETE', '/afucloud/v1/projects/:id/images/:imgId', '✓', 'Soft delete media item'],
                       ['PATCH', '/afucloud/v1/projects/:id/images/:imgId/favorite', '✓', 'Toggle favorite'],
                       ['POST', '/afucloud/v1/projects/:id/images/:imgId/restore', '✓', 'Restore from trash'],
                       ['GET', '/afucloud/v1/projects/:id/api-keys', '✓', 'List API keys'],
