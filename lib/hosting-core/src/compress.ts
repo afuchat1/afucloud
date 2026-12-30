@@ -26,7 +26,8 @@ const TIGHT_JPEG_QUALITY = 60;
 
 /** A Worker has 128 MB of memory, so the largest file the pass will decode is
  * bounded by both bytes and pixels. Anything above these is stored untouched
- * instead of risking the isolate on one upload. */
+ * here and handed to the server's transcoder instead — the same limit
+ * `transcode.ts` exports as MAX_WORKER_IMAGE_BYTES. */
 const MAX_INPUT_BYTES = 12 * 1024 * 1024;
 const MAX_INPUT_PIXELS = 30_000_000;
 

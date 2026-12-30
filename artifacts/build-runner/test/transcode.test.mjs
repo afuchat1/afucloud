@@ -23,6 +23,16 @@ test("a recording is encoded to AAC without touching the picture", () => {
   assert.equal(args[args.length - 1], "out.m4a");
 });
 
+test("an oversized image becomes WebP at its uploaded dimensions", () => {
+  const args = ffmpegArgs({ inputPath: "in.png", outputPath: "out.webp", mediaKind: "image" });
+  assert.deepEqual(args.slice(0, 3), ["-y", "-i", "in.png"]);
+  assert.equal(args[args.indexOf("-c:v") + 1], "libwebp");
+  // No scale or crop filter: the picture keeps every pixel it arrived with.
+  assert.ok(!args.includes("-vf"));
+  assert.ok(!args.includes("-s"));
+  assert.equal(args[args.length - 1], "out.webp");
+});
+
 test("a job without its signed URLs is refused", () => {
   for (const field of ["transcodeId", "projectId", "sourceUrl", "uploadUrl", "storageKey", "mediaKind", "callbackUrl", "callbackToken"]) {
     assert.ok(transcodeRequiredFields.includes(field), `${field} is required`);
