@@ -161,6 +161,31 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, "'\\''")}'`;
 }
 
+/**
+ * The port a repository's own Dockerfile publishes, from its last EXPOSE line.
+ * The image's own metadata also carries the ports its base image declares, so
+ * the file is the only place that says which port this application listens on.
+ */
+export async function dockerfileExposedPort(dockerfilePath) {
+  try {
+    const text = await readFile(dockerfilePath, "utf8");
+    let port = null;
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const match = /^EXPOSE\s+(.+)$/i.exec(line);
+      if (!match) continue;
+      for (const entry of match[1].trim().split(/\s+/)) {
+        const value = Number(entry.split("/")[0]);
+        if (Number.isInteger(value) && value > 0) port = value;
+      }
+    }
+    return port;
+  } catch {
+    return null;
+  }
+}
+
 /** The port a repository's own image listens on, read from its EXPOSE lines. */
 export async function imageExposedPort(image, run) {
   try {
@@ -248,8 +273,11 @@ export async function deployContainer({ rootDir, job, run, env = process.env }) 
   await run(`docker build --pull -t ${image} -f ${dockerfilePath} ${rootDir}`);
   await run(`docker rm -f ${containerName} >/dev/null 2>&1 || true`);
 
-  // A repository that ships its own Dockerfile decides the port it listens on.
-  const port = (shipsDockerfile ? await imageExposedPort(image, run) : null) ?? containerPort(job);
+  // A repository that ships its own Dockerfile decides the port it listens on:
+  // its own EXPOSE line first, then the image metadata, then the runtime default.
+  const port = (shipsDockerfile
+    ? (await dockerfileExposedPort(declared)) ?? (await imageExposedPort(image, run))
+    : null) ?? containerPort(job);
   const envArgs = await writeSiteEnvironment({ job, slug, env });
 
   const publishedPort = allocatePort(slug);

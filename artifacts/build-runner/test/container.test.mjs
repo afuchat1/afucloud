@@ -8,6 +8,7 @@ import {
   allocatePort,
   containerHostname,
   containerPort,
+  dockerfileExposedPort,
   generateDockerfile,
   imageExposedPort,
   siteSlug,
@@ -194,6 +195,28 @@ test("a repository's own image port is read from its EXPOSE lines", async () => 
   assert.match(seen[0], /docker image inspect/);
   assert.equal(await imageExposedPort("afucloud/site-acme:abc123", async () => "null"), null);
   assert.equal(await imageExposedPort("afucloud/site-acme:abc123", async () => "not json"), null);
+});
+
+test("a Dockerfile's own EXPOSE line wins over its base image's ports", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "afu-container-"));
+  try {
+    const dockerfilePath = path.join(rootDir, "Dockerfile");
+    await writeFile(
+      dockerfilePath,
+      [
+        "FROM nginx:1.27-alpine",
+        "# EXPOSE 9999 is a comment and is ignored",
+        "EXPOSE 80",
+        "EXPOSE 8080",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    assert.equal(await dockerfileExposedPort(dockerfilePath), 8080);
+    assert.equal(await dockerfileExposedPort(path.join(rootDir, "missing")), null);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
 });
 
 test("a repository that ships its own Dockerfile keeps it", async () => {
