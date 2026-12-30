@@ -161,12 +161,31 @@ test("a preview build of a Worker site deploys to its own Worker", async () => {
   }
 });
 
-test("dispatchSiteBuild surfaces the runner's HTTP status on rejection", async () => {
-  const stub = stubFetch(async () => new Response("forbidden", { status: 403 }));
+test("dispatchSiteBuild reports a rejected runner credential as retryable infrastructure", async () => {
+  for (const status of [401, 403]) {
+    const stub = stubFetch(async () => new Response("unauthorized", { status }));
+    try {
+      await assert.rejects(
+        dispatchSiteBuild(baseEnv(), {}, dispatchInput(), deps),
+        error =>
+          error instanceof Error &&
+          error.retryable === true &&
+          /build service rejected the build request/.test(error.message) &&
+          !/Reconnect hosting/.test(error.message),
+        `runner answered ${status}`,
+      );
+    } finally {
+      stub.restore();
+    }
+  }
+});
+
+test("dispatchSiteBuild surfaces the runner's HTTP status on any other rejection", async () => {
+  const stub = stubFetch(async () => new Response("bad request", { status: 422 }));
   try {
     await assert.rejects(
       dispatchSiteBuild(baseEnv(), {}, dispatchInput(), deps),
-      error => error instanceof Error && error.status === 403,
+      error => error instanceof Error && error.status === 422,
     );
   } finally {
     stub.restore();

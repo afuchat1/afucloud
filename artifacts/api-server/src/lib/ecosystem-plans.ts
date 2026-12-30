@@ -50,17 +50,38 @@ export const AFUCLOUD_TIER_ADDITIONS: Record<
 > = {
   silver: {
     planKey: "standard",
-    features: ["5 hosting projects", "25 GB storage", "10 storage containers", "25 API keys", "50 MB max file size"],
+    features: [
+      "5 hosting projects",
+      "25 GB storage",
+      "10 storage containers",
+      "25 API keys",
+      "50 MB max file size",
+      "Media compression & transcoding",
+    ],
     limits: { projects: 5, storageContainers: 10, apiKeys: 25, maxFileSizeBytes: 50 * 1024 * 1024, storageBytes: 25 * GIGABYTE },
   },
   gold: {
     planKey: "pro",
-    features: ["15 hosting projects", "100 GB storage", "30 storage containers", "75 API keys", "100 MB max file size"],
+    features: [
+      "15 hosting projects",
+      "100 GB storage",
+      "30 storage containers",
+      "75 API keys",
+      "100 MB max file size",
+      "Media compression & transcoding",
+    ],
     limits: { projects: 15, storageContainers: 30, apiKeys: 75, maxFileSizeBytes: 100 * 1024 * 1024, storageBytes: 100 * GIGABYTE },
   },
   platinum: {
     planKey: "platinum",
-    features: ["50 hosting projects", "500 GB storage", "100 storage containers", "250 API keys", "250 MB max file size"],
+    features: [
+      "50 hosting projects",
+      "500 GB storage",
+      "100 storage containers",
+      "250 API keys",
+      "250 MB max file size",
+      "Media compression & transcoding",
+    ],
     limits: { projects: 50, storageContainers: 100, apiKeys: 250, maxFileSizeBytes: 250 * 1024 * 1024, storageBytes: 500 * GIGABYTE },
   },
 };

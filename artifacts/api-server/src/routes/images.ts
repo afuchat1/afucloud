@@ -4,6 +4,7 @@ import { db, imagesTable, projectsTable } from "@workspace/db";
 import { requireAuth, requireOrganization, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
 import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject, readObject, putObject } from "../lib/storage";
 import { compressImage } from "@workspace/hosting-core/compress";
+import { planIncludesTranscode } from "@workspace/hosting-core/transcode";
 import { dispatchTranscode } from "../lib/transcode-dispatch";
 import { BillingError } from "../lib/billing";
 import { checkUploadQuota, type UploadQuotaCheck } from "../lib/storage-quota";
@@ -19,7 +20,10 @@ router.use("/v1/projects/:projectId/images", requireAuth, requireProjectAuth, re
  * response is produced, so an unreachable runner never delays or fails an
  * upload — the file simply stays as it was sent.
  */
-function queueTranscode(img: typeof imagesTable.$inferSelect, organizationId: string) {
+function queueTranscode(img: typeof imagesTable.$inferSelect, organizationId: string, planKey: string) {
+  // Server-side transcoding is what a paid plan buys; on Free the file stays as
+  // uploaded, and images are still compressed by the Worker's own codec.
+  if (!planIncludesTranscode(planKey)) return;
   dispatchTranscode({
     imageId: img.id,
     projectId: img.projectId,
@@ -406,7 +410,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     if (album != null) updates.album = album;
     Object.assign(updates, await compressionPatch(key, mimeType, mediaKind, size));
     const [updated] = await db.update(imagesTable).set(updates).where(eq(imagesTable.id, imageId)).returning();
-    queueTranscode(updated, req.organizationId!);
+    queueTranscode(updated, req.organizationId!, quotaCheck.quota.planKey);
     res.status(200).json(toApiImage(updated));
     return;
   }
@@ -432,7 +436,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     tags: Array.isArray(tags) ? tags : [],
     ...updates,
   }).returning();
-  queueTranscode(img, req.organizationId!);
+  queueTranscode(img, req.organizationId!, quotaCheck.quota.planKey);
   res.status(201).json(toApiImage(img));
 });
 

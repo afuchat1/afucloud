@@ -87,3 +87,15 @@ export function transcodeObjectKey(key: string, format: string): string {
   const base = key.replace(/\.[a-z0-9]+$/i, "");
   return `${base}-compressed.${format}`;
 }
+
+/**
+ * Transcoding runs ffmpeg on AfuCloud's own server, so it is the one part of the
+ * compression pipeline a plan pays for: the Free plan keeps the Worker's own
+ * image compression, and every paid AfuCloud or AfuChat plan includes server-side
+ * video, audio and large-image compression. An unknown or missing key is Free.
+ */
+const TRANSCODE_PLAN_KEYS = new Set(["standard", "pro", "platinum", "starter", "business", "agency"]);
+
+export function planIncludesTranscode(planKey: unknown): boolean {
+  return typeof planKey === "string" && TRANSCODE_PLAN_KEYS.has(planKey.trim().toLowerCase());
+}
