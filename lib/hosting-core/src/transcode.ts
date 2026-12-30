@@ -12,7 +12,7 @@ import type { MediaKind } from "./media-kind";
 
 export interface TranscodeTarget {
   /** Which ffmpeg pipeline the runner should use. */
-  kind: "video" | "audio";
+  kind: "video" | "audio" | "image";
   /** Container extension of the transcoded object, e.g. "mp4". */
   format: string;
   /** Content type the transcoded object is stored and served as. */
@@ -25,15 +25,27 @@ export interface TranscodeTarget {
  */
 export const MAX_TRANSCODE_BYTES = 512 * 1024 * 1024;
 
-const TARGETS: Record<"video" | "audio", TranscodeTarget> = {
+const TARGETS: Record<"video" | "audio" | "image", TranscodeTarget> = {
   video: { kind: "video", format: "mp4", mimeType: "video/mp4" },
   audio: { kind: "audio", format: "m4a", mimeType: "audio/mp4" },
+  image: { kind: "image", format: "webp", mimeType: "image/webp" },
 };
+
+/** The formats the Worker's own codec decodes, so only these are worth handing
+ * to the server when the Worker cannot take them. */
+const IMAGE_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/bmp"]);
+
+/**
+ * The largest image the Worker decodes itself. Above it the isolate would risk
+ * its 128 MB of memory, so the file is stored as sent and the server compresses
+ * it instead — the same limit `compress.ts` applies.
+ */
+export const MAX_WORKER_IMAGE_BYTES = 12 * 1024 * 1024;
 
 /**
  * The target for a file, or null when this file is not something the transcoder
- * handles. Images keep the Worker's own codec; an archive or a document is
- * already compressed and re-encoding it would only cost time.
+ * handles. An archive or a document is already compressed and re-encoding it
+ * would only cost time.
  */
 export function transcodeTarget(
   mimeType: string | null | undefined,
@@ -43,8 +55,10 @@ export function transcodeTarget(
   if (mediaKind === "audio") return TARGETS.audio;
   // A browser that reports nothing useful still tells us the family by MIME.
   const mime = String(mimeType ?? "").split(";")[0].trim().toLowerCase();
+  if (mediaKind === "image") return IMAGE_TYPES.has(mime) ? TARGETS.image : null;
   if (mime.startsWith("video/")) return TARGETS.video;
   if (mime.startsWith("audio/")) return TARGETS.audio;
+  if (IMAGE_TYPES.has(mime)) return TARGETS.image;
   return null;
 }
 
@@ -56,7 +70,12 @@ export function shouldTranscode(
 ): boolean {
   const bytes = Number(size ?? 0);
   if (!Number.isFinite(bytes) || bytes <= 0 || bytes > MAX_TRANSCODE_BYTES) return false;
-  return transcodeTarget(mimeType, mediaKind) !== null;
+  const target = transcodeTarget(mimeType, mediaKind);
+  if (!target) return false;
+  // An image the Worker's codec can decode is already compressed there, so only
+  // the ones too large for the isolate are sent to the server.
+  if (target.kind === "image" && bytes <= MAX_WORKER_IMAGE_BYTES) return false;
+  return true;
 }
 
 /**

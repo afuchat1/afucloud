@@ -43,6 +43,12 @@ export function ffmpegArgs({ inputPath, outputPath, mediaKind }) {
   if (mediaKind === "audio") {
     return ["-y", "-i", inputPath, "-vn", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", outputPath];
   }
+  // An image only reaches the server when it is too large for the Worker's own
+  // codec. libwebp keeps every pixel and any transparency, and no scale filter
+  // is passed, so the picture keeps the dimensions it was uploaded at.
+  if (mediaKind === "image") {
+    return ["-y", "-i", inputPath, "-c:v", "libwebp", "-quality", "75", "-compression_level", "6", outputPath];
+  }
   return [
     "-y",
     "-i",
@@ -138,7 +144,8 @@ export async function runTranscode(job, { log = () => {} } = {}) {
   const workDir = await mkdtemp(path.join(tmpdir(), "afu-transcode-"));
   try {
     const inputPath = path.join(workDir, "input");
-    const outputPath = path.join(workDir, job.mediaKind === "audio" ? "output.m4a" : "output.mp4");
+    const outputExtension = job.mediaKind === "audio" ? "m4a" : job.mediaKind === "image" ? "webp" : "mp4";
+    const outputPath = path.join(workDir, `output.${outputExtension}`);
 
     log(`downloading ${job.transcodeId}`);
     const originalBytes = await download(job.sourceUrl, inputPath);

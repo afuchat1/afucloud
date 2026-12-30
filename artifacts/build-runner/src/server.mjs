@@ -213,7 +213,7 @@ async function handleTranscode(req, res) {
     if (value === undefined || value === null) continue;
     job[field] = typeof value === "string" ? value : String(value);
   }
-  job.mediaKind = job.mediaKind === "audio" ? "audio" : "video";
+  job.mediaKind = job.mediaKind === "audio" || job.mediaKind === "image" ? job.mediaKind : "video";
 
   sendJson(res, 202, { accepted: true });
   enqueue(() =>
