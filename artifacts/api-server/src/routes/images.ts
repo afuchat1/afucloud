@@ -2,7 +2,8 @@ import { Router, type IRouter } from "express";
 import { eq, and, isNull, isNotNull, sql, desc } from "drizzle-orm";
 import { db, imagesTable, projectsTable } from "@workspace/db";
 import { requireAuth, requireOrganization, requireProjectAuth, type AuthRequest } from "../middlewares/requireAuth";
-import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject } from "../lib/storage";
+import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject, readObject, putObject } from "../lib/storage";
+import { compressImage } from "@workspace/hosting-core/compress";
 import { BillingError } from "../lib/billing";
 import { checkUploadQuota, type UploadQuotaCheck } from "../lib/storage-quota";
 import { mediaKindFor } from "@workspace/hosting-core";
@@ -26,6 +27,14 @@ function toApiImage(img: typeof imagesTable.$inferSelect) {
     mimeType: img.mimeType,
     mediaKind: img.mediaKind,
     size: img.size,
+    // The measured effect of the compression pass, identical to the Worker's
+    // response: what arrived, what is stored, and what that saved.
+    originalSize: img.originalSize ?? img.size,
+    savedBytes: Math.max(0, (img.originalSize ?? img.size) - img.size),
+    savedPercent: img.originalSize && img.originalSize > img.size
+      ? Math.round(((img.originalSize - img.size) / img.originalSize) * 100)
+      : 0,
+    compression: img.compression ?? null,
     width: img.width,
     height: img.height,
     favorite: img.favorite,
@@ -45,6 +54,51 @@ function captureMetadata(takenAt: unknown, origin: unknown) {
   const validTakenAt = parsed && Number.isFinite(parsed.getTime()) ? parsed : null;
   const cleanOrigin = typeof origin === "string" ? origin.replace(/\s+/g, " ").trim().slice(0, 120) : "";
   return { takenAt: validTakenAt, origin: cleanOrigin || null };
+}
+
+/**
+ * The same compression pass the production Worker runs, so an upload behaves
+ * identically whichever API receives it: an image is re-encoded at its original
+ * pixel dimensions and only the smaller copy is kept. Returns the row fields the
+ * pass changes; a file it cannot improve keeps the bytes it arrived with.
+ */
+async function compressionPatch(
+  key: string,
+  contentType: string | null,
+  mediaKind: string,
+  reportedSize: unknown,
+): Promise<Record<string, unknown>> {
+  const patch: Record<string, unknown> = {
+    originalSize: reportedSize != null ? Number(reportedSize) : null,
+  };
+  if (mediaKind !== "image") return patch;
+  try {
+    const object = await readObject(key);
+    if (!object) return patch;
+    patch.originalSize = object.byteLength;
+    const compressed = await compressImage(new Uint8Array(object), contentType);
+    if (!compressed) {
+      patch.size = object.byteLength;
+      return patch;
+    }
+    const compressedKey = `${key.replace(/\.[a-z0-9]+$/i, "")}.${compressed.format}`;
+    await putObject(compressedKey, Buffer.from(compressed.bytes), compressed.mimeType);
+    if (compressedKey !== key) await deleteObject(key);
+    return {
+      ...patch,
+      storageKey: compressedKey,
+      format: compressed.format,
+      mimeType: compressed.mimeType,
+      width: compressed.width,
+      height: compressed.height,
+      size: compressed.bytes.byteLength,
+      compression: compressed.format,
+    };
+  } catch (error) {
+    // Compression never blocks an upload: the original bytes simply stay.
+    console.error("[AfuCloud Images] compression skipped", error instanceof Error ? error.message : "unknown error");
+    return patch;
+  }
 }
 
 /** Body returned when an upload would break the account's storage plan. */
@@ -330,6 +384,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     if (size != null) updates.size = size;
     if (tags != null) updates.tags = tags;
     if (album != null) updates.album = album;
+    Object.assign(updates, await compressionPatch(key, mimeType, mediaKind, size));
     const [updated] = await db.update(imagesTable).set(updates).where(eq(imagesTable.id, imageId)).returning();
     res.status(200).json(toApiImage(updated));
     return;
@@ -342,6 +397,7 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
   if (size != null) updates.size = size;
   if (tags != null) updates.tags = tags;
   if (album != null) updates.album = album;
+  Object.assign(updates, await compressionPatch(key, mimeType, mediaKind, size));
   const [img] = await db.insert(imagesTable).values({
     id: imageId,
     projectId,

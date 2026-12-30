@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
 import { requireAuth, requireOrganization, requireProjectAuth } from "../middleware/auth";
-import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject } from "../lib/storage";
+import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject, putObject } from "../lib/storage";
+import { compressImage } from "@workspace/hosting-core/compress";
 import { dispatchWebhook } from "./webhooks";
 import { BillingError, getOrganizationEntitlements } from "../lib/billing";
 import { formatStorageSize } from "../lib/ecosystem-plans";
@@ -24,6 +25,15 @@ function toApiImage(img: any, env: Env) {
     mimeType: img.mime_type ?? null,
     mediaKind: img.media_kind ?? "image",
     size: img.size,
+    // The measured effect of the compression pass: what arrived, what is stored
+    // now, and how much that saved. Rows written before compression existed
+    // report their size as the original, so nothing looks compressed by mistake.
+    originalSize: img.original_size ?? img.size,
+    savedBytes: Math.max(0, (img.original_size ?? img.size) - img.size),
+    savedPercent: img.original_size && img.original_size > img.size
+      ? Math.round(((img.original_size - img.size) / img.original_size) * 100)
+      : 0,
+    compression: img.compression ?? null,
     width: img.width,
     height: img.height,
     favorite: img.favorite,
@@ -226,7 +236,42 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   }
   if (width != null) updates.width = width;
   if (height != null) updates.height = height;
-  updates.size = uploadedObject.size;
+  // AfuCloud compresses what it stores: the upload is re-encoded at the same
+  // pixel dimensions and only the smaller bytes are kept. It runs here — after
+  // the bytes are in the bucket, before the row is confirmed — so an upload from
+  // the dashboard and one sent straight to the API get identical treatment.
+  const effectiveType = String(updates.mime_type ?? image.mime_type ?? "");
+  let storedSize = uploadedObject.size;
+  let compression: string | null = null;
+  if (mediaKindFor(effectiveType, image.original_name ?? image.name) === "image") {
+    try {
+      const object = await c.env.IMAGES_BUCKET.get(image.storage_key);
+      if (object) {
+        const original = new Uint8Array(await object.arrayBuffer());
+        const compressed = await compressImage(original, effectiveType);
+        if (compressed) {
+          const compressedKey = `${image.storage_key.replace(/\.[a-z0-9]+$/i, "")}.${compressed.format}`;
+          await putObject(compressedKey, compressed.bytes, compressed.mimeType, c.env);
+          if (compressedKey !== image.storage_key) await deleteObject(image.storage_key, c.env);
+          updates.storage_key = compressedKey;
+          updates.format = compressed.format;
+          updates.mime_type = compressed.mimeType;
+          updates.width = compressed.width;
+          updates.height = compressed.height;
+          storedSize = compressed.bytes.byteLength;
+          compression = compressed.format;
+        }
+      }
+    } catch (error) {
+      // Compression never blocks an upload: the original bytes simply stay.
+      console.error("[AfuCloud Images] compression skipped", error instanceof Error ? error.message : "unknown error");
+    }
+  }
+  // What arrived and what is stored are both recorded, so the saving the API and
+  // the dashboard report is measured rather than estimated.
+  updates.original_size = uploadedObject.size;
+  updates.compression = compression;
+  updates.size = storedSize;
   if (tags != null) updates.tags = tags;
   if (album != null) updates.album = album;
   const parsedTakenAt = takenAt ? new Date(String(takenAt)) : null;

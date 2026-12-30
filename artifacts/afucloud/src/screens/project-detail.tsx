@@ -28,6 +28,7 @@ import {
   resolveMediaKind,
   type MediaKind,
 } from '@/components/media-preview';
+import { CompressionFacts } from '@/components/media-compression';
 import {
   Upload, HardDrive, Star, Search,
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
@@ -1193,7 +1194,7 @@ export default function ProjectDetailPage() {
 
                 <dl className="grid grid-cols-2 gap-3 rounded-lg border border-card-border bg-muted/20 p-3 text-sm">
                   <div><dt className="text-muted-foreground">Format</dt><dd className="font-medium text-foreground">{selectedImage.format.toUpperCase()}</dd></div>
-                  <div><dt className="text-muted-foreground">Size</dt><dd className="font-medium text-foreground">{formatBytes(selectedImage.size)}</dd></div>
+                  <CompressionFacts image={selectedImage} />
                   {selectedImage.width && selectedImage.height && (
                     <div><dt className="text-muted-foreground">Dimensions</dt><dd className="font-medium text-foreground">{selectedImage.width} × {selectedImage.height}px</dd></div>
                   )}

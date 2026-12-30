@@ -4,10 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./compress": "./src/compress.ts"
   },
   "scripts": {
     "typecheck": "tsc --build",
     "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@cf-wasm/photon": "^0.4.2"
   }
 }

@@ -325,6 +325,75 @@ export async function configureBucketCors(): Promise<void> {
 /**
  * Permanently delete an object from R2.
  */
+/**
+ * Read an object back from storage. Used by the compression pass, which needs
+ * the bytes rather than a URL. Without R2 credentials the object lives in the
+ * local dev store, the same place the dev upload endpoint writes it.
+ */
+export async function readObject(key: string): Promise<Buffer | null> {
+  if (!hasCredentials()) return readDevObject(key);
+  const response = await fetch(await generateSignedGetUrl(key));
+  if (!response.ok) return null;
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/** Write bytes straight to storage, used when the compression pass replaces an
+ * upload with its smaller re-encoded copy. */
+export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+  if (!hasCredentials()) {
+    await putDevObject(key, body);
+    return;
+  }
+
+  const region = "auto";
+  const service = "s3";
+  const host = r2Host();
+  const payloadHash = crypto.createHash("sha256").update(body).digest("hex");
+  const { dateStamp, amzDate } = amzTimestamps();
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const canonicalHeaders = [
+    `host:${host}`,
+    `content-type:${contentType}`,
+    `x-amz-content-sha256:${payloadHash}`,
+    `x-amz-date:${amzDate}`,
+  ].join("\n") + "\n";
+  const signedHeaders = "host;content-type;x-amz-content-sha256;x-amz-date";
+  const canonicalRequest = [
+    "PUT",
+    `/${BUCKET_NAME}/${key}`,
+    "",
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join("\n");
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    crypto.createHash("sha256").update(canonicalRequest).digest("hex"),
+  ].join("\n");
+  const signingKey = getSignatureKey(SECRET_ACCESS_KEY, dateStamp, region, service);
+  const signature = crypto.createHmac("sha256", signingKey).update(stringToSign).digest("hex");
+  const authorization = [
+    `AWS4-HMAC-SHA256 Credential=${ACCESS_KEY_ID}/${credentialScope}`,
+    `SignedHeaders=${signedHeaders}`,
+    `Signature=${signature}`,
+  ].join(", ");
+
+  const response = await fetch(`https://${host}/${BUCKET_NAME}/${key}`, {
+    method: "PUT",
+    headers: {
+      Authorization: authorization,
+      "Content-Type": contentType,
+      "x-amz-content-sha256": payloadHash,
+      "x-amz-date": amzDate,
+      Host: host,
+    },
+    body,
+  });
+  if (!response.ok) throw new Error(`R2 put failed: ${response.status}`);
+}
+
 export async function deleteObject(key: string): Promise<void> {
   if (!hasCredentials()) {
     return; // Dev mode: skip actual deletion

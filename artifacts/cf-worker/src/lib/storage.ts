@@ -55,6 +55,23 @@ export async function generateDownloadUrl(key: string, env: Env, expiresIn = 360
   return signed.url;
 }
 
+/** Writes bytes straight to the bucket. Used by the compression pass, which
+ * replaces an upload with its smaller re-encoded copy before it is confirmed. */
+export async function putObject(
+  key: string,
+  body: Uint8Array | ArrayBuffer,
+  contentType: string,
+  env: Env,
+): Promise<void> {
+  const aws = getStorageClient(env);
+  const response = await aws.fetch(`${r2BaseUrl(env)}/${key}`, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body,
+  });
+  if (!response.ok) throw new Error(`R2 put failed: ${response.status}`);
+}
+
 export async function deleteObject(key: string, env: Env): Promise<void> {
   const aws = getStorageClient(env);
   await aws.fetch(`${r2BaseUrl(env)}/${key}`, { method: "DELETE" });
