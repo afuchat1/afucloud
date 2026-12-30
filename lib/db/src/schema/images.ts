@@ -17,6 +17,11 @@ export const imagesTable = afucloudSchema.table("images", {
   /** image | video | audio | file — one library holds every kind of media. */
   mediaKind: text("media_kind").notNull().default("image"),
   size: integer("size").notNull().default(0),
+  /** Bytes the file had when it arrived, before the compression pass. */
+  originalSize: integer("original_size"),
+  /** What the pass produced ("jpg" or "webp"); null when the upload was already
+   * the smaller file and was stored untouched. */
+  compression: text("compression"),
   width: integer("width"),
   height: integer("height"),
   favorite: boolean("favorite").notNull().default(false),

@@ -60,6 +60,73 @@ test("image previews remain on the image CDN path, not the API gateway", () => {
   assert.equal(objectKeyFromPath("/cloud/images/user-id/project-id/image-id.png"), "user-id/project-id/image-id.png");
 });
 
+test("video, audio and file uploads use their own /cloud/media namespace", async () => {
+  const { getPublicUrl: workerPublicUrl } = await import("../../artifacts/cf-worker/src/lib/storage.ts");
+
+  assert.equal(
+    workerPublicUrl("user-id/project-id/track.mp3", "audio"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/track.mp3",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/clip.mp4", "video"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/clip.mp4",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/report.pdf", "file"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/report.pdf",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/photo.jpg", "image"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.jpg",
+  );
+  assert.equal(
+    workerPublicUrl("user-id/project-id/photo.jpg"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.jpg",
+  );
+
+  // Media keys live beside image keys in the bucket, so both paths read the same object.
+  assert.equal(objectKeyFromPath("/cloud/media/user-id/project-id/track.mp3"), "user-id/project-id/track.mp3");
+  assert.equal(objectKeyFromPath("/cloud/media/../private.txt"), null);
+});
+
+test("audio files resolve to the media namespace, never the image one", () => {
+  const audioKey = "user-id/project-id/track.mp3";
+  const expected = "https://cdn.afuchat.com/cloud/media/user-id/project-id/track.mp3";
+  const encoded = encodeURIComponent(audioKey);
+
+  // A storage key or storage-endpoint path for audio resolves to /cloud/media.
+  assert.equal(getStorageFileUrl(audioKey), expected);
+  assert.equal(resolveImageUrl(`/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`/api/v1/storage/${encoded}`), expected);
+  assert.equal(resolveImageUrl(`/afucloud/v1/storage/${encoded}`), expected);
+  // An audio URL that arrived under the image namespace is corrected, so one
+  // file always has one public URL structure.
+  assert.equal(resolveImageUrl("https://cdn.afuchat.com/cloud/images/user-id/project-id/track.mp3"), expected);
+  assert.equal(resolveImageUrl("/api/cloud/images/user-id/project-id/track.mp3"), expected);
+  assert.equal(resolveStorageObjectUrl("https://api.afuchat.com/cloud/images/user-id/project-id/track.mp3"), expected);
+
+  // Video and documents take the same namespace; images keep theirs.
+  assert.equal(
+    getStorageFileUrl("user-id/project-id/clip.mp4"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/clip.mp4",
+  );
+  assert.equal(
+    getStorageFileUrl("user-id/project-id/report.pdf"),
+    "https://cdn.afuchat.com/cloud/media/user-id/project-id/report.pdf",
+  );
+  assert.equal(
+    getStorageFileUrl("user-id/project-id/photo.webp"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.webp",
+  );
+  assert.equal(
+    resolveImageUrl("https://cdn.afuchat.com/cloud/media/user-id/project-id/photo.webp"),
+    "https://cdn.afuchat.com/cloud/images/user-id/project-id/photo.webp",
+  );
+
+  // Both namespaces read the same bucket object, so the corrected URL still serves.
+  assert.equal(objectKeyFromPath("/cloud/media/user-id/project-id/track.mp3"), audioKey);
+});
+
 test("the CDN worker reads objects from the R2 container prefix", async () => {
   let requestedKey = "";
   const objectBody = new TextEncoder().encode("bucket object");

@@ -12,6 +12,9 @@ const ACCESS_KEY_ID = process.env.CLOUDFLARE_R2_ACCESS_KEY_ID ?? "";
 const SECRET_ACCESS_KEY = process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY ?? "";
 const BUCKET_NAME = process.env.R2_BUCKET_NAME ?? "afucloud-images";
 const PUBLIC_IMAGE_BASE_URL = "https://cdn.afuchat.com/cloud/images";
+/** Video, audio and other files are served from their own namespace so an
+ * audio or document link never looks like — or lands on — an image URL. */
+const PUBLIC_MEDIA_BASE_URL = "https://cdn.afuchat.com/cloud/media";
 const DEV_STORAGE_ROOT = path.resolve(
   process.env.AFU_DEV_STORAGE_DIR ?? path.join(process.cwd(), ".dev-storage"),
 );
@@ -46,9 +49,10 @@ export async function readDevObject(key: string): Promise<Buffer | null> {
  * Canonical public URL for a stored object. Always the CDN URL — API responses
  * must never expose the /v1/storage serving endpoint as an object's URL.
  */
-export function getPublicUrl(key: string): string {
+export function getPublicUrl(key: string, mediaKind?: string | null): string {
   const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  return `${PUBLIC_IMAGE_BASE_URL}/${encodedKey}`;
+  const base = mediaKind && mediaKind !== "image" ? PUBLIC_MEDIA_BASE_URL : PUBLIC_IMAGE_BASE_URL;
+  return `${base}/${encodedKey}`;
 }
 
 export function getDownloadUrl(key: string, filename: string): string {
@@ -325,6 +329,75 @@ export async function configureBucketCors(): Promise<void> {
 /**
  * Permanently delete an object from R2.
  */
+/**
+ * Read an object back from storage. Used by the compression pass, which needs
+ * the bytes rather than a URL. Without R2 credentials the object lives in the
+ * local dev store, the same place the dev upload endpoint writes it.
+ */
+export async function readObject(key: string): Promise<Buffer | null> {
+  if (!hasCredentials()) return readDevObject(key);
+  const response = await fetch(await generateSignedGetUrl(key));
+  if (!response.ok) return null;
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/** Write bytes straight to storage, used when the compression pass replaces an
+ * upload with its smaller re-encoded copy. */
+export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+  if (!hasCredentials()) {
+    await putDevObject(key, body);
+    return;
+  }
+
+  const region = "auto";
+  const service = "s3";
+  const host = r2Host();
+  const payloadHash = crypto.createHash("sha256").update(body).digest("hex");
+  const { dateStamp, amzDate } = amzTimestamps();
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const canonicalHeaders = [
+    `host:${host}`,
+    `content-type:${contentType}`,
+    `x-amz-content-sha256:${payloadHash}`,
+    `x-amz-date:${amzDate}`,
+  ].join("\n") + "\n";
+  const signedHeaders = "host;content-type;x-amz-content-sha256;x-amz-date";
+  const canonicalRequest = [
+    "PUT",
+    `/${BUCKET_NAME}/${key}`,
+    "",
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join("\n");
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    crypto.createHash("sha256").update(canonicalRequest).digest("hex"),
+  ].join("\n");
+  const signingKey = getSignatureKey(SECRET_ACCESS_KEY, dateStamp, region, service);
+  const signature = crypto.createHmac("sha256", signingKey).update(stringToSign).digest("hex");
+  const authorization = [
+    `AWS4-HMAC-SHA256 Credential=${ACCESS_KEY_ID}/${credentialScope}`,
+    `SignedHeaders=${signedHeaders}`,
+    `Signature=${signature}`,
+  ].join(", ");
+
+  const response = await fetch(`https://${host}/${BUCKET_NAME}/${key}`, {
+    method: "PUT",
+    headers: {
+      Authorization: authorization,
+      "Content-Type": contentType,
+      "x-amz-content-sha256": payloadHash,
+      "x-amz-date": amzDate,
+      Host: host,
+    },
+    body,
+  });
+  if (!response.ok) throw new Error(`R2 put failed: ${response.status}`);
+}
+
 export async function deleteObject(key: string): Promise<void> {
   if (!hasCredentials()) {
     return; // Dev mode: skip actual deletion

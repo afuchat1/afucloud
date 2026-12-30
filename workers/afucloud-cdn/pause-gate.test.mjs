@@ -86,8 +86,20 @@ test("storage objects are not gated by a project's pause", async () => {
   assert.equal(bucket.requestedKeys.some(key => key.startsWith("paused/")), false);
 });
 
-test("only image paths carry a project, so only they are checked", () => {
+test("a paused project's audio and video are refused too", async () => {
+  const bucket = fakeBucket({ marker: pausedMarkerKey("project-1") });
+  const response = await cdnWorker.fetch(
+    new Request("https://cdn.afuchat.com/cloud/media/user-1/project-1/track.mp3"),
+    { IMAGES_BUCKET: bucket },
+  );
+
+  assert.equal(response.status, 402);
+  assert.equal(response.headers.get("X-AfuCloud-Project-Paused"), "1");
+});
+
+test("only media-library paths carry a project, so only they are checked", () => {
   assert.equal(projectIdFromPath(imagePath), "project-1");
+  assert.equal(projectIdFromPath("/cloud/media/user-1/project-1/track.mp3"), "project-1");
   assert.equal(projectIdFromPath("/cloud/object/user-1/container-1/file.txt"), null);
   assert.equal(projectIdFromPath("/cloud/images/user-1"), null);
   assert.equal(projectIdFromPath("/healthz"), null);

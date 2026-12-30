@@ -15,6 +15,7 @@ import webhookRoutes from "./routes/webhooks";
 import analyticsRoutes from "./routes/analytics";
 import activityRoutes from "./routes/activity";
 import storageRoutes from "./routes/storage";
+import internalRoutes from "./routes/internal";
 import domainRoutes from "./routes/domains";
 import storageContainerRoutes from "./routes/storage-containers";
 import domainRegistrationRoutes, { runDomainPaymentSweep } from "./routes/domain-registrations";
@@ -102,6 +103,8 @@ function mountApiRoutes(prefix: string) {
   // AI surfaces live under /v1/assistant/*.
   app.route(`${prefix}/assistant`, aiRoutes);
   app.route(`${prefix}/storage-containers`, storageContainerRoutes);
+  // Runner callbacks (transcoding); token-authenticated, never browser-facing.
+  app.route(`${prefix}/internal`, internalRoutes);
 
   // Images: /{prefix}/projects/:projectId/images/*
   const imageApp = new Hono<{ Bindings: Env }>();

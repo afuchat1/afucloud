@@ -348,7 +348,7 @@ const media = await fetch(
   }
 ).then(r => r.json());
 
-console.log(media.url); // https://cdn.afuchat.com/cloud/images/...`} />
+console.log(media.url); // https://cdn.afuchat.com/cloud/media/...  (images use /cloud/images/...)`} />
           </article>
 
           {/* Images */}

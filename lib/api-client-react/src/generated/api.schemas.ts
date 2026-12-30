@@ -270,6 +270,17 @@ export interface Image {
   /** What the file is, so one library can hold every kind of media. */
   mediaKind?: ImageMediaKind;
   size: number;
+  /** Bytes the file had when it arrived, before AfuCloud's compression pass. */
+  originalSize?: number;
+  /** Bytes the compression pass removed from the stored object. */
+  savedBytes?: number;
+  /** Percentage of the original size that compression saved. */
+  savedPercent?: number;
+  /**
+     * Encoding the pass produced ("jpg" or "webp"); null when the upload was already the smaller file.
+     * @nullable
+     */
+  compression?: string | null;
   /** @nullable */
   width?: number | null;
   /** @nullable */

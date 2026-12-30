@@ -41,7 +41,7 @@ const CACHE_CONTROL = "public, max-age=300, s-maxage=3600, stale-while-revalidat
 const PAUSE_MARKER_PREFIX = "paused";
 
 export function projectIdFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/cloud\/images\/[^/]+\/([^/]+)\/.+$/);
+  const match = pathname.match(/^\/cloud\/(?:images|media)\/[^/]+\/([^/]+)\/.+$/);
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);
@@ -74,7 +74,7 @@ function errorResponse(status: number, message: string, extraHeaders?: HeadersIn
 }
 
 export function objectKeyFromPath(pathname: string): string | null {
-  const match = pathname.match(/^\/cloud\/(images|object|storage)\/(.+)$/);
+  const match = pathname.match(/^\/cloud\/(images|media|object|storage)\/(.+)$/);
   if (!match) return null;
 
   let segments: string[];
@@ -98,7 +98,10 @@ export function objectKeyFromPath(pathname: string): string | null {
   }
 
   const key = segments.join("/");
-  return match[1] === "images" ? key : `containers/${key}`;
+  // Media-library objects (video, audio, other files) live beside images at the
+  // bucket root, so /cloud/media/... reads the same key as /cloud/images/... —
+  // only the public namespace differs. Object-storage files stay under containers/.
+  return match[1] === "images" || match[1] === "media" ? key : `containers/${key}`;
 }
 
 function setObjectHeaders(object: R2Object, headers: Headers): void {

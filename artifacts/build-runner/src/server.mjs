@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { buildSite, redactSecrets } from "./build.mjs";
+import { runTranscode, transcodeRequiredFields } from "./transcode.mjs";
 
 const port = Number(process.env.PORT ?? 8081);
 const runnerToken = process.env.BUILD_RUNNER_TOKEN;
@@ -180,6 +181,48 @@ async function handleBuild(req, res) {
   enqueue(() => runJob(job));
 }
 
+/** A media job: the same token as a build, and the same queue behind it. */
+async function handleTranscode(req, res) {
+  if (!authorized(req.headers.authorization)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    const status = error?.statusCode === 413 ? 413 : 400;
+    sendJson(res, status, { error: status === 413 ? "Payload too large" : "Invalid JSON body" });
+    return;
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendJson(res, 400, { error: "Invalid JSON body" });
+    return;
+  }
+
+  const missing = transcodeRequiredFields.filter((field) => !isFilled(body[field]));
+  if (missing.length > 0) {
+    sendJson(res, 400, { error: "Missing required fields", missing });
+    return;
+  }
+
+  const job = {};
+  for (const [field, value] of Object.entries(body)) {
+    if (value === undefined || value === null) continue;
+    job[field] = typeof value === "string" ? value : String(value);
+  }
+  job.mediaKind = job.mediaKind === "audio" ? "audio" : "video";
+
+  sendJson(res, 202, { accepted: true });
+  enqueue(() =>
+    runTranscode(job, { log: (message) => console.log(`[build-runner] ${message}`) }).catch((error) =>
+      console.error(`[build-runner] transcode crashed: ${error?.message ?? error}`),
+    ),
+  );
+}
+
 async function handle(req, res) {
   const url = new URL(req.url ?? "/", "http://localhost");
 
@@ -190,6 +233,11 @@ async function handle(req, res) {
 
   if (req.method === "POST" && url.pathname === "/build") {
     await handleBuild(req, res);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/transcode") {
+    await handleTranscode(req, res);
     return;
   }
 

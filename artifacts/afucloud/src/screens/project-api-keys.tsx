@@ -132,6 +132,15 @@ export default function ProjectApiKeysPage() {
         }
       />
 
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-card-border bg-card px-4 py-3">
+        <span className="text-sm font-medium text-muted-foreground">Project ID</span>
+        <code className="min-w-0 flex-1 truncate rounded bg-muted px-2.5 py-1.5 font-mono text-xs text-foreground">{projectId}</code>
+        <Button variant="outline" size="sm" className="shrink-0 gap-2" onClick={() => handleCopy(projectId)}>
+          {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+
       {/* Revealed secret — show once */}
       {createdSecret && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-5 space-y-3 dark:border-amber-900 dark:bg-amber-950/40">

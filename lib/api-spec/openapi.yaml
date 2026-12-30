@@ -1436,6 +1436,18 @@ components:
           description: What the file is, so one library can hold every kind of media.
         size:
           type: number
+        originalSize:
+          type: number
+          description: Bytes the file had when it arrived, before AfuCloud's compression pass.
+        savedBytes:
+          type: number
+          description: Bytes the compression pass removed from the stored object.
+        savedPercent:
+          type: number
+          description: Percentage of the original size that compression saved.
+        compression:
+          type: ["string", "null"]
+          description: Encoding the pass produced ("jpg" or "webp" for an image, "mp4" or "m4a" for a transcoded video or recording); null when the upload was already the smaller file.
         width:
           type: ["number", "null"]
         height:

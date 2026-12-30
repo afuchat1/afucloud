@@ -2,6 +2,9 @@ import { AwsClient } from "aws4fetch";
 import type { Env } from "../types";
 
 const PUBLIC_IMAGE_BASE_URL = "https://cdn.afuchat.com/cloud/images";
+/** Video, audio and other files are served from their own namespace so an
+ * audio or document link never looks like — or lands on — an image URL. */
+const PUBLIC_MEDIA_BASE_URL = "https://cdn.afuchat.com/cloud/media";
 
 export function getStorageClient(env: Env): AwsClient {
   return new AwsClient({
@@ -39,9 +42,10 @@ export async function generateUploadUrl(key: string, contentType: string, env: E
  * path separators while escaping individual key segments. The legacy
  * img.afuchat.com R2 domain remains available for previously issued URLs.
  */
-export function getPublicUrl(key: string): string {
+export function getPublicUrl(key: string, mediaKind?: string | null): string {
   const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  return `${PUBLIC_IMAGE_BASE_URL}/${encodedKey}`;
+  const base = mediaKind && mediaKind !== "image" ? PUBLIC_MEDIA_BASE_URL : PUBLIC_IMAGE_BASE_URL;
+  return `${base}/${encodedKey}`;
 }
 
 export async function generateDownloadUrl(key: string, env: Env, expiresIn = 3600): Promise<string> {
@@ -53,6 +57,23 @@ export async function generateDownloadUrl(key: string, env: Env, expiresIn = 360
     { aws: { signQuery: true } },
   );
   return signed.url;
+}
+
+/** Writes bytes straight to the bucket. Used by the compression pass, which
+ * replaces an upload with its smaller re-encoded copy before it is confirmed. */
+export async function putObject(
+  key: string,
+  body: Uint8Array | ArrayBuffer,
+  contentType: string,
+  env: Env,
+): Promise<void> {
+  const aws = getStorageClient(env);
+  const response = await aws.fetch(`${r2BaseUrl(env)}/${key}`, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body,
+  });
+  if (!response.ok) throw new Error(`R2 put failed: ${response.status}`);
 }
 
 export async function deleteObject(key: string, env: Env): Promise<void> {

@@ -28,11 +28,12 @@ import {
   resolveMediaKind,
   type MediaKind,
 } from '@/components/media-preview';
+import { CompressionFacts } from '@/components/media-compression';
 import {
   Upload, HardDrive, Star, Search,
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
   CloudUpload, X, CheckCircle2, AlertCircle, RotateCcw,
-  RefreshCw, Check, Tag, FolderOpen, Layers,
+  RefreshCw, Check, Copy, Tag, FolderOpen, Layers,
   Loader2, PauseCircle, Play,
 } from 'lucide-react';
 import { projectPauseLabel } from '@/lib/pause';
@@ -166,6 +167,7 @@ export default function ProjectDetailPage() {
   const [selectedImage, setSelectedImage] = useState<Image | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [uploadQueue, setUploadQueue] = useState<UploadItem[]>([]);
+  const [idCopied, setIdCopied] = useState(false);
 
   // ── Bulk select state ─────────────────────────────────────────────────────
   const [bulkMode, setBulkMode] = useState(false);
@@ -697,6 +699,21 @@ export default function ProjectDetailPage() {
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            title={`Project ID: ${projectId}`}
+            onClick={() => {
+              navigator.clipboard.writeText(projectId);
+              setIdCopied(true);
+              toast({ title: 'Project ID copied', description: 'Use it with your API key to call the API.' });
+              setTimeout(() => setIdCopied(false), 2000);
+            }}
+          >
+            {idCopied ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
+            {idCopied ? 'Copied' : 'Copy project ID'}
+          </Button>
           <Link href={`/projects/detail/analytics?id=${projectId}`}>
             <Button variant="outline" size="sm" className="gap-2"><BarChart3 className="h-4 w-4" />Analytics</Button>
           </Link>
@@ -1193,7 +1210,7 @@ export default function ProjectDetailPage() {
 
                 <dl className="grid grid-cols-2 gap-3 rounded-lg border border-card-border bg-muted/20 p-3 text-sm">
                   <div><dt className="text-muted-foreground">Format</dt><dd className="font-medium text-foreground">{selectedImage.format.toUpperCase()}</dd></div>
-                  <div><dt className="text-muted-foreground">Size</dt><dd className="font-medium text-foreground">{formatBytes(selectedImage.size)}</dd></div>
+                  <CompressionFacts image={selectedImage} />
                   {selectedImage.width && selectedImage.height && (
                     <div><dt className="text-muted-foreground">Dimensions</dt><dd className="font-medium text-foreground">{selectedImage.width} × {selectedImage.height}px</dd></div>
                   )}
