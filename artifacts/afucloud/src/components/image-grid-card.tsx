@@ -1,8 +1,7 @@
-import { useState } from 'react';
-import { Check, ImageOff, Star } from 'lucide-react';
+import { Check, Star } from 'lucide-react';
 import { formatDate } from '@/lib/utils';
 import { cn } from '@/lib/utils';
-import { resolveImageUrl } from '@/lib/api-base';
+import { MediaTilePreview } from '@/components/media-preview';
 import type { Image } from '@workspace/api-client-react';
 
 type ImageGridCardProps = {
@@ -15,13 +14,11 @@ type ImageGridCardProps = {
 };
 
 /**
- * One image in the grouped gallery. A file that fails to render is shown as a
- * neutral placeholder instead of a broken image, so the grid never breaks.
+ * One item in the grouped gallery: image, video, audio or any other file. An
+ * image that fails to render is shown as a neutral placeholder instead of a
+ * broken image, so the grid never breaks.
  */
 export function ImageGridCard({ image, index, bulkMode, selected, onSelect, onOpen }: ImageGridCardProps) {
-  const [failed, setFailed] = useState(false);
-  const source = resolveImageUrl(image.publicUrl || image.url);
-
   return (
     <button
       type="button"
@@ -34,21 +31,7 @@ export function ImageGridCard({ image, index, bulkMode, selected, onSelect, onOp
       style={{ animationDelay: `${index * 20}ms` }}
     >
       <div className="relative aspect-[4/3] w-full overflow-hidden bg-muted">
-        {failed ? (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-muted-foreground">
-            <ImageOff className="h-6 w-6" strokeWidth={1.5} />
-            <span className="text-sm">Preview unavailable</span>
-          </div>
-        ) : (
-          <img
-            src={source}
-            alt={image.name}
-            loading="lazy"
-            decoding="async"
-            onError={() => setFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]"
-          />
-        )}
+        <MediaTilePreview image={image} />
 
         {image.favorite && !bulkMode && (
           <span className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/45 backdrop-blur-sm">

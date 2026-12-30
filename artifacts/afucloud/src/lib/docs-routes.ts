@@ -9,16 +9,16 @@ export const DOCS_SECTIONS = [
   {
     id: 'upload',
     slug: 'image-delivery/uploading-images',
-    title: 'Uploading Images',
-    category: 'Image delivery',
-    summary: 'Upload an image and use its returned URL for delivery.',
+    title: 'Uploading media',
+    category: 'Media delivery',
+    summary: 'Upload any file — image, video, audio or document — and use its returned URL for delivery.',
   },
   {
     id: 'images',
     slug: 'image-delivery/managing-images',
-    title: 'Managing Images',
-    category: 'Image delivery',
-    summary: 'Search, update, favorite, restore, and delete project images.',
+    title: 'Managing media',
+    category: 'Media delivery',
+    summary: 'Search, filter, update, favorite, restore, and delete project media.',
   },
   {
     id: 'storage',
@@ -60,7 +60,7 @@ export const DOCS_SECTIONS = [
     slug: 'account/analytics',
     title: 'Analytics',
     category: 'Account and domains',
-    summary: 'Review image totals, storage use, and upload activity.',
+    summary: 'Review media totals, storage use, and upload activity.',
   },
   {
     id: 'domains',

@@ -280,7 +280,7 @@ export default function DocsPage({ sectionId = null }: { sectionId?: DocsSection
               <div className="space-y-4 rounded-lg border border-card-border bg-card p-4 sm:p-6">
                 <h2 className="text-base font-semibold">Quick Start</h2>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  Get your first image uploaded to AfuCloud in under 5 minutes.
+                  Get your first file uploaded to AfuCloud in under 5 minutes.
                 </p>
                 <ol className="space-y-4 text-sm text-muted-foreground">
                   <li className="flex gap-3"><span className="shrink-0 h-5 w-5 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center">1</span><span>Create an AfuCloud project from the dashboard.</span></li>
@@ -305,11 +305,11 @@ curl -X POST ${BASE}/v1/projects \\
             className={cn('scroll-mt-20 space-y-6', activeSection === 'upload' ? 'block' : 'hidden')}
           >
               <div className="space-y-3 rounded-lg border border-card-border bg-card p-4 sm:p-6">
-                <h2 className="text-base font-semibold">Uploading Images</h2>
+                <h2 className="text-base font-semibold">Uploading media</h2>
                 <p className="text-sm text-muted-foreground leading-relaxed">
-                  Request a temporary upload URL, send the file to that URL, then confirm the upload. AfuCloud returns the image URL for delivery.
+                  Request a temporary upload URL, send the file to that URL, then confirm the upload. AfuCloud returns the delivery URL and records what the file is, so one library holds images, video, audio and every other format.
                 </p>
-                <p className="text-sm text-muted-foreground">Supported formats: PNG · JPEG · WebP · GIF · AVIF · SVG · HEIC</p>
+                <p className="text-sm text-muted-foreground">Any format: images (PNG · JPEG · WebP · GIF · AVIF · SVG · HEIC), video (MP4 · WebM · MOV), audio (MP3 · WAV · M4A) and any other file.</p>
               </div>
               <CodeBlock language="typescript" code={`// Step 1: Request a temporary upload URL
 const { uploadUrl, imageId, key } = await fetch(
@@ -321,9 +321,9 @@ const { uploadUrl, imageId, key } = await fetch(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      filename: 'photo.jpg',
-      contentType: 'image/jpeg',
-      name: 'My Photo',
+      filename: 'clip.mp4',
+      contentType: 'video/mp4',
+      name: 'Product clip',
     }),
   }
 ).then(r => r.json());
@@ -332,11 +332,11 @@ const { uploadUrl, imageId, key } = await fetch(
 await fetch(uploadUrl, {
   method: 'PUT',
   body: fileBlob,
-  headers: { 'Content-Type': 'image/jpeg' },
+  headers: { 'Content-Type': 'video/mp4' },
 });
 
 // Step 3: Confirm the upload
-const image = await fetch(
+const media = await fetch(
   '${BASE}/v1/projects/{projectId}/images/confirm-upload',
   {
     method: 'POST',
@@ -344,11 +344,11 @@ const image = await fetch(
       Authorization: 'Bearer {token}',
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ imageId, key, size: fileBlob.size }),
+    body: JSON.stringify({ imageId, key, size: fileBlob.size, contentType: 'video/mp4' }),
   }
 ).then(r => r.json());
 
-console.log(image.url); // https://cdn.afuchat.com/cloud/images/...`} />
+console.log(media.url); // https://cdn.afuchat.com/cloud/images/...`} />
           </article>
 
           {/* Images */}
@@ -357,8 +357,8 @@ console.log(image.url); // https://cdn.afuchat.com/cloud/images/...`} />
             className={cn('scroll-mt-20 space-y-6', activeSection === 'images' ? 'block' : 'hidden')}
           >
               <div className="space-y-3 rounded-lg border border-card-border bg-card p-4 sm:p-6">
-                <h2 className="text-base font-semibold">Managing Images</h2>
-                <p className="text-sm text-muted-foreground">List, update, delete, restore, favorite, search, and filter images within a project.</p>
+                <h2 className="text-base font-semibold">Managing media</h2>
+                <p className="text-sm text-muted-foreground">List, update, delete, restore, favorite, search, and filter images, video, audio and files within a project.</p>
               </div>
               <div className="max-w-full overflow-x-auto rounded-lg border border-card-border bg-card">
                 <table className="w-full min-w-[600px] text-xs">
@@ -371,7 +371,7 @@ console.log(image.url); // https://cdn.afuchat.com/cloud/images/...`} />
                   </thead>
                   <tbody className="divide-y divide-card-border">
                     {[
-                      ['GET', '/afucloud/v1/projects/{id}/images', 'List images (search, tag, album, format, favorite filters)'],
+                      ['GET', '/afucloud/v1/projects/{id}/images', 'List media (search, tag, album, format, kind, favorite filters)'],
                       ['GET', '/afucloud/v1/projects/{id}/images/{imageId}', 'Get a single image'],
                       ['PATCH', '/afucloud/v1/projects/{id}/images/{imageId}', 'Update name, tags, or album'],
                       ['DELETE', '/afucloud/v1/projects/{id}/images/{imageId}', 'Soft delete (moves to trash)'],
@@ -395,10 +395,11 @@ console.log(image.url); // https://cdn.afuchat.com/cloud/images/...`} />
                   </tbody>
                 </table>
               </div>
-              <CodeBlock language="bash" code={`# List images with search
+              <CodeBlock language="bash" code={`# List media with search, or only the videos
 GET ${BASE}/v1/projects/{projectId}/images?search=logo&format=png&page=1&limit=50
+GET ${BASE}/v1/projects/{projectId}/images?kind=video
 
-# Update image
+# Update an item
 PATCH ${BASE}/v1/projects/{projectId}/images/{imageId}
 { "name": "New name", "tags": ["logo", "brand"], "album": "brand-assets" }
 

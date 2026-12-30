@@ -12,6 +12,10 @@ export const imagesTable = afucloudSchema.table("images", {
   originalName: text("original_name"),
   storageKey: text("storage_key").notNull(),
   format: text("format").notNull(),
+  /** What the browser reported when the file was uploaded. */
+  mimeType: text("mime_type"),
+  /** image | video | audio | file — one library holds every kind of media. */
+  mediaKind: text("media_kind").notNull().default("image"),
   size: integer("size").notNull().default(0),
   width: integer("width"),
   height: integer("height"),

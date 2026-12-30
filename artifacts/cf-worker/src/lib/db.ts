@@ -378,6 +378,9 @@ export function createDbClient(env: Env) {
       let q = `/images?project_id=eq.${projectId}&deleted_at=is.null&order=created_at.desc`;
       if (filters.search) q += `&name=ilike.*${filters.search}*`;
       if (filters.format) q += `&format=eq.${filters.format}`;
+      // One library holds every kind of media, so a caller can ask for only the
+      // videos, the audio, or the plain files.
+      if (filters.kind) q += `&media_kind=eq.${filters.kind}`;
       if (filters.album) q += `&album=eq.${filters.album}`;
       if (filters.favorite === "true") q += `&favorite=eq.true`;
       const limit = Math.min(200, parseInt(filters.limit ?? "50", 10) || 50);

@@ -242,7 +242,7 @@ export function pausedSiteHtml(reason?: string | null): string {
         <div class="footer-grid">
           <div class="footer-brand">
             <p class="footer-name">AfuCloud</p>
-            <p class="footer-tagline">Website hosting, image storage and CDN delivery from AfuChat Technologies Limited.</p>
+            <p class="footer-tagline">Website hosting, media storage and CDN delivery from AfuChat Technologies Limited.</p>
           </div>
           ${FOOTER_GROUPS.map(footerGroupHtml).join("\n          ")}
         </div>

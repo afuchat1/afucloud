@@ -5,6 +5,7 @@ import { requireAuth, requireOrganization, requireProjectAuth, type AuthRequest 
 import { generateUploadUrl, buildStorageKey, getPublicUrl, getDownloadUrl, deleteObject } from "../lib/storage";
 import { BillingError } from "../lib/billing";
 import { checkUploadQuota, type UploadQuotaCheck } from "../lib/storage-quota";
+import { mediaKindFor } from "@workspace/hosting-core";
 import crypto from "crypto";
 
 const router: IRouter = Router();
@@ -22,6 +23,8 @@ function toApiImage(img: typeof imagesTable.$inferSelect) {
     publicUrl: getPublicUrl(img.storageKey),
     downloadUrl: getDownloadUrl(img.storageKey, downloadName),
     format: img.format,
+    mimeType: img.mimeType,
+    mediaKind: img.mediaKind,
     size: img.size,
     width: img.width,
     height: img.height,
@@ -126,7 +129,7 @@ async function assertProjectAcceptsUploads(
 router.get("/v1/projects/:projectId/images", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const projectId = req.params.projectId as string;
   if (!await assertProjectOwner(projectId, req.organizationId!, res)) return;
-  const { search, tag, album, format, favorite, page = "1", limit = "50" } = req.query as Record<string, string>;
+  const { search, tag, album, format, kind, favorite, page = "1", limit = "50" } = req.query as Record<string, string>;
   const pg = Math.max(1, parseInt(page, 10) || 1);
   const lim = Math.min(200, parseInt(limit, 10) || 50);
   const offset = (pg - 1) * lim;
@@ -136,6 +139,9 @@ router.get("/v1/projects/:projectId/images", requireAuth, async (req: AuthReques
   if (tag) conditions.push(sql`${tag} = any(${imagesTable.tags})`);
   if (album) conditions.push(eq(imagesTable.album, album));
   if (format) conditions.push(eq(imagesTable.format, format));
+  // One library holds every kind of media, so a caller can ask for only the
+  // videos, the audio, or the plain files.
+  if (kind) conditions.push(eq(imagesTable.mediaKind, kind));
   if (favorite === "true") conditions.push(eq(imagesTable.favorite, true));
 
   const images = await db.select().from(imagesTable).where(and(...conditions)).orderBy(desc(imagesTable.createdAt)).limit(lim).offset(offset);
@@ -259,13 +265,22 @@ router.post("/v1/projects/:projectId/images/upload-url", requireAuth, async (req
   }
   if (!quotaCheck.allowed) { res.status(quotaCheck.status).json(quotaErrorBody(quotaCheck)); return; }
   const originalFilename = String(filename).split(/[\\/]/).pop()!.trim();
-  const ext = originalFilename.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+  // Any file is stored, so an extensionless upload keeps its bytes under a
+  // neutral one instead of being labelled as an image.
+  const ext = originalFilename.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
   const imageId = crypto.randomUUID();
   const key = buildStorageKey(req.userId!, projectId, imageId, ext);
   const uploadUrl = await generateUploadUrl(key, contentType);
   // Do not create the DB row until the browser confirms that the object upload
-  // completed. This prevents interrupted uploads from appearing as broken images.
-  res.json({ uploadUrl, imageId, key, originalName: originalFilename, name: name ?? originalFilename });
+  // completed. This prevents interrupted uploads from appearing as broken items.
+  res.json({
+    uploadUrl,
+    imageId,
+    key,
+    originalName: originalFilename,
+    name: name ?? originalFilename,
+    mediaKind: mediaKindFor(String(contentType), originalFilename),
+  });
 });
 
 // ─── Confirm upload ───────────────────────────────────────────────────────────
@@ -274,13 +289,17 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
   if (!await assertProjectAcceptsUploads(projectId, req.organizationId!, res, req.body ?? {})) return;
   const { imageId, key, width, height, size, tags, album, originalName, name, contentType, takenAt, origin } = req.body ?? {};
   if (!imageId || !key) { res.status(400).json({ error: "imageId and key are required" }); return; }
-  if (size != null && Number(size) <= 0) { res.status(400).json({ error: "Empty file — the image could not be read" }); return; }
+  if (size != null && Number(size) <= 0) { res.status(400).json({ error: "Empty file — nothing could be read" }); return; }
   const expectedPrefix = `${req.userId}/${projectId}/`;
   if (typeof key !== "string" || !key.startsWith(expectedPrefix)) {
     res.status(400).json({ error: "Invalid storage key" });
     return;
   }
   const capture = captureMetadata(takenAt, origin);
+  // What the browser reported, kept with the object so the library can group and
+  // preview a video or a recording the same way it does a photo.
+  const mimeType = typeof contentType === "string" && contentType.trim() ? contentType.trim().slice(0, 200) : null;
+  const mediaKind = mediaKindFor(mimeType, originalName ?? name ?? key);
   const [existing] = await db.select().from(imagesTable)
     .where(and(eq(imagesTable.id, imageId), eq(imagesTable.projectId, projectId))).limit(1);
   // The organization's quota is checked again here, against the confirmed size.
@@ -302,6 +321,10 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
   }
   if (existing) {
     const updates: Record<string, unknown> = { ...capture };
+    if (mimeType) {
+      updates.mimeType = mimeType;
+      updates.mediaKind = mediaKind;
+    }
     if (width != null) updates.width = width;
     if (height != null) updates.height = height;
     if (size != null) updates.size = size;
@@ -311,8 +334,8 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     res.status(200).json(toApiImage(updated));
     return;
   }
-  const normalizedOriginalName = String(originalName ?? name ?? "image").split(/[\\/]/).pop()!.trim() || "image";
-  const ext = key.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+  const normalizedOriginalName = String(originalName ?? name ?? "file").split(/[\\/]/).pop()!.trim() || "file";
+  const ext = key.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
   const updates: Record<string, unknown> = { ...capture };
   if (width != null) updates.width = width;
   if (height != null) updates.height = height;
@@ -326,6 +349,8 @@ router.post("/v1/projects/:projectId/images/confirm-upload", requireAuth, async 
     originalName: normalizedOriginalName,
     storageKey: key,
     format: ext,
+    mimeType,
+    mediaKind,
     size: Number(size ?? 0),
     tags: Array.isArray(tags) ? tags : [],
     ...updates,

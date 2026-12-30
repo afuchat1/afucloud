@@ -58,6 +58,7 @@ async function buildSnapshot(organizationId: string): Promise<AccountSnapshot> {
       name: hostingProjectsTable.name,
       repository: hostingProjectsTable.repositoryFullName,
       providerProjectName: hostingProjectsTable.providerProjectName,
+      platformHostname: hostingProjectsTable.platformHostname,
     }).from(hostingProjectsTable).where(eq(hostingProjectsTable.organizationId, organizationId)).limit(12).catch(() => []),
   ]);
 

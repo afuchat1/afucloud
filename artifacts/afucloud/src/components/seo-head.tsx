@@ -9,17 +9,17 @@ type RouteMetadata = {
 
 const routeMetadata: Record<string, RouteMetadata> = {
   '/': {
-    title: 'AfuCloud Image Storage API for Developers | Global CDN',
-    description: 'Upload, organize, and deliver images with AfuCloud’s developer-first image storage API. Get secure project controls, flexible URLs, and fast CDN delivery.',
+    title: 'AfuCloud Media Storage API for Developers | Global CDN',
+    description: 'Upload, organize, and deliver images, video, audio and files of any format with AfuCloud’s developer-first media storage API. Get secure project controls, flexible URLs, and fast CDN delivery.',
     indexable: true,
   },
   '/docs': {
-    title: 'AfuCloud API Documentation | Image Storage Integration',
-    description: 'Build with AfuCloud using guides for projects, secure image uploads, API keys, webhooks, custom domains, and CDN delivery, with practical integration examples.',
+    title: 'AfuCloud API Documentation | Media Storage Integration',
+    description: 'Build with AfuCloud using guides for projects, secure media uploads, API keys, webhooks, custom domains, and CDN delivery, with practical integration examples.',
     indexable: true,
   },
   '/roadmap': {
-    title: 'AfuCloud Product Roadmap for Image Storage & CDN',
+    title: 'AfuCloud Product Roadmap for Media Storage & CDN',
     description: 'Explore upcoming AfuCloud plans for image, video, and document storage, developer tools, team collaboration, custom domains, and faster media delivery.',
     indexable: true,
   },
@@ -29,48 +29,48 @@ const routeMetadata: Record<string, RouteMetadata> = {
     indexable: true,
   },
   '/login': {
-    title: 'Sign In to AfuCloud | Image Storage Dashboard',
-    description: 'Sign in to AfuCloud to manage your image storage projects, assets, API keys, domains, and account settings.',
+    title: 'Sign In to AfuCloud | Media Storage Dashboard',
+    description: 'Sign in to AfuCloud to manage your media storage projects, assets, API keys, domains, and account settings.',
   },
   '/register': {
-    title: 'Create an AfuCloud Account | Free Image Storage',
-    description: 'Create an AfuCloud account to start organizing and delivering images with a developer-first storage API and CDN.',
+    title: 'Create an AfuCloud Account | Free Media Storage',
+    description: 'Create an AfuCloud account to start organizing and delivering images, video, audio and files with a developer-first storage API and CDN.',
   },
   '/dashboard': {
-    title: 'AfuCloud Dashboard | Image Storage Projects',
-    description: 'Manage AfuCloud image storage projects, assets, usage, API access, and delivery settings from your account dashboard.',
+    title: 'AfuCloud Dashboard | Media Storage Projects',
+    description: 'Manage AfuCloud media storage projects, assets, usage, API access, and delivery settings from your account dashboard.',
   },
   '/projects': {
-    title: 'AfuCloud Projects | Image Storage and API Keys',
-    description: 'View and manage your AfuCloud image storage projects, project API keys, image collections, webhooks, and usage analytics.',
+    title: 'AfuCloud Projects | Media Storage and API Keys',
+    description: 'View and manage your AfuCloud media storage projects, project API keys, media collections, webhooks, and usage analytics.',
   },
   '/projects/detail': {
-    title: 'AfuCloud Project Details | Image Storage',
-    description: 'Manage images, upload settings, delivery URLs, and project configuration in your AfuCloud image storage workspace.',
+    title: 'AfuCloud Project Details | Media Storage',
+    description: 'Manage images, video, audio and files, upload settings, delivery URLs, and project configuration in your AfuCloud media storage workspace.',
   },
   '/projects/detail/api-keys': {
-    title: 'AfuCloud Project API Keys | Secure Image Storage',
-    description: 'Create and revoke scoped API keys for secure image uploads and project operations in your AfuCloud workspace.',
+    title: 'AfuCloud Project API Keys | Secure Media Storage',
+    description: 'Create and revoke scoped API keys for secure media uploads and project operations in your AfuCloud workspace.',
   },
   '/projects/detail/webhooks': {
     title: 'AfuCloud Webhooks | Project Event Notifications',
-    description: 'Configure AfuCloud project webhooks to receive delivery and image storage event notifications in your applications.',
+    description: 'Configure AfuCloud project webhooks to receive delivery and media storage event notifications in your applications.',
   },
   '/projects/detail/analytics': {
     title: 'AfuCloud Project Analytics | Image Usage',
-    description: 'Review image uploads, downloads, storage usage, and activity trends for an AfuCloud project.',
+    description: 'Review media uploads, downloads, storage usage, and activity trends for an AfuCloud project.',
   },
   '/analytics': {
     title: 'AfuCloud Analytics | Storage Usage',
-    description: 'Review image storage usage and delivery activity across your AfuCloud projects from one account view.',
+    description: 'Review media storage usage and delivery activity across your AfuCloud projects from one account view.',
   },
   '/activity': {
     title: 'AfuCloud Activity | Account and Project Events',
-    description: 'Review recent account and project events related to AfuCloud image storage, uploads, and configuration.',
+    description: 'Review recent account and project events related to AfuCloud media storage, uploads, and configuration.',
   },
   '/tokens': {
     title: 'AfuCloud API Tokens | Developer Access',
-    description: 'Manage personal AfuCloud API tokens used to access account-level developer and image storage features.',
+    description: 'Manage personal AfuCloud API tokens used to access account-level developer and media storage features.',
   },
   '/settings': {
     title: 'AfuCloud Account Settings | Billing and Security',
@@ -86,15 +86,15 @@ const routeMetadata: Record<string, RouteMetadata> = {
   },
   '/domains/dns': {
     title: 'AfuCloud DNS Setup | Custom Image Delivery Domains',
-    description: 'Review and configure DNS records for custom domains connected to AfuCloud image delivery.',
+    description: 'Review and configure DNS records for custom domains connected to AfuCloud media delivery.',
   },
   '/storage': {
     title: 'AfuCloud Storage | Manage Image Containers',
-    description: 'Browse and manage your AfuCloud storage containers, image files, and delivery URLs.',
+    description: 'Browse and manage your AfuCloud storage containers, files, and delivery URLs.',
   },
   '/404': {
     title: 'Page Not Found | AfuCloud',
-    description: 'This AfuCloud page could not be found. Return to the image storage platform homepage or visit the developer documentation.',
+    description: 'This AfuCloud page could not be found. Return to the media storage platform homepage or visit the developer documentation.',
   },
 };
 
@@ -108,8 +108,8 @@ export function SeoHead({ siteUrl }: SeoHeadProps) {
   const router = useRouter();
   const pathname = router.pathname;
   const metadata = routeMetadata[pathname] ?? {
-    title: 'AfuCloud | Developer Image Storage',
-    description: 'Manage image storage projects, secure uploads, API access, and CDN delivery with AfuCloud.',
+    title: 'AfuCloud | Developer Media Storage',
+    description: 'Manage media storage projects, secure uploads, API access, and CDN delivery with AfuCloud.',
   };
   const indexable = metadata.indexable === true && publicRoutes.has(pathname);
   const canonicalUrl = indexable && siteUrl
@@ -142,9 +142,9 @@ export function SeoHead({ siteUrl }: SeoHeadProps) {
             operatingSystem: 'Web',
             description: metadata.description,
             featureList: [
-              'Image storage and management',
-              'Secure image uploads',
-              'CDN image delivery',
+              'Media storage and management',
+              'Secure media uploads',
+              'CDN media delivery',
               'Developer REST API',
             ],
             ...(siteUrl ? { url: siteUrl } : {}),
@@ -170,7 +170,7 @@ export function SeoHead({ siteUrl }: SeoHeadProps) {
         <>
           <meta key="og:image" property="og:image" content={imageUrl} />
           <meta key="og:image:type" property="og:image:type" content="image/png" />
-          <meta key="og:image:alt" property="og:image:alt" content="AfuCloud image storage API and CDN delivery" />
+          <meta key="og:image:alt" property="og:image:alt" content="AfuCloud media storage API and CDN delivery" />
           <meta key="og:image:width" property="og:image:width" content="1200" />
           <meta key="og:image:height" property="og:image:height" content="630" />
           <meta key="twitter:image" name="twitter:image" content={imageUrl} />

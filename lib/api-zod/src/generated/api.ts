@@ -28,7 +28,9 @@ export const ListProjectsResponseItem = zod.object({
   "imageCount": zod.number().optional(),
   "storageUsed": zod.number().optional(),
   "createdAt": zod.string(),
-  "updatedAt": zod.string().nullish()
+  "updatedAt": zod.string().nullish(),
+  "pausedAt": zod.string().nullish(),
+  "pauseReason": zod.string().nullish()
 })
 export const ListProjectsResponse = zod.array(ListProjectsResponseItem)
 
@@ -50,7 +52,9 @@ export const CreateProjectResponse = zod.object({
   "imageCount": zod.number().optional(),
   "storageUsed": zod.number().optional(),
   "createdAt": zod.string(),
-  "updatedAt": zod.string().nullish()
+  "updatedAt": zod.string().nullish(),
+  "pausedAt": zod.string().nullish(),
+  "pauseReason": zod.string().nullish()
 })
 
 
@@ -70,7 +74,9 @@ export const GetProjectResponse = zod.object({
   "imageCount": zod.number().optional(),
   "storageUsed": zod.number().optional(),
   "createdAt": zod.string(),
-  "updatedAt": zod.string().nullish()
+  "updatedAt": zod.string().nullish(),
+  "pausedAt": zod.string().nullish(),
+  "pauseReason": zod.string().nullish()
 })
 
 
@@ -95,7 +101,9 @@ export const UpdateProjectResponse = zod.object({
   "imageCount": zod.number().optional(),
   "storageUsed": zod.number().optional(),
   "createdAt": zod.string(),
-  "updatedAt": zod.string().nullish()
+  "updatedAt": zod.string().nullish(),
+  "pausedAt": zod.string().nullish(),
+  "pauseReason": zod.string().nullish()
 })
 
 
@@ -140,6 +148,7 @@ export const ListImagesQueryParams = zod.object({
   "tag": zod.coerce.string().optional(),
   "album": zod.coerce.string().optional(),
   "format": zod.coerce.string().optional(),
+  "kind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('Only items of this kind of media.'),
   "favorite": zod.coerce.string().optional(),
   "page": zod.coerce.string().optional(),
   "limit": zod.coerce.string().optional()
@@ -155,6 +164,8 @@ export const ListImagesResponse = zod.object({
   "publicUrl": zod.string().nullish(),
   "downloadUrl": zod.string().optional(),
   "format": zod.string(),
+  "mimeType": zod.string().nullish().describe('The content type the browser reported for the file.'),
+  "mediaKind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('What the file is, so one library can hold every kind of media.'),
   "size": zod.number(),
   "width": zod.number().nullish(),
   "height": zod.number().nullish(),
@@ -190,6 +201,8 @@ export const GetImageResponse = zod.object({
   "publicUrl": zod.string().nullish(),
   "downloadUrl": zod.string().optional(),
   "format": zod.string(),
+  "mimeType": zod.string().nullish().describe('The content type the browser reported for the file.'),
+  "mediaKind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('What the file is, so one library can hold every kind of media.'),
   "size": zod.number(),
   "width": zod.number().nullish(),
   "height": zod.number().nullish(),
@@ -227,6 +240,8 @@ export const UpdateImageResponse = zod.object({
   "publicUrl": zod.string().nullish(),
   "downloadUrl": zod.string().optional(),
   "format": zod.string(),
+  "mimeType": zod.string().nullish().describe('The content type the browser reported for the file.'),
+  "mediaKind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('What the file is, so one library can hold every kind of media.'),
   "size": zod.number(),
   "width": zod.number().nullish(),
   "height": zod.number().nullish(),
@@ -271,6 +286,8 @@ export const ToggleImageFavoriteResponse = zod.object({
   "publicUrl": zod.string().nullish(),
   "downloadUrl": zod.string().optional(),
   "format": zod.string(),
+  "mimeType": zod.string().nullish().describe('The content type the browser reported for the file.'),
+  "mediaKind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('What the file is, so one library can hold every kind of media.'),
   "size": zod.number(),
   "width": zod.number().nullish(),
   "height": zod.number().nullish(),
@@ -302,6 +319,8 @@ export const RestoreImageResponse = zod.object({
   "publicUrl": zod.string().nullish(),
   "downloadUrl": zod.string().optional(),
   "format": zod.string(),
+  "mimeType": zod.string().nullish().describe('The content type the browser reported for the file.'),
+  "mediaKind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('What the file is, so one library can hold every kind of media.'),
   "size": zod.number(),
   "width": zod.number().nullish(),
   "height": zod.number().nullish(),
@@ -362,6 +381,8 @@ export const ConfirmUploadResponse = zod.object({
   "publicUrl": zod.string().nullish(),
   "downloadUrl": zod.string().optional(),
   "format": zod.string(),
+  "mimeType": zod.string().nullish().describe('The content type the browser reported for the file.'),
+  "mediaKind": zod.enum(['image', 'video', 'audio', 'file']).optional().describe('What the file is, so one library can hold every kind of media.'),
   "size": zod.number(),
   "width": zod.number().nullish(),
   "height": zod.number().nullish(),
