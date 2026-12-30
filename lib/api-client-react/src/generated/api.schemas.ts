@@ -238,6 +238,19 @@ export interface ProjectStats {
   favoriteImages?: number;
 }
 
+/**
+ * What the file is, so one library can hold every kind of media.
+ */
+export type ImageMediaKind = typeof ImageMediaKind[keyof typeof ImageMediaKind];
+
+
+export const ImageMediaKind = {
+  image: 'image',
+  video: 'video',
+  audio: 'audio',
+  file: 'file',
+} as const;
+
 export interface Image {
   id: string;
   projectId: string;
@@ -249,6 +262,13 @@ export interface Image {
   publicUrl?: string | null;
   downloadUrl?: string;
   format: string;
+  /**
+     * The content type the browser reported for the file.
+     * @nullable
+     */
+  mimeType?: string | null;
+  /** What the file is, so one library can hold every kind of media. */
+  mediaKind?: ImageMediaKind;
   size: number;
   /** @nullable */
   width?: number | null;
@@ -686,10 +706,24 @@ search?: string;
 tag?: string;
 album?: string;
 format?: string;
+/**
+ * Only items of this kind of media.
+ */
+kind?: ListImagesKind;
 favorite?: string;
 page?: string;
 limit?: string;
 };
+
+export type ListImagesKind = typeof ListImagesKind[keyof typeof ListImagesKind];
+
+
+export const ListImagesKind = {
+  image: 'image',
+  video: 'video',
+  audio: 'audio',
+  file: 'file',
+} as const;
 
 export type ListActivityParams = {
 projectId?: string;

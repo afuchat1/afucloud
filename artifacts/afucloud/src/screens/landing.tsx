@@ -22,8 +22,8 @@ const landingNavigation: PublicNavLink[] = [
 const products = [
   {
     icon: Image,
-    title: 'Image delivery',
-    description: 'Upload, manage, and deliver images through one API.',
+    title: 'Media delivery',
+    description: 'Upload, manage, and deliver images, video and audio through one API.',
     docs: 'images',
   },
   {
@@ -229,14 +229,14 @@ export default function LandingPage() {
       <section className="max-w-6xl mx-auto px-6 pt-24 pb-20 text-center">
         <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground mb-8">
           <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Phase 1 — Images Platform
+          One platform for every file
         </div>
         <h1 className="text-5xl md:text-6xl font-bold tracking-tight text-foreground mb-6 leading-[1.1]">
-          Image storage API<br />
+          Media storage API<br />
           <span className="text-primary">for developers</span>
         </h1>
         <p className="text-lg text-muted-foreground max-w-2xl mx-auto mb-10 leading-relaxed">
-          Upload, manage, and deliver images through one API.
+          Upload, manage, and deliver images, video, audio and files of any format through one API.
         </p>
         <div className="flex items-center justify-center gap-4">
           {canShowAccountActions && (
@@ -262,7 +262,7 @@ export default function LandingPage() {
         <div className="text-center mb-14">
           <h2 className="text-3xl font-bold tracking-tight mb-3">AfuCloud products</h2>
           <p className="text-muted-foreground max-w-xl mx-auto">
-            Image delivery, object storage, and custom domains.
+            Media delivery, object storage, and custom domains.
           </p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -522,7 +522,7 @@ export default function LandingPage() {
         <div className="max-w-6xl mx-auto px-6 py-16 text-center">
           <h2 className="text-3xl font-bold text-primary-foreground mb-4 tracking-tight">Ready to start building?</h2>
           <p className="text-primary-foreground/75 mb-8 max-w-md mx-auto">
-            Create an account to start storing and delivering images.
+            Create an account to start storing and delivering any file — images, video, audio and more.
           </p>
           <div className="flex items-center justify-center gap-4">
             {canShowAccountActions && (

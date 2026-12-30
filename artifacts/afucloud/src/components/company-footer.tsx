@@ -98,7 +98,7 @@ export function CompanyFooter({ isSignedIn, canShowAccountActions }: CompanyFoot
         <div className="grid gap-14 lg:grid-cols-[minmax(14rem,0.9fr)_minmax(0,2.1fr)] lg:gap-16">
           <div className="max-w-sm">
             <p className="text-base leading-7 text-white/65">
-              Image storage and CDN delivery.
+              Media storage and CDN delivery.
             </p>
             <p className="mt-3 text-sm leading-6 text-white/45">
               A product of AfuChat Technologies Limited. Built in Uganda.

@@ -6,6 +6,7 @@ import { generateUploadUrl, buildStorageKey, getPublicUrl, deleteObject } from "
 import { dispatchWebhook } from "./webhooks";
 import { BillingError, getOrganizationEntitlements } from "../lib/billing";
 import { formatStorageSize } from "../lib/ecosystem-plans";
+import { mediaKindFor } from "@workspace/hosting-core";
 
 const images = new Hono<{ Bindings: Env; Variables: AuthVariables }>();
 
@@ -20,6 +21,8 @@ function toApiImage(img: any, env: Env) {
     url: getPublicUrl(img.storage_key),
     publicUrl: getPublicUrl(img.storage_key),
     format: img.format,
+    mimeType: img.mime_type ?? null,
+    mediaKind: img.media_kind ?? "image",
     size: img.size,
     width: img.width,
     height: img.height,
@@ -143,12 +146,26 @@ images.post("/upload-url", requireAuth, async (c) => {
   }
   const quotaError = await storageQuotaError(db, c.get("organizationId")!, entitlements, Number(size) || 0);
   if (quotaError) return c.json(quotaError, 403);
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "jpg";
+  // Any file is stored, so an extensionless upload keeps its bytes under a
+  // neutral one instead of being labelled as an image.
+  const ext = filename.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
+  const mediaKind = mediaKindFor(String(contentType), filename);
   const imageId = crypto.randomUUID();
   const key = buildStorageKey(c.get("userId"), projectId, imageId, ext);
   const uploadUrl = await generateUploadUrl(key, contentType, c.env);
-  await db.createImage({ id: imageId, project_id: projectId, name: name ?? filename, original_name: filename, storage_key: key, format: ext, size: 0, tags: [] });
-  return c.json({ uploadUrl, imageId, key });
+  await db.createImage({
+    id: imageId,
+    project_id: projectId,
+    name: name ?? filename,
+    original_name: filename,
+    storage_key: key,
+    format: ext,
+    mime_type: String(contentType).slice(0, 200),
+    media_kind: mediaKind,
+    size: 0,
+    tags: [],
+  });
+  return c.json({ uploadUrl, imageId, key, mediaKind });
 });
 
 // POST /v1/projects/:projectId/images/confirm-upload
@@ -157,7 +174,7 @@ images.post("/confirm-upload", requireAuth, async (c) => {
   const db = createDbClient(c.env);
   const project = await db.getProject(projectId, c.get("organizationId")!);
   if (!project) return c.json({ error: "Project not found" }, 404);
-  const { imageId, key, width, height, tags, album, takenAt, origin } = await c.req.json().catch(() => ({}));
+  const { imageId, key, width, height, tags, album, takenAt, origin, contentType } = await c.req.json().catch(() => ({}));
   if (project.paused_at) {
     // The browser may already have PUT the bytes after /upload-url created a
     // size-zero row, so the refusal drops that pending upload instead of
@@ -200,6 +217,13 @@ images.post("/confirm-upload", requireAuth, async (c) => {
     return c.json(quotaError, 403);
   }
   const updates: Record<string, unknown> = {};
+  // What the browser reported, kept with the object so the library can group and
+  // preview a video or a recording the same way it does a photo.
+  const reportedType = typeof contentType === "string" && contentType.trim() ? contentType.trim().slice(0, 200) : null;
+  if (reportedType) {
+    updates.mime_type = reportedType;
+    updates.media_kind = mediaKindFor(reportedType, image.original_name ?? image.name);
+  }
   if (width != null) updates.width = width;
   if (height != null) updates.height = height;
   updates.size = uploadedObject.size;

@@ -22,7 +22,14 @@ import { API_BASE, resolveImageUrl } from '@/lib/api-base';
 import { groupImagesByMonth, inspectImageFile } from '@/lib/image-metadata';
 import { ImageGridCard } from '@/components/image-grid-card';
 import {
-  Upload, Image as ImageIcon, HardDrive, Star, Search,
+  MediaDetailPreview,
+  MediaTilePreview,
+  mediaKindLabel,
+  resolveMediaKind,
+  type MediaKind,
+} from '@/components/media-preview';
+import {
+  Upload, HardDrive, Star, Search,
   Trash2, Download, BarChart3, Key, Webhook, ArrowLeft,
   CloudUpload, X, CheckCircle2, AlertCircle, RotateCcw,
   RefreshCw, Check, Tag, FolderOpen, Layers,
@@ -59,10 +66,22 @@ interface StorageBilling {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const ALLOWED_TYPES = [
-  'image/png', 'image/jpeg', 'image/jpg', 'image/webp',
-  'image/gif', 'image/avif', 'image/svg+xml', 'image/heic',
+/** Toolbar filter over the kinds of media a project library can hold. */
+const MEDIA_KIND_FILTERS: Array<{ value: MediaKind | null; label: string }> = [
+  { value: null, label: 'All' },
+  { value: 'image', label: 'Images' },
+  { value: 'video', label: 'Videos' },
+  { value: 'audio', label: 'Audio' },
+  { value: 'file', label: 'Files' },
 ];
+
+/** Plural label of a kind, used by the empty state of a filtered library. */
+const MEDIA_KIND_PLURALS: Record<MediaKind, string> = {
+  image: 'images',
+  video: 'videos',
+  audio: 'audio',
+  file: 'files',
+};
 
 function authHeaders() {
   return { 'Content-Type': 'application/json' };
@@ -143,6 +162,7 @@ export default function ProjectDetailPage() {
   const [activeTab, setActiveTab] = useState<Tab>('images');
   const [search, setSearch] = useState('');
   const [albumFilter, setAlbumFilter] = useState<string | null>(null); // null=All, '__favs'=Favs, string=album
+  const [kindFilter, setKindFilter] = useState<MediaKind | null>(null); // null=All kinds
   const [selectedImage, setSelectedImage] = useState<Image | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [uploadQueue, setUploadQueue] = useState<UploadItem[]>([]);
@@ -177,8 +197,9 @@ export default function ProjectDetailPage() {
   });
   const { data: imagesData, isLoading: imagesLoading } = useListImages(projectId, {
     search: search || undefined,
-    limit: 200,
-  } as any);
+    kind: kindFilter ?? undefined,
+    limit: '200',
+  });
 
   const { data: trashData, isLoading: trashLoading, refetch: refetchTrash } = useQuery({
     queryKey: ['trash', projectId],
@@ -210,7 +231,7 @@ export default function ProjectDetailPage() {
         queryClient.invalidateQueries({ queryKey: getGetProjectQueryKey(projectId) }),
         queryClient.invalidateQueries({ queryKey: getListProjectsQueryKey() }),
       ]);
-      toast({ title: 'Project awake', description: 'It is serving its images and answering its API again.' });
+      toast({ title: 'Project awake', description: 'It is serving its files and answering its API again.' });
     } catch (error) {
       toast({
         title: 'Could not wake the project up',
@@ -304,6 +325,7 @@ export default function ProjectDetailPage() {
             size: item.file.size,
             originalName: item.file.name,
             name: item.file.name,
+            contentType: item.file.type || 'application/octet-stream',
             width: item.width ?? null,
             height: item.height ?? null,
             takenAt: item.takenAt ?? null,
@@ -337,27 +359,32 @@ export default function ProjectDetailPage() {
       });
       return;
     }
-    const fileArr = Array.from(files).filter(f => ALLOWED_TYPES.includes(f.type) || f.type.startsWith('image/'));
-    if (fileArr.length === 0) {
-      toast({ title: 'Unsupported format', description: 'Please upload image files', variant: 'destructive' });
-      return;
-    }
-    // Screen every file locally first: broken images are dropped here, before they
+    // Every kind of file is accepted: video, audio, PDF, archives and so on.
+    const fileArr = Array.from(files);
+    if (fileArr.length === 0) return;
+    // Only images are screened locally: broken images are dropped here, before they
     // are uploaded or shown anywhere. This is a plain file decode, not an AI call.
-    const inspected = await Promise.all(fileArr.map(async file => ({ file, inspection: await inspectImageFile(file) })));
-    const newItems: UploadItem[] = inspected.map(({ file, inspection }) => ({
-      id: crypto.randomUUID(),
+    // Anything that is not an image uploads as-is, without dimensions or capture data.
+    const inspected = await Promise.all(fileArr.map(async file => ({
       file,
-      name: file.name,
-      status: inspection.ok ? 'uploading' as const : 'error' as const,
-      progress: 0,
-      error: inspection.ok ? undefined : inspection.error,
-      broken: !inspection.ok,
-      width: inspection.width,
-      height: inspection.height,
-      takenAt: inspection.takenAt,
-      origin: inspection.origin,
-    }));
+      inspection: file.type.startsWith('image/') ? await inspectImageFile(file) : null,
+    })));
+    const newItems: UploadItem[] = inspected.map(({ file, inspection }) => {
+      const broken = Boolean(inspection && !inspection.ok);
+      return {
+        id: crypto.randomUUID(),
+        file,
+        name: file.name,
+        status: broken ? 'error' as const : 'uploading' as const,
+        progress: 0,
+        error: broken ? inspection?.error : undefined,
+        broken,
+        width: inspection?.width ?? null,
+        height: inspection?.height ?? null,
+        takenAt: inspection?.takenAt ?? null,
+        origin: inspection?.origin ?? null,
+      };
+    });
     setUploadQueue(prev => [...prev, ...newItems]);
     const dropped = newItems.filter(item => item.broken).length;
     if (dropped > 0) {
@@ -382,7 +409,7 @@ export default function ProjectDetailPage() {
   // ── Clipboard paste ───────────────────────────────────────────────────────
   useEffect(() => {
     const handler = (e: ClipboardEvent) => {
-      const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'));
+      const files = Array.from(e.clipboardData?.files ?? []);
       if (files.length > 0) { e.preventDefault(); addFiles(files); }
     };
     document.addEventListener('paste', handler);
@@ -407,14 +434,14 @@ export default function ProjectDetailPage() {
   const clearSelection = () => { setSelectedIds(new Set()); setBulkMode(false); setShowBulkAlbum(false); setShowBulkTag(false); };
 
   const handleBulkDelete = async () => {
-    if (!confirm(`Move ${selectedIds.size} image${selectedIds.size !== 1 ? 's' : ''} to the Recycle Bin?`)) return;
+    if (!confirm(`Move ${selectedIds.size} item${selectedIds.size !== 1 ? 's' : ''} to the Recycle Bin?`)) return;
     setIsBulkProcessing(true);
     await Promise.allSettled(Array.from(selectedIds).map(id =>
       customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/${id}`, { method: 'DELETE', headers: authHeaders() })
     ));
     queryClient.invalidateQueries({ queryKey: getListImagesQueryKey(projectId) });
     queryClient.invalidateQueries({ queryKey: getGetProjectStatsQueryKey(projectId) });
-    toast({ title: `${selectedIds.size} images moved to Recycle Bin` });
+    toast({ title: `${selectedIds.size} item${selectedIds.size !== 1 ? 's' : ''} moved to Recycle Bin` });
     clearSelection();
     setIsBulkProcessing(false);
   };
@@ -451,7 +478,7 @@ export default function ProjectDetailPage() {
       });
     }));
     queryClient.invalidateQueries({ queryKey: getListImagesQueryKey(projectId) });
-    toast({ title: `Tag "${tag}" added to ${selectedIds.size} images` });
+    toast({ title: `Tag "${tag}" added to ${selectedIds.size} item${selectedIds.size !== 1 ? 's' : ''}` });
     setBulkTagInput('');
     setShowBulkTag(false);
     setIsBulkProcessing(false);
@@ -466,7 +493,7 @@ export default function ProjectDetailPage() {
   };
 
   const handleSoftDelete = async (imageId: string) => {
-    if (!confirm('Move this image to the Recycle Bin?')) return;
+    if (!confirm('Move this item to the Recycle Bin?')) return;
     try {
       const res = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/${imageId}`, { method: 'DELETE', headers: authHeaders() });
       if (res.ok) {
@@ -490,7 +517,7 @@ export default function ProjectDetailPage() {
         queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
         queryClient.invalidateQueries({ queryKey: getListImagesQueryKey(projectId) });
         queryClient.invalidateQueries({ queryKey: getGetProjectStatsQueryKey(projectId) });
-        toast({ title: 'Image restored' });
+        toast({ title: 'Item restored' });
       } else toast({ title: 'Restore failed', description: 'Please try again', variant: 'destructive' });
     } catch { toast({ title: 'Restore failed', description: 'Network error', variant: 'destructive' }); }
   };
@@ -513,14 +540,14 @@ export default function ProjectDetailPage() {
   const handleEmptyTrash = async () => {
     const count = trashData?.images.length ?? 0;
     if (count === 0) return;
-    if (!confirm(`Permanently delete all ${count} images in the Recycle Bin? This cannot be undone.`)) return;
+    if (!confirm(`Permanently delete all ${count} item${count !== 1 ? 's' : ''} in the Recycle Bin? This cannot be undone.`)) return;
     try {
       const res = await customFetchResponse(`${API_BASE}/v1/projects/${projectId}/images/trash`, { method: 'DELETE', headers: authHeaders() });
       if (res.ok) {
         const data = await res.json();
         queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
         queryClient.invalidateQueries({ queryKey: ['billing', 'subscription'] });
-        toast({ title: 'Recycle Bin emptied', description: `${data.count} images permanently deleted` });
+        toast({ title: 'Recycle Bin emptied', description: `${data.count} items permanently deleted` });
       } else toast({ title: 'Failed to empty Recycle Bin', variant: 'destructive' });
     } catch { toast({ title: 'Failed to empty Recycle Bin', description: 'Network error', variant: 'destructive' }); }
   };
@@ -534,7 +561,7 @@ export default function ProjectDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['trash', projectId] });
     queryClient.invalidateQueries({ queryKey: getListImagesQueryKey(projectId) });
     queryClient.invalidateQueries({ queryKey: getGetProjectStatsQueryKey(projectId) });
-    toast({ title: `${images.length} images restored` });
+    toast({ title: `${images.length} item${images.length !== 1 ? 's' : ''} restored` });
   };
 
   // ── Detail dialog: save name/tags/album ───────────────────────────────────
@@ -618,8 +645,8 @@ export default function ProjectDetailPage() {
               </p>
               <p className="text-sm text-muted-foreground" data-testid="text-project-paused-detail">
                 {resuming
-                  ? 'It was asleep, so it is starting again. Its images and API requests come back in a moment.'
-                  : 'While it is paused its images are not served from the CDN, its API keys answer 402 and it accepts no uploads. Unpause it to use it again.'}
+                  ? 'It was asleep, so it is starting again. Its files and API requests come back in a moment.'
+                  : 'While it is paused its files are not served from the CDN, its API keys answer 402 and it accepts no uploads. Unpause it to use it again.'}
               </p>
             </div>
           </div>
@@ -643,7 +670,7 @@ export default function ProjectDetailPage() {
             <p className="break-words text-sm text-muted-foreground">{project.description}</p>
           )}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5"><ImageIcon className="h-4 w-4" />{stats?.totalImages ?? 0} images</span>
+            <span className="inline-flex items-center gap-1.5"><Layers className="h-4 w-4" />{stats?.totalImages ?? 0} files</span>
             <span className="inline-flex items-center gap-1.5"><HardDrive className="h-4 w-4" />{formatBytes(stats?.storageUsed ?? 0)}</span>
             <span className="inline-flex items-center gap-1.5"><Star className="h-4 w-4" />{stats?.favoriteImages ?? 0} favorites</span>
             <span className="inline-flex items-center gap-1.5"><BarChart3 className="h-4 w-4" />{stats?.apiRequests ?? 0} requests</span>
@@ -692,8 +719,8 @@ export default function ProjectDetailPage() {
               activeTab === tab ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {tab === 'trash' ? <Trash2 className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
-            {tab === 'images' ? 'Images' : 'Recycle Bin'}
+            {tab === 'trash' ? <Trash2 className="h-4 w-4" /> : <Layers className="h-4 w-4" />}
+            {tab === 'images' ? 'Library' : 'Recycle Bin'}
             {tab === 'images' && allImages.length > 0 && (
               <span className="text-sm font-semibold opacity-70">{allImages.length}</span>
             )}
@@ -704,7 +731,7 @@ export default function ProjectDetailPage() {
         ))}
       </div>
 
-      {/* ── IMAGES TAB ───────────────────────────────────────────────────────── */}
+      {/* ── LIBRARY TAB ──────────────────────────────────────────────────────── */}
       {activeTab === 'images' && (
         <>
           {storageFull && (
@@ -713,7 +740,7 @@ export default function ProjectDetailPage() {
               className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-sm text-destructive"
             >
               <span>
-                Storage full — uploads are paused on all your projects. Delete images or upgrade your plan to free
+                Storage full — uploads are paused on all your projects. Delete files or upgrade your plan to free
                 space.
               </span>
               <Link
@@ -730,7 +757,7 @@ export default function ProjectDetailPage() {
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="Search images"
+                  placeholder="Search files"
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   className="h-10 pl-9"
@@ -741,7 +768,7 @@ export default function ProjectDetailPage() {
                 size="icon"
                 className="h-10 w-10 shrink-0"
                 onClick={() => { setBulkMode(v => !v); setSelectedIds(new Set()); }}
-                aria-label={bulkMode ? 'Exit selection' : 'Select images'}
+                aria-label={bulkMode ? 'Exit selection' : 'Select files'}
               >
                 <Layers className="h-4 w-4" />
               </Button>
@@ -763,11 +790,25 @@ export default function ProjectDetailPage() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
                 multiple
                 onChange={e => e.target.files && addFiles(e.target.files)}
                 className="hidden"
               />
+            </div>
+
+            {/* Kind filter: any kind of media can live in the library. */}
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by kind">
+              {MEDIA_KIND_FILTERS.map(option => (
+                <button
+                  key={option.label}
+                  type="button"
+                  onClick={() => setKindFilter(option.value)}
+                  aria-pressed={kindFilter === option.value}
+                  className={filterChipClass(kindFilter === option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
 
             {(albums.length > 0 || allImages.some(img => img.favorite)) && (
@@ -927,30 +968,38 @@ export default function ProjectDetailPage() {
             ) : search.trim() ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
                 <Search className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
-                <p className="text-sm font-semibold text-foreground">No images match “{search.trim()}”</p>
+                <p className="text-sm font-semibold text-foreground">No files match “{search.trim()}”</p>
                 <button onClick={() => setSearch('')} className="mt-1 text-sm text-primary hover:underline">Clear search</button>
               </div>
             ) : albumFilter ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
                 <FolderOpen className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
                 <p className="text-sm font-semibold text-foreground">Nothing in this view</p>
-                <button onClick={() => setAlbumFilter(null)} className="mt-1 text-sm text-primary hover:underline">Show all images</button>
+                <button onClick={() => setAlbumFilter(null)} className="mt-1 text-sm text-primary hover:underline">Show all files</button>
+              </div>
+            ) : kindFilter ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
+                <Layers className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
+                <p className="text-sm font-semibold text-foreground">
+                  No {MEDIA_KIND_PLURALS[kindFilter]} in this library
+                </p>
+                <button onClick={() => setKindFilter(null)} className="mt-1 text-sm text-primary hover:underline">Show all files</button>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
                 <div className="mb-4 rounded-full border border-card-border bg-card p-3">
-                  <ImageIcon className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
+                  <Layers className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
                 </div>
-                <p className="text-base font-semibold text-foreground">No images yet</p>
+                <p className="text-base font-semibold text-foreground">No files yet</p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  {projectPaused ? 'Unpause this project to upload images.' : 'Upload images to start this gallery.'}
+                  {projectPaused ? 'Unpause this project to upload files.' : 'Upload files to start this library.'}
                 </p>
                 <Button
                   className="mt-5 gap-2"
                   onClick={() => (projectPaused ? showPausedNotice() : fileInputRef.current?.click())}
                 >
                   <Upload className="h-4 w-4" />
-                  {projectPaused ? 'Unpause to upload' : 'Upload images'}
+                  {projectPaused ? 'Unpause to upload' : 'Upload files'}
                 </Button>
               </div>
             )}
@@ -967,7 +1016,7 @@ export default function ProjectDetailPage() {
                 ? 'Loading…'
                 : trashImages.length === 0
                   ? 'Recycle Bin is empty'
-                  : `${trashImages.length} image${trashImages.length !== 1 ? 's' : ''} · not counted in storage`}
+                  : `${trashImages.length} item${trashImages.length !== 1 ? 's' : ''} · not counted in storage`}
             </p>
             {trashImages.length > 0 && (
               <div className="flex items-center gap-2">
@@ -991,18 +1040,14 @@ export default function ProjectDetailPage() {
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border/70 px-6 py-16 text-center">
               <Trash2 className="mb-3 h-8 w-8 text-muted-foreground" strokeWidth={1.5} />
               <p className="text-sm font-semibold text-foreground">Recycle Bin is empty</p>
-              <p className="mt-1 text-sm text-muted-foreground">Deleted images stay here until you remove them for good.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Deleted files stay here until you remove them for good.</p>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4">
               {trashImages.map(image => (
                 <div key={image.id} className="overflow-hidden rounded-lg border border-card-border bg-card">
-                  <div className="relative aspect-[4/3] bg-muted">
-                    <img
-                      src={resolveImageUrl(image.publicUrl || image.url)}
-                      alt={image.name}
-                      className="h-full w-full object-cover opacity-60 grayscale"
-                    />
+                  <div className="relative aspect-[4/3] overflow-hidden bg-muted opacity-60 grayscale">
+                    <MediaTilePreview image={image} />
                   </div>
                   <div className="space-y-2 p-3">
                     <div className="min-w-0">
@@ -1087,7 +1132,7 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
-      {/* ── Image detail ───────────────────────────────────────────────────────── */}
+      {/* ── Item detail ────────────────────────────────────────────────────────── */}
       <Dialog open={!!selectedImage} onOpenChange={() => setSelectedImage(null)}>
         <DialogContent
           className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-4xl overflow-hidden p-0 sm:max-h-[92vh]"
@@ -1096,16 +1141,14 @@ export default function ProjectDetailPage() {
           {selectedImage && (
             <div className="grid max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-h-[92vh] sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] sm:overflow-hidden">
               <div className="flex min-h-[200px] items-center justify-center bg-black/40 p-4 sm:min-h-0 sm:p-6">
-                <img
-                  src={resolveImageUrl(selectedImage.publicUrl || selectedImage.url)}
-                  alt={selectedImage.name}
-                  className="max-h-[40vh] w-auto max-w-full rounded object-contain sm:max-h-[80vh]"
-                />
+                <MediaDetailPreview image={selectedImage} />
               </div>
 
               <div className="min-w-0 space-y-5 overflow-y-auto p-4 sm:max-h-[92vh] sm:p-6 sm:pr-12">
                 <DialogHeader>
-                  <DialogTitle className="text-base">Image details</DialogTitle>
+                  <DialogTitle className="text-base">
+                    {mediaKindLabel(resolveMediaKind(selectedImage))} details
+                  </DialogTitle>
                 </DialogHeader>
 
                 <div className="min-w-0 space-y-1.5">
