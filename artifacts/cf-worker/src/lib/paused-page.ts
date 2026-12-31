@@ -92,8 +92,8 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         --brand-strong: #067a4a;
         --ink: #0e1512;
         --muted: #55605a;
-        --line: #e3e8e5;
-        --page: #f5f7f6;
+        --line: #e6e9e7;
+        --page: #f7f8f8;
         --surface: #ffffff;
       }
       * { box-sizing: border-box; }
@@ -141,7 +141,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         padding: 5px 11px 5px 10px;
         border: 1px solid var(--line);
         border-radius: 999px;
-        background: #f2f5f3;
+        background: #f4f6f5;
         color: var(--muted);
         font-size: 0.76rem;
         font-weight: 600;
@@ -160,17 +160,17 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         width: 100%;
         max-width: 64rem;
         margin: 0 auto;
-        padding: 48px 20px 64px;
+        padding: 40px 20px 56px;
       }
       .intro { max-width: 40rem; margin: 0 auto; text-align: center; }
       .scene {
         width: 100%;
-        max-width: 20rem;
+        max-width: 22rem;
         margin: 0 auto 26px;
-        border-radius: 22px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
         overflow: hidden;
-        background: linear-gradient(180deg, #eef7f2, #e4f2ea);
-        box-shadow: 0 1px 2px rgba(14, 21, 18, 0.06), 0 26px 50px -30px rgba(14, 21, 18, 0.45);
+        background: var(--surface);
       }
       .scene-image { display: block; width: 100%; height: auto; }
       h1 {
@@ -208,7 +208,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         padding: 24px;
         background: var(--surface);
         border: 1px solid var(--line);
-        border-radius: 16px;
+        border-radius: 12px;
       }
       .option-title {
         margin: 0;
@@ -231,7 +231,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         min-height: 44px;
         margin-top: 6px;
         padding: 11px 18px;
-        border-radius: 10px;
+        border-radius: 8px;
         border: 1px solid transparent;
         font-size: 0.92rem;
         font-weight: 600;
@@ -251,7 +251,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         border-color: #cfd8d3;
         color: var(--ink);
       }
-      .button-secondary:hover { background: #f2f5f3; border-color: #b9c4bf; }
+      .button-secondary:hover { background: #f4f6f5; border-color: #b9c4bf; }
       .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
       footer {
         border-top: 1px solid var(--line);
@@ -272,8 +272,8 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       }
       @media (min-width: 48rem) {
         .header-inner { padding: 16px 32px; }
-        main { padding: 72px 32px 88px; }
-        .scene { max-width: 26rem; margin-bottom: 32px; }
+        main { padding: 64px 32px 80px; }
+        .scene { max-width: 30rem; margin-bottom: 30px; }
         .choices { margin-top: 52px; }
         .options { grid-template-columns: 1fr 1fr; gap: 20px; }
         .option { padding: 28px; }
