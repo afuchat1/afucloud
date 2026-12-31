@@ -45,8 +45,8 @@ test("a paused site answers with the paused page, not its content", () => {
   assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v4\.webp"/);
   assert.match(html, /class="hero-art-image"[\s\S]*?alt=""/);
   assert.match(html, /This website is temporarily unavailable\./);
-  assert.match(html, /The website is currently paused and cannot be accessed\. We apologise for any inconvenience\./);
-  assert.match(html, /What would you like to do\?/);
+  assert.match(html, /Please check back soon\./);
+  assert.match(html, /class="actions"/);
   // Search engines are kept off the page, and it is not cached as the site.
   assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
   const headers = new TextDecoder().decode(files[1].content);
@@ -83,15 +83,12 @@ test("the page never says who paused the site or why", () => {
 
 test("a visitor can contact the site's owner, and only when there is an address", () => {
   const withContact = new TextDecoder().decode(pausedSiteFiles({ contactEmail: "owner@example.com" })[0].content);
-  assert.match(withContact, /I'm a client or visitor/);
-  assert.match(withContact, /please contact the website owner or developer for assistance/);
-  assert.match(withContact, /href="mailto:owner@example\.com\?subject=Website%20enquiry"[^>]*>Contact administrator</);
+  assert.match(withContact, /href="mailto:owner@example\.com\?subject=Website%20enquiry"[^>]*>Contact the site owner</);
 
-  // No address, no broken link: the option keeps its explanation and loses the button.
+  // No address, no broken link: the action simply is not there.
   const withoutContact = new TextDecoder().decode(pausedSiteFiles()[0].content);
-  assert.match(withoutContact, /please contact the website owner or developer for assistance/);
   assert.doesNotMatch(withoutContact, /mailto:/);
-  assert.doesNotMatch(withoutContact, /Contact administrator/);
+  assert.doesNotMatch(withoutContact, /Contact the site owner/);
 
   // Anything that is not an address is dropped rather than rendered.
   const unsafe = new TextDecoder().decode(pausedSiteFiles({ contactEmail: 'x"><script>' })[0].content);
@@ -103,9 +100,7 @@ test("the owner is sent to their site's hosting panel after signing in", () => {
   const projectId = "11111111-2222-3333-4444-555555555555";
   const html = new TextDecoder().decode(pausedSiteFiles({ projectId })[0].content);
 
-  assert.match(html, /I'm the website owner or developer/);
-  assert.match(html, /sign in to your AfuCloud account to review its hosting status and restore access/);
-  assert.match(html, /Manage website on AfuCloud/);
+  assert.match(html, /Restore this website/);
   const expected = `https://cloud.afuchat.com/login?returnTo=${encodeURIComponent(`/hosting?project=${projectId}`)}`;
   assert.ok(html.includes(`href="${expected}"`), "the sign-in carries the site");
 
@@ -128,10 +123,16 @@ test("the paused page carries AfuCloud branding and its footer", () => {
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{/);
   assert.match(html, /class="footer-brand"/);
   assert.match(html, /fill="#07965B"/);
-  assert.match(html, /Powered by AfuCloud/);
-  assert.match(html, /Reliable infrastructure for the web\./);
-  // Nothing from the paused site itself, and no internal error text.
-  assert.doesNotMatch(html, /Traceback|stack|error|exception/i);
+  // The page never explains the platform behind the site: no hosting, no
+  // infrastructure, no "powered by" line telling a visitor how it works.
+  assert.doesNotMatch(html, /infrastructure/i);
+  assert.doesNotMatch(html, /powered by/i);
+  // No headings, no explanation columns: the page is type, art and two actions.
+  assert.doesNotMatch(html, /<h2/);
+  assert.doesNotMatch(html, /<h3/);
+  // Nothing from the paused site itself, and no internal error text. The image's
+  // own error handler is markup, not a message, so it is not what this checks.
+  assert.doesNotMatch(html.replace(/onerror="this\.remove\(\)"/g, ""), /Traceback|stack|error|exception/i);
 });
 
 test("an active site is never taken down", async () => {

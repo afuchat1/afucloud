@@ -87,7 +87,7 @@ function manageUrl(projectId?: string | null): string {
 export function pausedSiteHtml(options: PausedPageOptions = {}): string {
   const email = contactAddress(options.contactEmail);
   const contact = email
-    ? `<a class="link" href="mailto:${escapeHtml(email)}?subject=${encodeURIComponent("Website enquiry")}">Contact administrator</a>`
+    ? `<a class="link" href="mailto:${escapeHtml(email)}?subject=${encodeURIComponent("Website enquiry")}">Contact the site owner</a>`
     : "";
 
   return `<!doctype html>
@@ -110,7 +110,6 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         --warn: #b45309;
         --page: #ffffff;
         --glow: rgba(7, 150, 91, 0.12);
-        --faint: #9aa5a0;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -122,7 +121,6 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
           --warn: #f5b458;
           --page: #0b0f0d;
           --glow: rgba(47, 191, 135, 0.16);
-          --faint: #74827b;
         }
       }
       * { box-sizing: border-box; }
@@ -188,42 +186,13 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         font-weight: 450;
         color: var(--muted);
       }
-      .details {
-        max-width: 54rem;
-        margin: 52px auto 0;
-      }
-      .details-title {
-        margin: 0 0 30px;
-        text-align: center;
-        font-size: 0.82rem;
-        font-weight: 800;
-        letter-spacing: 0.14em;
-        text-transform: uppercase;
-        color: var(--faint);
-      }
-      .columns {
-        display: grid;
-        grid-template-columns: 1fr;
-        gap: 40px;
-      }
-      .column {
+      .actions {
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        align-items: center;
+        gap: 16px;
+        margin: 44px auto 0;
       }
-      .column-title {
-        margin: 0;
-        font-size: clamp(1.15rem, 1.08rem + 0.3vw, 1.32rem);
-        font-weight: 700;
-        letter-spacing: -0.022em;
-      }
-      .column-body {
-        margin: 0;
-        font-size: 1.02rem;
-        line-height: 1.65;
-        color: var(--muted);
-      }
-      .column .button, .column .link { margin-top: 8px; align-self: flex-start; }
       .link {
         display: inline-block;
         font-size: 1rem;
@@ -275,8 +244,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       }
       .brand-mark { width: 26px; height: 26px; display: block; }
       .footer-name { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: -0.015em; }
-      .footer-tagline { margin: 0; font-size: 0.88rem; color: var(--muted); }
-      .footer-powered { margin: 0; font-size: 0.82rem; color: var(--faint); }
+
       /* Entrance: the illustration settles in first, then each line of the page
          rises a beat after the one above it. Once only, and never for a reader
          who has asked their system to reduce motion. */
@@ -292,12 +260,10 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       .warning { animation: page-rise 620ms cubic-bezier(0.16, 0.84, 0.3, 1) 130ms both; }
       h1 { animation: page-rise 680ms cubic-bezier(0.16, 0.84, 0.3, 1) 210ms both; }
       .lede { animation: page-rise 680ms cubic-bezier(0.16, 0.84, 0.3, 1) 300ms both; }
-      .details-title { animation: page-rise 620ms cubic-bezier(0.16, 0.84, 0.3, 1) 380ms both; }
-      .column:nth-child(1) { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 450ms both; }
-      .column:nth-child(2) { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 530ms both; }
-      footer { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 620ms both; }
+      .actions { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 420ms both; }
+      footer { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 520ms both; }
       @media (prefers-reduced-motion: reduce) {
-        .hero-art, .warning, h1, .lede, .details-title, .column, footer { animation: none; }
+        .hero-art, .warning, h1, .lede, .actions, footer { animation: none; }
       }
       @media (min-width: 52rem) {
         main {
@@ -305,15 +271,8 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
           background: radial-gradient(70rem 36rem at 50% 0%, var(--glow) 0%, rgba(0, 0, 0, 0) 66%);
         }
         .hero-art-image { max-width: 30rem; }
-        .details { margin-top: 64px; }
-        .columns { grid-template-columns: 1fr 1fr; gap: 56px; }
+        .actions { flex-direction: row; margin-top: 56px; }
         footer { padding: 30px 40px 38px; }
-        .footer-inner {
-          flex-direction: row;
-          justify-content: space-between;
-          text-align: left;
-        }
-        .footer-tagline { flex: 1; padding-left: 14px; }
       }
     </style>
   </head>
@@ -328,6 +287,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
             height="${ILLUSTRATION_HEIGHT}"
             alt=""
             decoding="async"
+            onerror="this.remove()"
           />
         </figure>
         <p class="warning">
@@ -335,22 +295,11 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
           <span>Website paused</span>
         </p>
         <h1>This website is temporarily unavailable.</h1>
-        <p class="lede">The website is currently paused and cannot be accessed. We apologise for any inconvenience.</p>
+        <p class="lede">Please check back soon.</p>
       </section>
-      <section class="details" aria-labelledby="details-title">
-        <h2 class="details-title" id="details-title">What would you like to do?</h2>
-        <div class="columns">
-          <article class="column">
-            <h3 class="column-title">I'm a client or visitor</h3>
-            <p class="column-body">If you're trying to access this website, please contact the website owner or developer for assistance.</p>
-            ${contact}
-          </article>
-          <article class="column">
-            <h3 class="column-title">I'm the website owner or developer</h3>
-            <p class="column-body">If you manage this website, sign in to your AfuCloud account to review its hosting status and restore access.</p>
-            <a class="button button-primary" href="${escapeHtml(manageUrl(options.projectId))}">Manage website on AfuCloud</a>
-          </article>
-        </div>
+      <section class="actions">
+        <a class="button button-primary" href="${escapeHtml(manageUrl(options.projectId))}">Restore this website</a>
+        ${contact}
       </section>
     </main>
     <footer>
@@ -359,8 +308,6 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
           ${LOGO_MARK}
           <span class="footer-name">AfuCloud</span>
         </a>
-        <p class="footer-tagline">Reliable infrastructure for the web.</p>
-        <p class="footer-powered">Powered by AfuCloud</p>
       </div>
     </footer>
   </body>

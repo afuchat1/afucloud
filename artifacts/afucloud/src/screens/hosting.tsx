@@ -27,6 +27,7 @@ import {
   type HostingProject,
 } from '@/components/hosting-project-panel';
 import { isDeploymentActive } from '@/lib/hosting-client';
+import { FrameworkLogo, frameworkLabel } from '@/components/framework-logo';
 import { OrganizationBar } from '@/components/organization-bar';
 import { RepositoryPicker } from '@/components/repository-picker';
 import {
@@ -86,18 +87,6 @@ const consoleTabs: { key: ConsoleTab; label: string }[] = [
   { key: 'deployments', label: 'Deployments' },
   { key: 'domains', label: 'Domains' },
 ];
-
-const frameworkLabels: Record<string, string> = {
-  static: 'Static site (no build)',
-  vite: 'Vite',
-  react: 'React',
-  vue: 'Vue',
-  angular: 'Angular',
-  nextjs: 'Next.js',
-  'tanstack-start': 'TanStack Start (Worker)',
-};
-
-const frameworkLabel = (value: string) => frameworkLabels[value] ?? value;
 
 type BuildSettings = {
   framework: string;
@@ -694,12 +683,20 @@ export default function HostingPage() {
                 </p>
               </div>
               {selectedRepository && (
-                <p className="text-xs text-muted-foreground" data-testid="text-detected-framework">
-                  {buildSettingsQuery.isLoading
-                    ? 'Detecting…'
-                    : buildSettingsQuery.data
-                      ? `Detected: ${frameworkLabel(framework)}`
-                      : 'Not detected'}
+                <p
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  data-testid="text-detected-framework"
+                >
+                  {buildSettingsQuery.isLoading ? (
+                    'Detecting…'
+                  ) : buildSettingsQuery.data ? (
+                    <>
+                      <FrameworkLogo framework={framework} />
+                      <span>Detected: {frameworkLabel(framework)}</span>
+                    </>
+                  ) : (
+                    'Not detected'
+                  )}
                 </p>
               )}
               {buildSettingsQuery.data?.appDirectory && (
