@@ -559,6 +559,118 @@ test("a site that is active but still shows the paused page is put back on the n
   assert.equal(writes.at(-1)?.data.serving_paused_at, null, "the site is recorded as serving again");
 });
 
+test("a paused VPS site swaps its Caddy route instead of redeploying", async () => {
+  // The site runs on AfuCloud's own server, so it is paused by pointing Caddy at
+  // the same paused page: its container is never rebuilt, stopped or redeployed.
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  let body = null;
+  globalThis.fetch = async (input, init = {}) => {
+    requests.push(`${(init.method ?? "GET").toUpperCase()} ${String(input)}`);
+    body = JSON.parse(String(init.body ?? "{}"));
+    return new Response(JSON.stringify({ paused: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const db = {
+    ...fakeDb(),
+    getUserById: async () => ({ email: "owner@example.com" }),
+  };
+  try {
+    await pauseHostedSite(
+      { VPS_RUNNER_URL: "https://runner.example.com", VPS_RUNNER_TOKEN: "runner-token" },
+      db,
+      site({
+        id: "11111111-2222-3333-4444-555555555555",
+        user_id: "user-1",
+        provider: "vps",
+        runtime: "node",
+        pause_reason: "manual",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(requests, ["POST https://runner.example.com/pause"]);
+  assert.equal(body.projectName, "afu-site-1");
+  // The page the runner serves is the one every paused site answers with.
+  assert.match(body.html, /This website is temporarily unavailable\./);
+  assert.match(body.html, /hosting%3Fproject%3D11111111-2222-3333-4444-555555555555/);
+  assert.deepEqual(
+    db.writes.map(write => write.data),
+    [{ serving_paused_at: db.writes[0].data.serving_paused_at }],
+    "the site is recorded as serving the paused page",
+  );
+});
+
+test("a VPS pause the server could not take leaves the site serving", async () => {
+  // The row says paused, but the site was never taken down, so it must not be
+  // recorded as answering with the paused page: the next attempt retries it.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: "This site's route could not be read, so it cannot be paused yet." }), {
+      status: 502,
+      headers: { "content-type": "application/json" },
+    });
+  const db = fakeDb();
+  try {
+    await pauseHostedSite(
+      { VPS_RUNNER_URL: "https://runner.example.com", VPS_RUNNER_TOKEN: "runner-token" },
+      db,
+      site({ provider: "vps", runtime: "static", pause_reason: "manual" }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.deepEqual(db.writes, [], "the site keeps serving until the pause actually takes");
+});
+
+test("resuming a VPS site points Caddy back at its container", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (input, init = {}) => {
+    requests.push(`${(init.method ?? "GET").toUpperCase()} ${String(input)}`);
+    return new Response(JSON.stringify({ resumed: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const db = fakeDb();
+  let restored;
+  try {
+    restored = await resumeHostedSite(
+      { VPS_RUNNER_URL: "https://runner.example.com", VPS_RUNNER_TOKEN: "runner-token" },
+      db,
+      site({ provider: "vps", runtime: "node", serving_paused_at: "2026-12-28T10:05:00.000Z" }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(restored, true);
+  assert.deepEqual(requests, ["POST https://runner.example.com/resume"]);
+  assert.equal(db.writes.at(-1)?.data.serving_paused_at, null, "the site is recorded as serving again");
+});
+
+test("a VPS site whose server is not connected is not reported as paused", async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => {
+    called = true;
+    return new Response("{}", { status: 200 });
+  };
+  const db = fakeDb();
+  try {
+    await pauseHostedSite({}, db, site({ provider: "vps", runtime: "static", pause_reason: "manual" }));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(called, false, "nothing is called without a connected server");
+  assert.deepEqual(db.writes, [], "the site keeps serving and the pause is retried later");
+});
+
 test("the CDN marker is written beside the project's images", () => {
   // The API worker writes the marker and the CDN worker reads it, so both have
   // to agree on the key even though they never share code.

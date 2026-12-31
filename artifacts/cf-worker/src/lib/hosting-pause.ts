@@ -15,6 +15,12 @@
  * never removes a DNS record — a paused site is a site that answers, not one
  * that fails.
  *
+ * Sites on AfuCloud's own server are paused without being touched: their
+ * container keeps running and Caddy, which routes their addresses to it, is
+ * pointed at the same paused page instead (see `vps-pause.ts`). A resume points
+ * Caddy back at the container, so a pause and a resume there are a config reload
+ * rather than a rebuild or a redeploy.
+ *
  * The page is the same one whatever the reason: a site a person paused and a
  * site AfuCloud paused for billing answer with the identical page, which never
  * says which of the two happened. The reason stays in the row, for the
@@ -48,6 +54,7 @@ import {
 } from "./cloudflare-workers";
 import { hostingCnameDomain } from "./hosting-dns";
 import { enqueueEmailForUser } from "./email-outbox";
+import { pauseVpsSite, resumeVpsSite } from "./vps-pause";
 import {
   PAUSED_PAGE_DEPLOYMENT_MESSAGE,
   pausedSiteFiles,
@@ -139,14 +146,19 @@ function providerAccountId(env: Env, project: any): string {
  */
 export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<void> {
   if (!project?.provider_project_name || !project.paused_at || project.serving_paused_at) return;
-  const token = getCloudflarePlatformAccessToken(env);
   // One page for every pause, whatever the reason: the row keeps the reason, the
   // page only says the site is unavailable.
   const page = await pausedPageFor(db, project);
   let pausedVersionId: string | null = null;
   let pausedDeploymentId: string | null = null;
   try {
-    if (project.runtime === "worker") {
+    if (project.provider === "vps") {
+      // A site on AfuCloud's own server keeps its container running: the pause
+      // swaps the route Caddy serves for it, so nothing is rebuilt or redeployed
+      // and a resume needs no new deployment either.
+      await pauseVpsSite(env, project, pausedSiteHtml(page));
+    } else if (project.runtime === "worker") {
+      const token = getCloudflarePlatformAccessToken(env);
       // The version serving now is the one a resume has to bring back, so it is
       // read before the paused page replaces it.
       pausedVersionId = await currentWorkerVersionId(
@@ -163,6 +175,7 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
         pausedSiteHtml(page),
       );
     } else {
+      const token = getCloudflarePlatformAccessToken(env);
       const deployment = await createDirectUploadPagesDeployment(
         token,
         providerAccountId(env, project),
@@ -308,9 +321,13 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
   // nothing to restore either.
   if (!project?.provider_project_name) return false;
   if (!project.serving_paused_at) return true;
-  const token = getCloudflarePlatformAccessToken(env);
   try {
-    if (project.runtime === "worker") {
+    if (project.provider === "vps") {
+      // The site's container never stopped running, so pointing Caddy back at it
+      // is the whole resume: there is no deployment to build or roll back.
+      await resumeVpsSite(env, project);
+    } else if (project.runtime === "worker") {
+      const token = getCloudflarePlatformAccessToken(env);
       // The paused page is what the site's Worker serves now, so the version from
       // before the pause is deployed again before the addresses are checked.
       await restoreWorkerSiteVersion(env, project, token);
@@ -329,7 +346,7 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         await restoreWorkerCustomDomains(env, db, project, token);
       }
     } else {
-      await restorePagesSiteVersion(env, db, project, token);
+      await restorePagesSiteVersion(env, db, project, getCloudflarePlatformAccessToken(env));
     }
     // Only a site that is actually serving again is recorded as serving again.
     await db.updateHostingProject(project.id, project.organization_id, {
