@@ -10,6 +10,9 @@
       "path": "./lib/cloudflare-integration"
     },
     {
+      "path": "./lib/afucloud-dns"
+    },
+    {
       "path": "./lib/hosting-core"
     },
     {

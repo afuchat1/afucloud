@@ -1,5 +1,13 @@
 import { Hono } from "hono";
 import { buildDnsRecordPayload, cloudflareApi, CloudflareRequestError } from "@workspace/cloudflare-integration";
+import {
+  afuCreateRecord,
+  afuDeleteZone,
+  afuEnsureZone,
+  afuListRecords,
+  afuNameservers,
+  afuZone,
+} from "@workspace/afucloud-dns";
 import type { Env, AuthVariables } from "../types";
 import { createDbClient } from "../lib/db";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
@@ -200,6 +208,14 @@ domains.post("/", requireAuth, async (c) => {
     hostname,
     verification_token: `afu_verify_${crypto.randomUUID().replace(/-/g, "")}`,
   });
+  // AfuCloud DNS takes the zone straight away, so the domain page can show the
+  // AfuCloud nameservers the customer points their registrar at.
+  await afuEnsureZone(c.env, hostname, [{
+    type: "TXT",
+    name: `_afu-verification.${hostname}`,
+    content: domain.verification_token,
+    ttl: 1,
+  }]).catch(() => null);
   return c.json(apiDomain(domain, [], c.env), 201);
 });
 
@@ -252,6 +268,35 @@ domains.get("/:id/provider", requireAuth, async (c) => {
   const hostname = String(domain.hostname).toLowerCase();
 
   const purchased = await registeredThroughAfuCloud(db, c.get("userId"), hostname);
+  // A zone on AfuCloud's own nameservers is the platform's DNS, so it is
+  // reported first and its nameservers are the ones the customer sets at their
+  // registrar.
+  // Every domain connected to AfuCloud gets its zone on our own nameservers,
+  // including domains connected before AfuCloud ran its own DNS.
+  const afu = await afuEnsureZone(c.env, hostname, [{
+    type: "TXT",
+    name: `_afu-verification.${hostname}`,
+    content: domain.verification_token,
+    ttl: 1,
+  }]).catch(error => {
+    console.warn(JSON.stringify({
+      event: "afucloud.dns.zone_provision_failed",
+      hostname,
+      message: error instanceof Error ? error.message : String(error),
+    }));
+    return null;
+  });
+  if (afu) {
+    return c.json({
+      provider: "afucloud",
+      providerName: "AfuCloud DNS",
+      nameservers: afuNameservers(c.env),
+      assignedNameservers: afuNameservers(c.env),
+      purchased,
+      managed: true,
+      canAutoConfigure: true,
+    });
+  }
   let zone: PlatformZone | null = null;
   try {
     zone = await findPlatformZone(c.env, hostname);
@@ -280,6 +325,7 @@ domains.get("/:id/provider", requireAuth, async (c) => {
     provider: info.kind,
     providerName: info.name,
     nameservers: info.nameservers,
+    assignedNameservers: afuNameservers(c.env),
     purchased,
     managed: false,
     canAutoConfigure: info.kind === "cloudflare",
@@ -296,6 +342,53 @@ domains.post("/:id/configure", requireAuth, async (c) => {
   const domain = await db.getDomain(c.req.param("id"), userId);
   if (!domain) return c.json({ error: "Domain not found" }, 404);
   const hostname = String(domain.hostname).toLowerCase();
+
+  // AfuCloud DNS holds this zone itself, so the ownership record is written
+  // straight into our own nameservers.
+  const afu = await afuZone(c.env, hostname).catch(() => null);
+  if (afu) {
+    const recordName = `_afu-verification.${hostname}`;
+    try {
+      const existing = (await afuListRecords(c.env, afu)).find(record =>
+        record.type === "TXT" &&
+        record.name.toLowerCase() === recordName.toLowerCase() &&
+        normalizeTxt(record.content) === domain.verification_token,
+      );
+      if (!existing) {
+        await afuCreateRecord(c.env, afu, {
+          type: "TXT",
+          name: recordName,
+          content: domain.verification_token,
+          ttl: 1,
+        });
+      }
+      const updated = domain.verification_status === "verified" ? domain : await db.updateDomain(domain.id, userId, {
+        verification_status: "verified",
+        ssl_status: "pending",
+        dns_status: "configured",
+        verified_at: new Date().toISOString(),
+      });
+      if (updated && domain.verification_status !== "verified") {
+        try {
+          await enqueueDomainEmail(db, userId, domain.hostname, "domain_verified", `domain-verified:${domain.id}`);
+        } catch {
+          console.error("[AfuCloud Email] domain verification message could not be queued");
+        }
+      }
+      return c.json({
+        domain: await domainResponse(db, domain.id, userId, c.env),
+        zone: { id: afu.id, name: afu.name },
+        created: !existing,
+        message: existing
+          ? "AfuCloud DNS already holds this domain's ownership record."
+          : "AfuCloud DNS holds this domain and added the ownership record.",
+      });
+    } catch (error) {
+      return c.json({
+        error: error instanceof Error ? error.message : "AfuCloud DNS could not configure this domain.",
+      }, 502);
+    }
+  }
 
   try {
     const token = getCloudflarePlatformAccessToken(c.env);
@@ -457,6 +550,8 @@ domains.delete("/:id", requireAuth, async (c) => {
     return c.json({ error: "Disconnect this domain from its storage containers before removing it" }, 409);
   }
   await db.deleteDomain(domain.id, c.get("userId"));
+  // AfuCloud answered for this domain, so the zone goes with it.
+  await afuDeleteZone(c.env, domain.hostname).catch(() => null);
   return c.json({ message: "Domain removed" });
 });
 

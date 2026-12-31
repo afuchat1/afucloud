@@ -48,6 +48,8 @@ type ProviderInfo = {
   provider: 'afucloud' | 'cloudflare' | 'other';
   providerName: string;
   nameservers: string[];
+  /** The nameservers AfuCloud assigns to every domain it holds a zone for. */
+  assignedNameservers?: string[];
   purchased: boolean;
   managed: boolean;
   canAutoConfigure: boolean;
@@ -139,6 +141,8 @@ export default function DomainDnsPage() {
     (!filter || `${record.name} ${record.content} ${record.comment ?? ''}`.toLowerCase().includes(filter.toLowerCase()))
   ), [recordList, typeFilter, filter]);
   const matchedZone = recordsQuery.data?.zone;
+  const assignedNameservers = provider.data?.assignedNameservers ?? [];
+  const currentNameservers = provider.data?.nameservers ?? [];
 
   const reloadRecords = async () => {
     await queryClient.invalidateQueries({ queryKey: recordsQuery.queryKey });
@@ -281,6 +285,24 @@ export default function DomainDnsPage() {
               : provider.data?.provider === 'afucloud'
                 ? "AfuCloud holds this domain's DNS, so its records are managed here once AfuCloud can read the zone."
                 : "This domain's DNS is managed at your provider, so records are changed there."}</p></div>}
+        </div>
+        <div className="rounded-xl border border-card-border bg-card p-4" data-testid="dns-nameservers">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><ShieldCheck className="h-4 w-4 text-primary" />AfuCloud nameservers</div>
+          {assignedNameservers.length ? <>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {provider.data?.provider === 'afucloud'
+                ? 'Set these at your registrar. AfuCloud DNS then answers for every record below, and an NS record hands any subdomain to another provider.'
+                : `Set these at your registrar to move this domain's DNS to AfuCloud. It currently answers from ${currentNameservers.join(', ')}.`}
+            </p>
+            <ul className="mt-3 space-y-2">
+              {assignedNameservers.map(nameserver => <li key={nameserver} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+                <span className="font-mono text-sm">{nameserver}</span>
+                <Button type="button" size="sm" variant="ghost" onClick={() => copy(nameserver)} aria-label={`Copy ${nameserver}`} data-testid={`copy-nameserver-${nameserver}`}><Copy className="h-4 w-4" /></Button>
+              </li>)}
+            </ul>
+          </> : <p className="mt-2 text-xs text-muted-foreground">
+            {provider.isLoading ? 'Checking this domain\'s nameservers…' : 'AfuCloud DNS is not holding this domain\'s zone yet. Add the domain to your AfuCloud account to get its nameservers.'}
+          </p>}
         </div>
         <div className="rounded-xl border border-card-border bg-card p-4" data-testid="public-dns-status">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground"><Globe2 className="h-4 w-4 text-primary" />Public DNS propagation</div>

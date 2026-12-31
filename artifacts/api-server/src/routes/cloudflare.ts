@@ -20,6 +20,15 @@ import {
   verifyOAuthStateClaims,
 } from "@workspace/cloudflare-integration";
 import {
+  afuCreateRecord,
+  afuDeleteRecord,
+  afuListRecords,
+  afuNameservers,
+  afuUpdateRecord,
+  afuZone,
+  AfuDnsError,
+} from "@workspace/afucloud-dns";
+import {
   cloudflareConnectionsTable,
   db,
   domainsTable,
@@ -281,9 +290,11 @@ function recordId(value: string): string {
 }
 
 function sendKnownError(res: Response, error: unknown): boolean {
-  const status = typeof error === "object" && error !== null && "status" in error
-    ? Number((error as { status: unknown }).status)
-    : 0;
+  const status = error instanceof AfuDnsError
+    ? error.status
+    : typeof error === "object" && error !== null && "status" in error
+      ? Number((error as { status: unknown }).status)
+      : 0;
   if (status >= 400 && status < 500) {
     res.status(status).json({ error: error instanceof Error ? error.message : "Request failed" });
     return true;
@@ -434,6 +445,16 @@ router.get("/v1/domains/:domainId/dns-records", guarded(async (req, res) => {
   try {
     const userId = (req as AuthRequest).userId!;
     const domain = await ownedDomain(req, userId);
+    const afu = await afuZone(process.env, domain.hostname).catch(() => null);
+    if (afu) {
+      const search = String(req.query.search ?? "").toLowerCase();
+      const type = String(req.query.type ?? "").toUpperCase();
+      const records = (await afuListRecords(process.env, afu)).filter(record =>
+        (!search || record.name.toLowerCase().includes(search) || record.content.toLowerCase().includes(search)) &&
+        (!type || record.type === type));
+      res.json({ zone: { ...afu, nameservers: afuNameservers(process.env) }, records, total: records.length });
+      return;
+    }
     const accessToken = await accessTokenFor(userId);
     const zone = await zoneForDomain(accessToken, domain.hostname);
     const search = String(req.query.search ?? "").toLowerCase();
@@ -646,6 +667,18 @@ router.post("/v1/domains/:domainId/dns-records", guarded(async (req, res) => {
   try {
     const userId = (req as AuthRequest).userId!;
     const domain = await ownedDomain(req, userId);
+    const afu = await afuZone(process.env, domain.hostname).catch(() => null);
+    if (afu) {
+      const payload = buildDnsRecordPayload(req.body ?? {}, afu.name);
+      res.status(201).json(await afuCreateRecord(process.env, afu, {
+        type: String(payload.type),
+        name: String(payload.name),
+        content: String(payload.content ?? ""),
+        ttl: typeof payload.ttl === "number" ? payload.ttl : undefined,
+        priority: typeof payload.priority === "number" ? payload.priority : null,
+      }));
+      return;
+    }
     const accessToken = await accessTokenFor(userId);
     const zone = await zoneForDomain(accessToken, domain.hostname);
     const payload = buildDnsRecordPayload(req.body ?? {}, zone.name);
@@ -666,6 +699,18 @@ router.patch("/v1/domains/:domainId/dns-records/:recordId", guarded(async (req, 
   try {
     const userId = (req as AuthRequest).userId!;
     const domain = await ownedDomain(req, userId);
+    const afu = await afuZone(process.env, domain.hostname).catch(() => null);
+    if (afu) {
+      const payload = buildDnsRecordPayload(req.body ?? {}, afu.name);
+      res.json(await afuUpdateRecord(process.env, afu, req.params.recordId as string, {
+        type: String(payload.type),
+        name: String(payload.name),
+        content: String(payload.content ?? ""),
+        ttl: typeof payload.ttl === "number" ? payload.ttl : undefined,
+        priority: typeof payload.priority === "number" ? payload.priority : null,
+      }));
+      return;
+    }
     const accessToken = await accessTokenFor(userId);
     const zone = await zoneForDomain(accessToken, domain.hostname);
     const id = recordId(req.params.recordId as string);
@@ -695,6 +740,12 @@ router.delete("/v1/domains/:domainId/dns-records/:recordId", guarded(async (req,
   try {
     const userId = (req as AuthRequest).userId!;
     const domain = await ownedDomain(req, userId);
+    const afu = await afuZone(process.env, domain.hostname).catch(() => null);
+    if (afu) {
+      await afuDeleteRecord(process.env, afu, req.params.recordId as string);
+      res.json({ message: "DNS record deleted" });
+      return;
+    }
     const accessToken = await accessTokenFor(userId);
     const zone = await zoneForDomain(accessToken, domain.hostname);
     const id = recordId(req.params.recordId as string);
@@ -713,6 +764,21 @@ router.post("/v1/domains/:domainId/dns-records/:recordId/verify", guarded(async 
   try {
     const userId = (req as AuthRequest).userId!;
     const domain = await ownedDomain(req, userId);
+    const afu = await afuZone(process.env, domain.hostname).catch(() => null);
+    if (afu) {
+      const record = (await afuListRecords(process.env, afu))
+        .find(item => item.id === (req.params.recordId as string));
+      if (!record) { res.status(404).json({ error: "DNS record not found in this zone" }); return; }
+      const answers = await publicDns(record.name, record.type);
+      res.json({
+        recordId: record.id,
+        cloudflareVerified: true,
+        publiclyVisible: answers.length > 0,
+        answers,
+        checkedAt: new Date().toISOString(),
+      });
+      return;
+    }
     const accessToken = await accessTokenFor(userId);
     const zone = await zoneForDomain(accessToken, domain.hostname);
     const id = recordId(req.params.recordId as string);
