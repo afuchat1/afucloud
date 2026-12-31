@@ -47,7 +47,6 @@ import {
   listGitHubRepositoryBranches,
   listGitHubUserInstallations,
   randomUrlSafeToken,
-  readGitHubRepositoryFile,
   redactSecretValues,
   resumeBlocker,
   siteAddressName,
@@ -65,7 +64,6 @@ import {
   listWorkerDomains,
 } from "../lib/cloudflare-workers";
 import { frameworkCommands, resolveBuildPlan } from "../lib/framework-detect";
-import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
 import {
   finalizeRunnerDeployment,
   processHostingDeploymentById,
@@ -631,19 +629,6 @@ async function configurePagesEnvironment(
   });
 }
 
-/** Reads the first Next config file the app actually ships, wherever it lives. */
-async function readNextConfig(
-  token: string,
-  repositoryFullName: string,
-  rootDirectory: string,
-): Promise<string | null> {
-  for (const path of nextConfigPaths(rootDirectory)) {
-    const contents = await readGitHubRepositoryFile(token, repositoryFullName, path);
-    if (contents !== null) return contents;
-  }
-  return null;
-}
-
 function asGitHubRepository(value: GitHubRepository) {
   return {
     id: String(value.id),
@@ -932,21 +917,15 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     // A monorepo root has no framework of its own, so the plan comes from the
     // workspace app that actually builds instead of the raw repository.
     const plan = await resolveBuildPlan(token, repositoryFullName, rootDirectory);
-    const framework = plan.framework;
-    const appDirectory = plan.directory ?? rootDirectory;
-    let staticExportRequired = false;
-    if (framework === "nextjs") {
-      const nextConfig = await readNextConfig(token, repositoryFullName, appDirectory);
-      staticExportRequired = !hasStaticExport(nextConfig);
-    }
     return c.json({
-      framework,
+      framework: plan.framework,
+      // The runtime the site is actually created with: a server-rendered app
+      // such as Next.js runs as an application, never as a static site.
       runtime: plan.runtime,
       installCommand: plan.installCommand,
       buildCommand: plan.buildCommand,
       outputDirectory: plan.outputDirectory,
       appDirectory: plan.directory,
-      staticExportRequired,
     });
   } catch (error) {
     const result = requestError(error);
@@ -1132,9 +1111,10 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       };
     const detectedFramework = plan.framework;
     // A server-rendered framework has no static files to publish, so its
-    // runtime decides how the site is deployed: as a Cloudflare Worker.
-    const serverRendered = runtime === "worker" || plan.runtime === "worker" ||
-      detectedFramework === "nextjs" || detectedFramework === "tanstack-start";
+    // runtime decides how the site is deployed: as an application, never as a
+    // static upload. The plan already carries that runtime for the framework it
+    // detected, Next.js included.
+    const serverRendered = runtime === "worker" || plan.runtime === "worker";
     const projectRuntime: "static" | "worker" | "node" | "python" = requestedProvider
       // AfuCloud's server runs server-rendered apps as Node.js containers,
       // Python applications in a Python image, and everything else as a static
@@ -1165,22 +1145,6 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
         runtimeUnavailable: true,
       }, 422);
     }
-    if (detectedFramework === "nextjs" && projectRuntime === "static") {
-      // The app can live in a workspace folder, so its config is read there.
-      const nextConfig = await readNextConfig(
-        token,
-        repository.full_name,
-        plan.directory ?? rootDirectory,
-      );
-      if (!hasStaticExport(nextConfig)) {
-        return c.json({
-          error: "Next.js requires static export configuration (output: 'export') for AfuCloud hosting. Server-rendered Next.js apps need a dedicated runtime.",
-          runtimeUnavailable: true,
-        }, 422);
-      }
-      resolvedOutputDirectory ??= "out";
-    }
-
     const resolvedInstallCommand = installCommand ?? plan.installCommand;
     const resolvedBuildCommand = buildCommand ?? plan.buildCommand;
 

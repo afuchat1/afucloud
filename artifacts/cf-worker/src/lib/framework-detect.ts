@@ -33,12 +33,23 @@ export interface BuildPlan {
 }
 
 /**
+ * Frameworks that render on the server. Their build produces no folder of static
+ * files to upload, so the site runs as an application instead: a Cloudflare
+ * Worker on the edge, a Node.js container on AfuCloud's own server. Next.js is
+ * one of them: it is built and deployed through its own server bundle, whether
+ * or not its config opts into `output: 'export'`.
+ */
+export function isServerRenderedFramework(framework: Framework): boolean {
+  return framework === "nextjs" || framework === "tanstack-start";
+}
+
+/**
  * A framework that renders on the server cannot be published as static files:
- * its build has no index.html to upload. TanStack Start deploys as a Cloudflare
- * Worker, so the runtime follows the framework that was detected.
+ * its build has no index.html to upload, so the runtime follows the framework
+ * that was detected.
  */
 export function runtimeForFramework(framework: Framework): Runtime {
-  return framework === "tanstack-start" ? "worker" : "static";
+  return isServerRenderedFramework(framework) ? "worker" : "static";
 }
 
 /**

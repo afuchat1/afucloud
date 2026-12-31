@@ -93,7 +93,7 @@ const frameworkLabels: Record<string, string> = {
   react: 'React',
   vue: 'Vue',
   angular: 'Angular',
-  nextjs: 'Next.js (static export)',
+  nextjs: 'Next.js',
   'tanstack-start': 'TanStack Start (Worker)',
 };
 
@@ -108,7 +108,6 @@ type BuildSettings = {
   outputDirectory: string | null;
   /** The workspace folder a monorepo site builds from, or null at the root. */
   appDirectory: string | null;
-  staticExportRequired: boolean;
 };
 
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
@@ -711,11 +710,6 @@ export default function HostingPage() {
               {buildSettingsQuery.data?.runtime === 'worker' && (
                 <p className="text-[11px] text-muted-foreground" data-testid="text-site-runtime">
                   This app renders on the server, so AfuCloud deploys it as a server-rendered site.
-                </p>
-              )}
-              {buildSettingsQuery.data?.staticExportRequired && (
-                <p className="text-xs text-destructive">
-                  This Next.js app has no static export configured, so AfuCloud cannot build it yet.
                 </p>
               )}
               <div className="space-y-2">

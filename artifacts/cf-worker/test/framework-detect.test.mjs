@@ -259,6 +259,51 @@ test("a TanStack Start workspace app is planned as a Worker site", async () => {
   }
 });
 
+test("a Next.js app is planned as a server-rendered site, not a static upload", async () => {
+  // A Next app that does not opt into `output: 'export'` has no folder of static
+  // files, so it is deployed as an application. Treating it as a static site is
+  // what made AfuCloud reject Next.js projects it can in fact build.
+  const nextAppPackage = JSON.stringify({
+    name: "my-next-app",
+    private: true,
+    scripts: { build: "next build", start: "next start" },
+    dependencies: { next: "^15.0.0", react: "^19.1.0" },
+  });
+  const restore = stubGitHub({ "package.json": nextAppPackage });
+  try {
+    const plan = await resolveBuildPlan("token", REPO, ".");
+    assert.equal(plan.framework, "nextjs");
+    assert.equal(plan.runtime, "worker");
+    assert.equal(plan.outputDirectory, null);
+  } finally {
+    restore();
+  }
+});
+
+test("a Next.js workspace app is planned as a server-rendered site", async () => {
+  const nextAppPackage = JSON.stringify({
+    name: "my-next-app",
+    private: true,
+    scripts: { build: "next build" },
+    dependencies: { next: "^15.0.0", react: "^19.1.0" },
+  });
+  const restore = stubGitHub({
+    "": ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "artifacts"],
+    "package.json": monorepoRootPackage,
+    "pnpm-workspace.yaml": pnpmWorkspace,
+    artifacts: ["my-next-app"],
+    "artifacts/my-next-app/package.json": nextAppPackage,
+  });
+  try {
+    const plan = await resolveBuildPlan("token", REPO, ".");
+    assert.equal(plan.framework, "nextjs");
+    assert.equal(plan.runtime, "worker");
+    assert.equal(plan.directory, "artifacts/my-next-app");
+  } finally {
+    restore();
+  }
+});
+
 test("a static site keeps the static runtime", async () => {
   const restore = stubGitHub({ "package.json": viteAppPackage });
   try {
