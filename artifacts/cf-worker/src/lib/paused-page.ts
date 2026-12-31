@@ -32,7 +32,8 @@ const DASHBOARD_URL = "https://cloud.afuchat.com";
 /**
  * The illustration above the message: AfuCloud's own robot taking a break. It
  * is served from the dashboard, which is never paused, so every paused site
- * shows the same picture and no paused site has to carry its own copy.
+ * shows the same picture and no paused site has to carry its own copy. It is
+ * drawn on white, so it sits directly on the white page with no frame.
  */
 const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration.webp`;
 const ILLUSTRATION_WIDTH = 1440;
@@ -90,11 +91,9 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         color-scheme: light;
         --brand: #07965b;
         --brand-strong: #067a4a;
-        --ink: #0e1512;
-        --muted: #55605a;
-        --line: #e6e9e7;
-        --page: #f7f8f8;
-        --surface: #ffffff;
+        --ink: #0b1210;
+        --muted: #5b6560;
+        --line: #e9ecea;
       }
       * { box-sizing: border-box; }
       html { -webkit-text-size-adjust: 100%; }
@@ -103,7 +102,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         min-height: 100vh;
         display: flex;
         flex-direction: column;
-        background: var(--page);
+        background: #ffffff;
         color: var(--ink);
         font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         font-size: 16px;
@@ -111,14 +110,12 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         -webkit-font-smoothing: antialiased;
       }
       a { color: inherit; }
-      .site-header {
-        background: var(--surface);
-        border-bottom: 1px solid var(--line);
-      }
+      .site-header { border-bottom: 1px solid var(--line); background: #ffffff; }
       .header-inner {
-        max-width: 64rem;
+        max-width: 72rem;
         margin: 0 auto;
-        padding: 14px 20px;
+        padding: 0 20px;
+        min-height: 60px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -127,113 +124,107 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       .brand {
         display: inline-flex;
         align-items: center;
-        gap: 10px;
+        gap: 9px;
         text-decoration: none;
         color: var(--ink);
       }
-      .brand-mark { width: 28px; height: 28px; display: block; }
-      .brand-name { font-size: 1.02rem; font-weight: 700; letter-spacing: -0.01em; }
+      .brand-mark { width: 24px; height: 24px; display: block; }
+      .brand-name { font-size: 0.98rem; font-weight: 600; letter-spacing: -0.01em; }
       .status {
         display: inline-flex;
         align-items: center;
-        gap: 7px;
+        gap: 8px;
         margin: 0;
-        padding: 5px 11px 5px 10px;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        background: #f4f6f5;
         color: var(--muted);
-        font-size: 0.76rem;
+        font-size: 0.71rem;
         font-weight: 600;
-        letter-spacing: 0.01em;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
         white-space: nowrap;
       }
       .status-dot {
-        width: 7px;
-        height: 7px;
+        width: 6px;
+        height: 6px;
         border-radius: 50%;
-        background: #9aa4a0;
+        background: #a4aeaa;
         flex: none;
       }
       main {
         flex: 1;
         width: 100%;
-        max-width: 64rem;
+        max-width: 72rem;
         margin: 0 auto;
-        padding: 40px 20px 56px;
+        padding: 52px 20px 64px;
       }
-      .intro { max-width: 40rem; margin: 0 auto; text-align: center; }
-      .scene {
-        width: 100%;
-        max-width: 22rem;
-        margin: 0 auto 26px;
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        overflow: hidden;
-        background: var(--surface);
-      }
+      .intro { max-width: 36rem; margin: 0 auto; text-align: center; }
+      .scene { width: 100%; max-width: 19rem; margin: 0 auto 18px; }
       .scene-image { display: block; width: 100%; height: auto; }
       h1 {
-        margin: 0 0 14px;
-        font-size: clamp(1.55rem, 1.15rem + 1.5vw, 2.1rem);
-        line-height: 1.25;
+        margin: 0 0 12px;
+        font-size: clamp(1.5rem, 1.22rem + 1.1vw, 1.9rem);
+        line-height: 1.3;
         font-weight: 600;
-        letter-spacing: -0.022em;
+        letter-spacing: -0.021em;
       }
       .lede {
-        margin: 0;
-        font-size: 1rem;
+        margin: 0 auto;
+        max-width: 32rem;
+        font-size: 0.97rem;
         line-height: 1.7;
         color: var(--muted);
       }
-      .choices { margin-top: 40px; }
+      .choices {
+        max-width: 44rem;
+        margin: 44px auto 0;
+        padding-top: 32px;
+        border-top: 1px solid var(--line);
+      }
       .choices-title {
-        margin: 0 0 20px;
+        margin: 0 0 24px;
         text-align: center;
-        font-size: 0.8rem;
+        font-size: 0.71rem;
         font-weight: 700;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
         color: var(--muted);
       }
       .options {
         display: grid;
-        gap: 18px;
         grid-template-columns: 1fr;
+        gap: 26px;
       }
       .option {
         display: flex;
         flex-direction: column;
-        gap: 12px;
-        padding: 24px;
-        background: var(--surface);
-        border: 1px solid var(--line);
-        border-radius: 12px;
+        gap: 9px;
+      }
+      .option + .option {
+        padding-top: 26px;
+        border-top: 1px solid var(--line);
       }
       .option-title {
         margin: 0;
-        font-size: 1rem;
-        font-weight: 650;
-        letter-spacing: -0.01em;
+        font-size: 0.97rem;
+        font-weight: 600;
+        letter-spacing: -0.005em;
       }
       .option-body {
         margin: 0;
-        font-size: 0.94rem;
+        font-size: 0.92rem;
         line-height: 1.65;
         color: var(--muted);
       }
-      .option .button { margin-top: auto; align-self: flex-start; }
+      .option .button { margin-top: 5px; align-self: flex-start; }
       .option .button + .button { margin-top: 0; }
       .button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-height: 44px;
-        margin-top: 6px;
-        padding: 11px 18px;
-        border-radius: 8px;
+        min-height: 40px;
+        padding: 10px 16px;
+        border-radius: 6px;
         border: 1px solid transparent;
-        font-size: 0.92rem;
+        font-size: 0.87rem;
         font-weight: 600;
         line-height: 1.2;
         text-decoration: none;
@@ -247,37 +238,51 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       }
       .button-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); }
       .button-secondary {
-        background: var(--surface);
-        border-color: #cfd8d3;
+        background: transparent;
+        border-color: #d8ded9;
         color: var(--ink);
       }
-      .button-secondary:hover { background: #f4f6f5; border-color: #b9c4bf; }
+      .button-secondary:hover { background: #f6f8f7; border-color: #c2ccc6; }
       .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
       footer {
         border-top: 1px solid var(--line);
-        background: var(--surface);
-        padding: 26px 20px;
+        background: #ffffff;
+        padding: 22px 20px;
       }
-      .footer-inner { max-width: 64rem; margin: 0 auto; text-align: center; }
+      .footer-inner {
+        max-width: 72rem;
+        margin: 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 16px;
+      }
       .footer-powered {
         margin: 0;
-        font-size: 0.86rem;
+        font-size: 0.8rem;
         font-weight: 600;
         color: var(--ink);
       }
       .footer-tagline {
-        margin: 4px 0 0;
-        font-size: 0.82rem;
+        margin: 0;
+        font-size: 0.8rem;
         color: var(--muted);
       }
       @media (min-width: 48rem) {
-        .header-inner { padding: 16px 32px; }
-        main { padding: 64px 32px 80px; }
-        .scene { max-width: 30rem; margin-bottom: 30px; }
-        .choices { margin-top: 52px; }
-        .options { grid-template-columns: 1fr 1fr; gap: 20px; }
-        .option { padding: 28px; }
-        footer { padding: 30px 32px; }
+        .header-inner { padding: 0 32px; min-height: 64px; }
+        main { padding: 48px 32px 64px; }
+        .scene { max-width: 20rem; margin-bottom: 18px; }
+        .choices { margin-top: 40px; padding-top: 32px; }
+        .options { grid-template-columns: 1fr 1fr; gap: 0; }
+        .option { padding: 0 34px; }
+        .option:first-child { padding-left: 0; }
+        .option:last-child { padding-right: 0; }
+        .option + .option {
+          padding-top: 0;
+          border-top: 0;
+          border-left: 1px solid var(--line);
+        }
       }
     </style>
   </head>
