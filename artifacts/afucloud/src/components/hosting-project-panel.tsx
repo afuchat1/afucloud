@@ -44,6 +44,10 @@ export type HostingProject = {
   repositoryFullName: string;
   productionBranch: string;
   providerProjectName?: string | null;
+  /** Where the site runs: Cloudflare, or AfuCloud's own server. */
+  provider?: string | null;
+  /** `static`, `worker`, `node` or `python`, which decides where it can run. */
+  runtime?: string | null;
   /** Readable AfuCloud address of the site, e.g. `preview-honeybee.afuchat.com`. */
   platformHostname?: string | null;
   previewDeploymentsEnabled?: boolean;

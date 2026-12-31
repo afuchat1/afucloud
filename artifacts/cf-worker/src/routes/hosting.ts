@@ -80,6 +80,7 @@ import {
   hostingSiteAccess,
 } from "../lib/hosting-access";
 import { buildRunnerToken, buildRunnerUrl, runnerTarget } from "../lib/build-dispatch";
+import { MoveRejected, planProviderMove } from "../lib/hosting-move";
 
 type WorkerContext = { Bindings: Env; Variables: AuthVariables };
 type Framework = "auto" | "static" | "vite" | "react" | "vue" | "angular" | "nextjs" | "tanstack-start";
@@ -476,6 +477,28 @@ async function createDeploymentRow(
 function scheduleDeployment(c: any, env: Env, db: DbClient, deployment: any) {
   if (!deployment?.id) return;
   c.executionCtx.waitUntil(processHostingDeploymentById(env, db, deployment.id));
+}
+
+/**
+ * Deploys a site that was just moved to AfuCloud's own server. The site keeps
+ * serving from where it was until the new container answers, so a failed move
+ * deployment is visible and retryable rather than a site that stopped.
+ */
+async function queueServerDeployment(c: any, db: DbClient, project: any) {
+  try {
+    const token = await installationToken(db, project.organization_id, project.github_installation_id, c.env);
+    const branch = await getGitHubRepositoryBranch(token, project.repository_full_name, project.production_branch);
+    const deployment = await createDeploymentRow(db, project, {
+      environment: "production",
+      trigger: "manual",
+      branch: branch.name,
+      commitSha: branch.commitSha,
+      commitMessage: "Moved to AfuCloud's own server",
+    });
+    if (deployment) scheduleDeployment(c, c.env, db, deployment);
+  } catch {
+    // The project already points at its new host; the dashboard can deploy it.
+  }
 }
 
 function mapPagesDomain(domain: PagesDomain) {
@@ -1290,6 +1313,30 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   if (!input) return c.json({ error: "Invalid project settings." }, 400);
 
   const update: Record<string, unknown> = {};
+  // A site's provider is fixed at creation, so asking for another one here is a
+  // move: the project keeps everything it has and its next deployment runs on
+  // the new host.
+  let movingToServer = false;
+  if (input.provider !== undefined) {
+    try {
+      movingToServer = planProviderMove(project, input.provider) === "vps";
+    } catch (error) {
+      if (error instanceof MoveRejected) return c.json({ error: error.message }, error.status as 400 | 409 | 422);
+      throw error;
+    }
+    if (movingToServer) {
+      // A move deploys the site again, which needs the same permission as any
+      // other deployment, and a connected server to deploy it to.
+      if (!hasOrganizationPermission(c, "hosting.deploy")) return c.json(manageDenied, 403);
+      if (!runnerTarget(c.env, "vps")) {
+        return c.json({
+          error: "AfuCloud's own server is not connected right now. Try again later.",
+          runtimeUnavailable: true,
+        }, 422);
+      }
+      update.provider = "vps";
+    }
+  }
   if (input.name !== undefined) {
     const name = safeText(input.name, 80);
     if (!name) return c.json({ error: "Project name must be 1–80 characters." }, 400);
@@ -1336,9 +1383,10 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
   }
   if (!Object.keys(update).length) return c.json(publicHostingProject(project));
   const nextProject = { ...project, ...Object.fromEntries(Object.entries(update).map(([key, value]) => [key, value])) };
-  if (nextProject.runtime !== "static") {
-    // A Worker site has no Pages project to reconfigure: its build settings are
-    // stored here and used by the next deployment.
+  if (nextProject.runtime !== "static" || nextProject.provider === "vps") {
+    // A Worker site has no Pages project to reconfigure, and a site on AfuCloud's
+    // own server has no provider project at all: its build settings are stored
+    // here and used by the next deployment.
     const updated = await db.updateHostingProject(project.id, organizationId, update);
     if (!updated) return c.json({ error: "Hosting project settings could not be saved." }, 502);
     await db.logActivity({
@@ -1348,6 +1396,7 @@ hosting.patch("/projects/:projectId", requireAuth, requireAccountAuth, async c =
       resource_id: project.id,
       metadata: { changedFields: Object.keys(update) },
     });
+    if (movingToServer) await queueServerDeployment(c, db, updated);
     return c.json(publicHostingProject(updated));
   }
 
