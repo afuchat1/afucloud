@@ -22,6 +22,7 @@
  * the illustration. The palette follows the reader's light or dark setting.
  */
 
+import { PAUSED_ILLUSTRATION_DATA_URI } from "./paused-illustration";
 import type { PagesFile } from "./pages-upload-form";
 
 export type PausedPageOptions = {
@@ -36,12 +37,11 @@ const DASHBOARD_URL = "https://cloud.afuchat.com";
 
 /**
  * The illustration above the message: AfuCloud's robot holding a pause button.
- * It is served from the dashboard, which is never paused, so every paused site
- * shows the same picture and no paused site has to carry its own copy. Its
- * clouds are feathered away to nothing, so it has no edges and sits on the page
- * as part of the background rather than as a picture.
+ * It travels inside the page (see `paused-illustration.ts`) so the picture is
+ * there whether or not the dashboard answers. Its clouds are feathered away to
+ * nothing, so it has no edges and sits on the page as part of the background
+ * rather than as a picture.
  */
-const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration-v4.webp`;
 const ILLUSTRATION_WIDTH = 1400;
 const ILLUSTRATION_HEIGHT = 1340;
 
@@ -282,7 +282,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         <figure class="hero-art">
           <img
             class="hero-art-image"
-            src="${ILLUSTRATION_URL}"
+            src="${PAUSED_ILLUSTRATION_DATA_URI}"
             width="${ILLUSTRATION_WIDTH}"
             height="${ILLUSTRATION_HEIGHT}"
             alt=""
@@ -295,7 +295,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
           <span>Website paused</span>
         </p>
         <h1>This website is temporarily unavailable.</h1>
-        <p class="lede">Please check back soon.</p>
+        <p class="lede">This website has been paused, so it can't be shown right now. It will be back as soon as it is restored.</p>
       </section>
       <section class="actions">
         <a class="button button-primary" href="${escapeHtml(manageUrl(options.projectId))}">Restore this website</a>

@@ -36,16 +36,26 @@ function fakeDb() {
   };
 }
 
+/**
+ * The page's words, with the embedded illustration left out: the picture's own
+ * bytes are not copy, and any word can turn up inside an encoded image by
+ * chance, which would make a wording check fail for no reason.
+ */
+function pageCopy(html) {
+  return html.replace(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/gi, "data:image/png;base64,");
+}
+
 test("a paused site answers with the paused page, not its content", () => {
   const files = pausedSiteFiles({ contactEmail: "owner@example.com", projectId: "11111111-2222-3333-4444-555555555555" });
   assert.deepEqual(files.map(file => file.path), ["index.html", "_headers"]);
 
   const html = new TextDecoder().decode(files[0].content);
-  // The illustration is decorative and comes from the dashboard, which is never paused.
-  assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v4\.webp"/);
+  // The illustration is decorative and travels inside the page, so a paused site
+  // shows it even when the dashboard does not answer.
+  assert.match(html, /class="hero-art-image"\s+src="data:image\/webp;base64,[A-Za-z0-9+/=]+"/);
   assert.match(html, /class="hero-art-image"[\s\S]*?alt=""/);
   assert.match(html, /This website is temporarily unavailable\./);
-  assert.match(html, /Please check back soon\./);
+  assert.match(html, /This website has been paused, so it can't be shown right now\./);
   assert.match(html, /class="actions"/);
   // Search engines are kept off the page, and it is not cached as the site.
   assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
@@ -77,7 +87,7 @@ test("the page never says who paused the site or why", () => {
     /fees/i,
     /storage/i,
   ]) {
-    assert.doesNotMatch(html, leak, `the paused page must not disclose ${leak}`);
+    assert.doesNotMatch(pageCopy(html), leak, `the paused page must not disclose ${leak}`);
   }
 });
 
@@ -110,7 +120,7 @@ test("the owner is sent to their site's hosting panel after signing in", () => {
 });
 
 test("the paused page carries AfuCloud branding and its footer", () => {
-  const html = new TextDecoder().decode(pausedSiteFiles()[0].content);
+  const html = pageCopy(new TextDecoder().decode(pausedSiteFiles()[0].content));
 
   // Branding lives in the footer only: the illustration opens the page, under
   // a warning that says the site is paused.
@@ -217,8 +227,10 @@ test("a paused Worker site keeps its DNS and answers with the paused page", asyn
   assert.match(uploaded.url, /\/workers\/scripts\/afu-site-1$/);
   const module = await uploaded.body.get("worker.js").text();
   assert.match(module, /This website is temporarily unavailable/);
-  // The billing reason is stored on the row, never published with the page.
-  assert.doesNotMatch(module, /plan_limit|billing|plan|upgrade/i);
+  // The billing reason is stored on the row, never published with the page. The
+  // illustration's bytes are left out: they are a picture, not copy, and any
+  // word can turn up inside an encoded image by chance.
+  assert.doesNotMatch(pageCopy(module), /plan_limit|billing|plan|upgrade/i);
   // A temporarily unavailable site answers 503 and stays out of search results.
   assert.match(module, /status: 503/);
   assert.match(module, /"retry-after": "3600"/);
