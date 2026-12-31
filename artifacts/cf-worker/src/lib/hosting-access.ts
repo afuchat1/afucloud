@@ -164,6 +164,9 @@ export async function ensureHostingSiteAddresses(db: Db, env: Env, sites: Hostin
   for (const project of projects.filter(Boolean)) {
     if (!project.platform_hostname) continue;
     addressPublished.add(project.id);
+    // A site on AfuCloud's own server answers on the server itself, so it has no
+    // provider hostname to attach and nothing here to reconcile.
+    if (project.provider === "vps") continue;
     try {
       if (project.runtime === "worker") {
         await releasePlatformHostnameFromPages(
