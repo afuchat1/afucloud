@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { buildSite, redactSecrets } from "./build.mjs";
+import { buildSite, redactSecrets, run } from "./build.mjs";
+import { pauseSiteRoute, resumeSiteRoute } from "./paused-site.mjs";
 import { runTranscode, transcodeRequiredFields } from "./transcode.mjs";
 
 const port = Number(process.env.PORT ?? 8081);
@@ -233,6 +234,50 @@ async function handleTranscode(req, res) {
   );
 }
 
+/**
+ * Pausing and resuming a site on AfuCloud's own server: Caddy stops pointing at
+ * the site's container, which keeps running, and answers with the paused page
+ * instead. Nothing is rebuilt, so both are answered as soon as they are done.
+ */
+async function handleSiteRoute(req, res, action) {
+  if (!authorized(req.headers.authorization)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    const status = error?.statusCode === 413 ? 413 : 400;
+    sendJson(res, status, { error: status === 413 ? "Payload too large" : "Invalid JSON body" });
+    return;
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    sendJson(res, 400, { error: "Invalid JSON body" });
+    return;
+  }
+
+  const projectName = typeof body.projectName === "string" ? body.projectName.trim() : "";
+  if (!projectName) {
+    sendJson(res, 400, { error: "Missing required fields", missing: ["projectName"] });
+    return;
+  }
+  const html = typeof body.html === "string" ? body.html : "";
+
+  try {
+    const result =
+      action === "pause"
+        ? await pauseSiteRoute({ projectName, html, run: (command) => run(command, process.cwd()) })
+        : await resumeSiteRoute({ projectName, run: (command) => run(command, process.cwd()) });
+    sendJson(res, 200, { [action === "pause" ? "paused" : "resumed"]: true, ...result });
+  } catch (error) {
+    console.error(`[build-runner] ${action} of ${projectName} failed: ${error?.message ?? error}`);
+    sendJson(res, 502, { error: error?.message ?? `The site could not be ${action}d.` });
+  }
+}
+
 async function handle(req, res) {
   const url = new URL(req.url ?? "/", "http://localhost");
 
@@ -243,6 +288,16 @@ async function handle(req, res) {
 
   if (req.method === "POST" && url.pathname === "/build") {
     await handleBuild(req, res);
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/pause") {
+    await handleSiteRoute(req, res, "pause");
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/resume") {
+    await handleSiteRoute(req, res, "resume");
     return;
   }
 

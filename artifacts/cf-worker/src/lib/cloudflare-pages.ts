@@ -220,7 +220,7 @@ export async function createDirectUploadPagesDeployment(
   accessToken: string,
   accountId: string,
   projectName: string,
-  input: { branch: string; files: PagesFile[] },
+  input: { branch: string; files: PagesFile[]; commitMessage?: string },
 ): Promise<PagesDeployment> {
   const { manifest, assets } = await pagesAssetManifest(input.files);
   if (!Object.keys(manifest).length) throw new Error("The repository has no files to publish");
@@ -248,7 +248,7 @@ export async function createDirectUploadPagesDeployment(
   return pagesApi<PagesDeployment>(
     accessToken,
     endpoint(accountId, projectName, "/deployments"),
-    { method: "POST", body: pagesDeploymentForm(input.branch, manifest, input.files) },
+    { method: "POST", body: pagesDeploymentForm(input.branch, manifest, input.files, input.commitMessage) },
   );
 }
 

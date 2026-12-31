@@ -27,6 +27,7 @@ import {
   type HostingProject,
 } from '@/components/hosting-project-panel';
 import { isDeploymentActive } from '@/lib/hosting-client';
+import { FrameworkLogo, frameworkLabel } from '@/components/framework-logo';
 import { OrganizationBar } from '@/components/organization-bar';
 import { RepositoryPicker } from '@/components/repository-picker';
 import {
@@ -87,18 +88,6 @@ const consoleTabs: { key: ConsoleTab; label: string }[] = [
   { key: 'domains', label: 'Domains' },
 ];
 
-const frameworkLabels: Record<string, string> = {
-  static: 'Static site (no build)',
-  vite: 'Vite',
-  react: 'React',
-  vue: 'Vue',
-  angular: 'Angular',
-  nextjs: 'Next.js (static export)',
-  'tanstack-start': 'TanStack Start (Worker)',
-};
-
-const frameworkLabel = (value: string) => frameworkLabels[value] ?? value;
-
 type BuildSettings = {
   framework: string;
   /** "worker" for a server-rendered app, which deploys as a Cloudflare Worker. */
@@ -108,7 +97,6 @@ type BuildSettings = {
   outputDirectory: string | null;
   /** The workspace folder a monorepo site builds from, or null at the root. */
   appDirectory: string | null;
-  staticExportRequired: boolean;
 };
 
 const connectMessages: Record<string, { title: string; description: string; failed: boolean }> = {
@@ -301,6 +289,10 @@ export default function HostingPage() {
       });
     },
     onError: (error: Error) => {
+      // A resume that could not put the site back leaves the row unpaused and
+      // AfuCloud retrying, so the list is refreshed to show what actually
+      // happened instead of the stale paused state.
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
       toast({ title: 'Could not change the site', description: error.message, variant: 'destructive' });
     },
   });
@@ -318,6 +310,15 @@ export default function HostingPage() {
       toast({ title: 'Could not delete the site', description: error.message, variant: 'destructive' });
     },
   });
+
+  // A paused site's page sends its owner here after signing in, naming the site
+  // to open, so they land on the hosting panel they have to restore.
+  useEffect(() => {
+    const requested = typeof router.query.project === 'string' ? router.query.project : null;
+    if (!requested) return;
+    setActiveProjectId(requested);
+    void router.replace('/hosting', undefined, { shallow: true });
+  }, [router]);
 
   useEffect(() => {
     const status = typeof router.query.github === 'string' ? router.query.github : null;
@@ -682,12 +683,20 @@ export default function HostingPage() {
                 </p>
               </div>
               {selectedRepository && (
-                <p className="text-xs text-muted-foreground" data-testid="text-detected-framework">
-                  {buildSettingsQuery.isLoading
-                    ? 'Detecting…'
-                    : buildSettingsQuery.data
-                      ? `Detected: ${frameworkLabel(framework)}`
-                      : 'Not detected'}
+                <p
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  data-testid="text-detected-framework"
+                >
+                  {buildSettingsQuery.isLoading ? (
+                    'Detecting…'
+                  ) : buildSettingsQuery.data ? (
+                    <>
+                      <FrameworkLogo framework={framework} />
+                      <span>Detected: {frameworkLabel(framework)}</span>
+                    </>
+                  ) : (
+                    'Not detected'
+                  )}
                 </p>
               )}
               {buildSettingsQuery.data?.appDirectory && (
@@ -698,11 +707,6 @@ export default function HostingPage() {
               {buildSettingsQuery.data?.runtime === 'worker' && (
                 <p className="text-[11px] text-muted-foreground" data-testid="text-site-runtime">
                   This app renders on the server, so AfuCloud deploys it as a server-rendered site.
-                </p>
-              )}
-              {buildSettingsQuery.data?.staticExportRequired && (
-                <p className="text-xs text-destructive">
-                  This Next.js app has no static export configured, so AfuCloud cannot build it yet.
                 </p>
               )}
               <div className="space-y-2">

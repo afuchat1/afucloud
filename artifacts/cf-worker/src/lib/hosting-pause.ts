@@ -15,10 +15,16 @@
  * never removes a DNS record — a paused site is a site that answers, not one
  * that fails.
  *
- * The page says why the site stopped: a site a person paused keeps the owner
- * copy, and a site AfuCloud paused for billing says the hosting fees that keep
- * it online are unpaid, then tells the visitor to contact the developer and the
- * developer to renew or upgrade the plan. A billing pause also emails the
+ * Sites on AfuCloud's own server are paused without being touched: their
+ * container keeps running and Caddy, which routes their addresses to it, is
+ * pointed at the same paused page instead (see `vps-pause.ts`). A resume points
+ * Caddy back at the container, so a pause and a resume there are a config reload
+ * rather than a rebuild or a redeploy.
+ *
+ * The page is the same one whatever the reason: a site a person paused and a
+ * site AfuCloud paused for billing answer with the identical page, which never
+ * says which of the two happened. The reason stays in the row, for the
+ * dashboard, and is never rendered publicly. A billing pause also emails the
  * account, once per pause.
  *
  * `serving_paused_at` records that the site was taken down, so a site paused
@@ -33,7 +39,11 @@ import { siteLabel } from "@workspace/hosting-core";
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
-import { createDirectUploadPagesDeployment, rollbackPagesDeployment } from "./cloudflare-pages";
+import {
+  createDirectUploadPagesDeployment,
+  listPagesDeployments,
+  rollbackPagesDeployment,
+} from "./cloudflare-pages";
 import {
   attachWorkerDomain,
   currentWorkerVersionId,
@@ -44,221 +54,44 @@ import {
 } from "./cloudflare-workers";
 import { hostingCnameDomain } from "./hosting-dns";
 import { enqueueEmailForUser } from "./email-outbox";
-import type { PagesFile } from "./pages-upload-form";
+import { pauseVpsSite, resumeVpsSite } from "./vps-pause";
+import {
+  PAUSED_PAGE_DEPLOYMENT_MESSAGE,
+  pausedSiteFiles,
+  pausedSiteHtml,
+  type PausedPageOptions,
+} from "./paused-page";
 
 type Db = ReturnType<typeof createDbClient>;
 
-const DASHBOARD_URL = "https://cloud.afuchat.com";
-
-/** Reasons AfuCloud itself applied, so the account is told and the page explains. */
+/** Reasons AfuCloud itself applied, so the account is told. */
 const BILLING_PAUSE_REASONS = new Set(["plan_expired", "plan_limit", "usage_limit"]);
 
-type PauseCopy = {
-  /** The first line under the heading. */
-  body: string;
-  /** Names the plan problem behind a billing pause. */
-  detail?: string;
-  /** What happens next, for a pause a person made by hand. */
-  next?: string;
-};
-
 /**
- * What the paused page says, by the reason stored on the row. Only `manual`
- * blames the owner; a billing pause is about the hosting fees that keep the site
- * online, so the page says that and leaves the plan details as a second line.
+ * The site owner's sign-up address, which the paused page offers as the contact
+ * for a visitor. It is read from the shared account profile and never from the
+ * public site, so a page without one simply has no contact button.
  */
-const PAUSE_COPY: Record<string, PauseCopy> = {
-  manual: {
-    body: "The owner paused this site on AfuCloud.",
-    next: "It starts serving again as soon as it is resumed from the dashboard.",
-  },
-  plan_expired: {
-    body: "AfuCloud paused this site because the hosting fees that keep it online are not paid on its account.",
-    detail: "The hosting plan that paid for this site ended and was not renewed.",
-  },
-  plan_limit: {
-    body: "AfuCloud paused this site because the hosting fees that keep it online are not paid on its account.",
-    detail: "The plan on the account does not cover every site it hosts, so this one waits until the plan is upgraded.",
-  },
-  usage_limit: {
-    body: "AfuCloud paused this site because the hosting fees that keep it online are not paid on its account.",
-    detail: "The account is using more storage than its hosting plan pays for.",
-  },
-};
-
-/** A pause recorded before reasons existed says nothing about who paused it. */
-const UNKNOWN_PAUSE_COPY: PauseCopy = {
-  body: "This site is paused on AfuCloud.",
-  next: "It serves again as soon as it is resumed from the AfuCloud dashboard.",
-};
-
-/**
- * The products and company pages shown in the footer, mirroring the dashboard's
- * own footer (see `CompanyFooter`) so the paused page points at the same real
- * destinations.
- */
-const FOOTER_GROUPS: Array<{ title: string; links: Array<{ label: string; href: string }> }> = [
-  {
-    title: "AfuCloud",
-    links: [
-      { label: "Overview", href: `${DASHBOARD_URL}/` },
-      { label: "Documentation", href: `${DASHBOARD_URL}/docs` },
-      { label: "Roadmap", href: `${DASHBOARD_URL}/roadmap` },
-    ],
-  },
-  {
-    title: "Ecosystem",
-    links: [
-      { label: "AfuChat", href: "https://www.afuchat.com/" },
-      { label: "Engagera AI", href: "https://engagera.afuchat.com/" },
-      { label: "AfuMail", href: "https://email.afuchat.com/" },
-      { label: "AfuChat Movies", href: "https://movies.afuchat.com/" },
-      { label: "AfuChat Ads", href: "https://ads.afuchat.com/" },
-    ],
-  },
-  {
-    title: "Company",
-    links: [
-      { label: "AfuChat Technologies Limited", href: "https://www.afuchat.com/" },
-      { label: "All products", href: "https://www.afuchat.com/products" },
-      { label: "Contact", href: "https://www.afuchat.com/contact" },
-    ],
-  },
-  {
-    title: "Legal",
-    links: [
-      { label: "Privacy policy", href: "https://www.afuchat.com/legal/privacy" },
-      { label: "Terms of service", href: "https://www.afuchat.com/legal/terms" },
-      { label: "Cookie policy", href: "https://www.afuchat.com/legal/cookies" },
-    ],
-  },
-];
-
-function footerGroupHtml(group: { title: string; links: Array<{ label: string; href: string }> }) {
-  const links = group.links
-    .map(link => `<li><a href="${link.href}">${link.label}</a></li>`)
-    .join("");
-  return `<nav aria-label="${group.title}"><h2>${group.title}</h2><ul>${links}</ul></nav>`;
+async function ownerContactEmail(db: Db, userId?: string | null): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    const profile = await db.getUserById(userId);
+    const email = typeof profile?.email === "string" ? profile.email.trim() : "";
+    return email || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * Who does what while the hosting fees are unpaid: a visitor or client cannot
- * fix it, and the person who can is the one holding the AfuCloud account.
+ * What the paused page is given for one site: who to contact and which site the
+ * owner should land on after signing in. Nothing here names a pause reason.
  */
-const BILLING_NEXT_STEPS = `<div class="who">
-        <p class="who-title">What happens next</p>
-        <ul>
-          <li><strong>If you are the client or customer:</strong> contact the developer or team who built and manages this site. They hold its AfuCloud hosting account and can bring it back online.</li>
-          <li><strong>If you are the developer:</strong> open AfuCloud Hosting and renew or upgrade to a paid hosting plan. The site serves again as soon as the plan is active.</li>
-        </ul>
-      </div>`;
-
-/** The page every address of a paused site answers with. */
-export function pausedSiteHtml(reason?: string | null): string {
-  const key = typeof reason === "string" ? reason : "";
-  const copy = PAUSE_COPY[key] ?? UNKNOWN_PAUSE_COPY;
-  const year = new Date().getFullYear();
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="robots" content="noindex" />
-    <title>This site is paused</title>
-    <style>
-      :root { color-scheme: light dark; }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-        background: #f6f7f8;
-        color: #111111;
-      }
-      main {
-        flex: 1;
-        display: grid;
-        place-items: center;
-        align-content: center;
-        padding: 56px 24px;
-        text-align: center;
-      }
-      .brand { margin: 0 0 14px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: #07965b; }
-      h1 { margin: 0 0 12px; font-size: 1.5rem; letter-spacing: -0.02em; }
-      .body, .next { margin: 0 auto; max-width: 26rem; line-height: 1.6; color: #4b5563; font-size: 0.95rem; }
-      .next { margin-top: 10px; }
-      .detail { margin: 8px auto 0; max-width: 26rem; line-height: 1.6; color: #6b7280; font-size: 0.88rem; }
-      .cta { margin: 22px 0 0; }
-      .cta a { display: inline-block; padding: 11px 18px; border-radius: 8px; background: #07965b; color: #ffffff; font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-      .who { margin: 26px auto 0; max-width: 26rem; padding: 16px 18px; border: 1px solid #e5ebe7; border-radius: 10px; background: #ffffff; text-align: left; }
-      .who-title { margin: 0 0 10px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #111111; }
-      .who ul { margin: 0; padding: 0; list-style: none; }
-      .who li { margin: 0 0 10px; font-size: 0.85rem; line-height: 1.6; color: #4b5563; }
-      .who li:last-child { margin-bottom: 0; }
-      .who strong { color: #111111; font-weight: 600; }
-      footer { border-top: 1px solid #e5ebe7; background: #ffffff; padding: 32px 24px 24px; }
-      .footer-inner { max-width: 64rem; margin: 0 auto; }
-      .footer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 24px 20px; }
-      .footer-brand { grid-column: 1 / -1; }
-      .footer-name { margin: 0; font-size: 0.95rem; font-weight: 700; color: #07965b; }
-      .footer-tagline { margin: 8px 0 0; max-width: 18rem; font-size: 0.8rem; line-height: 1.6; color: #6b7280; }
-      footer h2 { margin: 0 0 10px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #111111; }
-      footer ul { margin: 0; padding: 0; list-style: none; }
-      footer li { margin-bottom: 8px; }
-      footer a { color: #6b7280; font-size: 0.82rem; line-height: 1.5; text-decoration: none; }
-      footer a:hover, footer a:focus { color: #07965b; text-decoration: underline; }
-      .footer-legal { max-width: 64rem; margin: 28px auto 0; padding-top: 16px; border-top: 1px solid #edf1ee; font-size: 0.72rem; line-height: 1.6; color: #89938d; }
-      @media (min-width: 48rem) {
-        .footer-brand { grid-column: auto; }
-      }
-      @media (prefers-color-scheme: dark) {
-        body { background: #0b0c0d; color: #f4f4f5; }
-        .body, .next { color: #a1a1aa; }
-        .detail { color: #8b8b93; }
-        .who { background: #141615; border-color: #1f2421; }
-        .who-title, .who strong { color: #f4f4f5; }
-        .who li { color: #a1a1aa; }
-        footer { background: #101112; border-top-color: #1f2421; }
-        footer h2 { color: #f4f4f5; }
-        footer a { color: #9ca3af; }
-        .footer-legal { border-top-color: #1f2421; }
-      }
-    </style>
-  </head>
-  <body>
-    <main>
-      <p class="brand">AfuCloud Hosting</p>
-      <h1>This site is paused</h1>
-      <p class="body">${copy.body}</p>
-      ${copy.detail ? `<p class="detail">${copy.detail}</p>` : ""}
-      ${copy.next ? `<p class="next">${copy.next}</p>` : ""}
-      <p class="cta"><a href="${DASHBOARD_URL}/hosting">Open AfuCloud Hosting</a></p>
-      ${BILLING_PAUSE_REASONS.has(key) ? BILLING_NEXT_STEPS : ""}
-    </main>
-    <footer>
-      <div class="footer-inner">
-        <div class="footer-grid">
-          <div class="footer-brand">
-            <p class="footer-name">AfuCloud</p>
-            <p class="footer-tagline">Website hosting, media storage and CDN delivery from AfuChat Technologies Limited.</p>
-          </div>
-          ${FOOTER_GROUPS.map(footerGroupHtml).join("\n          ")}
-        </div>
-        <p class="footer-legal">© ${year} AfuChat Technologies Limited. All rights reserved. Built in Uganda.</p>
-      </div>
-    </footer>
-  </body>
-</html>
-`;
-}
-
-/** The page for a pause whose reason is not recorded. */
-export const PAUSED_SITE_HTML = pausedSiteHtml(null);
-
-export function pausedSiteFiles(reason?: string | null): PagesFile[] {
-  return [{ path: "index.html", content: new TextEncoder().encode(pausedSiteHtml(reason)) }];
+async function pausedPageFor(db: Db, project: any): Promise<PausedPageOptions> {
+  return {
+    contactEmail: await ownerContactEmail(db, project?.user_id),
+    projectId: typeof project?.id === "string" ? project.id : null,
+  };
 }
 
 /**
@@ -288,6 +121,20 @@ async function notifyBillingPause(env: Env, db: Db, project: any): Promise<void>
   }
 }
 
+/** Cloudflare's identifier for a Pages deployment, whichever field carries it. */
+function pagesDeploymentId(deployment: any): string {
+  if (typeof deployment?.id === "string" && deployment.id) return deployment.id;
+  return typeof deployment?.deployment_uuid === "string" ? deployment.deployment_uuid : "";
+}
+
+/** True for the deployment that carries the paused page, never for the site's own. */
+function isPausedPagesDeployment(deployment: any, pausedDeploymentId: string): boolean {
+  const id = pagesDeploymentId(deployment);
+  if (!id) return true;
+  if (pausedDeploymentId && id === pausedDeploymentId) return true;
+  return deployment?.deployment_trigger?.metadata?.commit_message === PAUSED_PAGE_DEPLOYMENT_MESSAGE;
+}
+
 function providerAccountId(env: Env, project: any): string {
   return project.provider_account_id || cloudflarePlatformAccountId(env);
 }
@@ -299,10 +146,19 @@ function providerAccountId(env: Env, project: any): string {
  */
 export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<void> {
   if (!project?.provider_project_name || !project.paused_at || project.serving_paused_at) return;
-  const token = getCloudflarePlatformAccessToken(env);
+  // One page for every pause, whatever the reason: the row keeps the reason, the
+  // page only says the site is unavailable.
+  const page = await pausedPageFor(db, project);
   let pausedVersionId: string | null = null;
+  let pausedDeploymentId: string | null = null;
   try {
-    if (project.runtime === "worker") {
+    if (project.provider === "vps") {
+      // A site on AfuCloud's own server keeps its container running: the pause
+      // swaps the route Caddy serves for it, so nothing is rebuilt or redeployed
+      // and a resume needs no new deployment either.
+      await pauseVpsSite(env, project, pausedSiteHtml(page));
+    } else if (project.runtime === "worker") {
+      const token = getCloudflarePlatformAccessToken(env);
       // The version serving now is the one a resume has to bring back, so it is
       // read before the paused page replaces it.
       pausedVersionId = await currentWorkerVersionId(
@@ -316,19 +172,28 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
         token,
         providerAccountId(env, project),
         project.provider_project_name,
-        pausedSiteHtml(project.pause_reason),
+        pausedSiteHtml(page),
       );
     } else {
-      await createDirectUploadPagesDeployment(
+      const token = getCloudflarePlatformAccessToken(env);
+      const deployment = await createDirectUploadPagesDeployment(
         token,
         providerAccountId(env, project),
         project.provider_project_name,
-        { branch: project.production_branch || "main", files: pausedSiteFiles(project.pause_reason) },
+        {
+          branch: project.production_branch || "main",
+          files: pausedSiteFiles(page),
+          // The message is what a resume reads to tell the paused page from the
+          // site, however many times the site has been paused.
+          commitMessage: PAUSED_PAGE_DEPLOYMENT_MESSAGE,
+        },
       );
+      pausedDeploymentId = pagesDeploymentId(deployment) || null;
     }
     await db.updateHostingProject(project.id, project.organization_id, {
       serving_paused_at: new Date().toISOString(),
       ...(pausedVersionId ? { paused_worker_version_id: pausedVersionId } : {}),
+      ...(pausedDeploymentId ? { paused_pages_deployment_id: pausedDeploymentId } : {}),
     });
   } catch (error) {
     console.error("[AfuCloud Hosting] paused site is still serving", {
@@ -401,6 +266,48 @@ async function restoreWorkerSiteVersion(env: Env, project: any, token: string): 
     throw new Error("the paused page is the only version of this site");
   }
   await deployWorkerVersion(token, accountId, project.provider_project_name, versionId);
+  // The site is only back once that version is the one serving. A deploy the
+  // provider accepted without putting it in front of traffic leaves the paused
+  // page live, which is exactly what a resume must never report as done.
+  const serving = await currentWorkerVersionId(token, accountId, project.provider_project_name).catch(() => null);
+  if (serving && serving !== versionId) {
+    throw new Error("the paused page is still the live version of this site");
+  }
+}
+
+/**
+ * Rolls a Pages site back to the deployment that was live before the pause.
+ * Cloudflare keeps the site's own deployment next to the paused page, so this
+ * works from the provider's own list: a site whose deploys AfuCloud never
+ * recorded still comes back. The paused page is skipped wherever it appears.
+ */
+async function restorePagesSiteVersion(env: Env, db: Db, project: any, token: string): Promise<void> {
+  const accountId = providerAccountId(env, project);
+  const projectName = project.provider_project_name;
+  const pausedDeploymentId =
+    typeof project.paused_pages_deployment_id === "string" ? project.paused_pages_deployment_id : "";
+  const live = await listPagesDeployments(token, accountId, projectName, "production").catch(() => [] as any[]);
+  let targetId = pagesDeploymentId((live ?? []).find(deployment => !isPausedPagesDeployment(deployment, pausedDeploymentId)));
+  if (!targetId) {
+    // Cloudflare kept nothing: fall back to the deployments AfuCloud recorded.
+    const recorded = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);
+    targetId = (recorded ?? [])
+      .filter((deployment: any) =>
+        deployment?.environment === "production" &&
+        deployment?.status === "ready" &&
+        typeof deployment?.provider_deployment_id === "string" &&
+        deployment.provider_deployment_id !== pausedDeploymentId)
+      .map((deployment: any) => deployment.provider_deployment_id)[0] ?? "";
+  }
+  if (!targetId) throw new Error("this site has no earlier deployment to restore");
+  await rollbackPagesDeployment(token, accountId, projectName, targetId);
+  // A rollback that did not take leaves the site on the paused page, so the
+  // live deployment is read back instead of being assumed.
+  const after = await listPagesDeployments(token, accountId, projectName, "production").catch(() => [] as any[]);
+  const current = (after ?? [])[0];
+  if (current && isPausedPagesDeployment(current, pausedDeploymentId)) {
+    throw new Error("the paused page is still the live deployment of this site");
+  }
 }
 
 /**
@@ -408,11 +315,19 @@ async function restoreWorkerSiteVersion(env: Env, project: any, token: string): 
  * The paused page is the newest deployment, so the previous ready production
  * deployment is the one to roll back to.
  */
-export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<void> {
-  if (!project?.provider_project_name || !project.serving_paused_at) return;
-  const token = getCloudflarePlatformAccessToken(env);
+export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<boolean> {
+  // Nothing to put back: a pause whose provider call never took the site down
+  // left it serving, so it is already live. A site with no provider project has
+  // nothing to restore either.
+  if (!project?.provider_project_name) return false;
+  if (!project.serving_paused_at) return true;
   try {
-    if (project.runtime === "worker") {
+    if (project.provider === "vps") {
+      // The site's container never stopped running, so pointing Caddy back at it
+      // is the whole resume: there is no deployment to build or roll back.
+      await resumeVpsSite(env, project);
+    } else if (project.runtime === "worker") {
+      const token = getCloudflarePlatformAccessToken(env);
       // The paused page is what the site's Worker serves now, so the version from
       // before the pause is deployed again before the addresses are checked.
       await restoreWorkerSiteVersion(env, project, token);
@@ -431,29 +346,47 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         await restoreWorkerCustomDomains(env, db, project, token);
       }
     } else {
-      const deployments = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);
-      const previous = (deployments ?? []).find((deployment: any) =>
-        deployment.environment === "production" &&
-        deployment.status === "ready" &&
-        deployment.provider_deployment_id,
-      );
-      if (previous) {
-        await rollbackPagesDeployment(
-          token,
-          providerAccountId(env, project),
-          project.provider_project_name,
-          previous.provider_deployment_id,
-        );
-      }
+      await restorePagesSiteVersion(env, db, project, getCloudflarePlatformAccessToken(env));
     }
+    // Only a site that is actually serving again is recorded as serving again.
     await db.updateHostingProject(project.id, project.organization_id, {
       serving_paused_at: null,
       paused_worker_version_id: null,
+      paused_pages_deployment_id: null,
     });
+    return true;
   } catch (error) {
+    // The row keeps saying the site answers with the paused page, so the next
+    // attempt restores it. A resume that fails must never look like one that
+    // worked: that is how an unpaused site stays paused behind a dashboard that
+    // says it is active.
     console.error("[AfuCloud Hosting] resumed site did not restore", {
       projectId: project.id,
       error,
     });
+    return false;
   }
+}
+
+/** Sites this worker instance already tried to restore, so a failure retries once per instance. */
+const restoreAttempted = new Set<string>();
+
+/**
+ * Puts back every site that is no longer paused but still answers with the
+ * paused page. A resume can fail on the provider side after the row already
+ * says the site is active, and nobody should have to pause and resume a second
+ * time to fix that, so opening the dashboard retries it.
+ */
+export async function restoreUnpausedSites(env: Env, db: Db, sites: any[]): Promise<number> {
+  const stuck = (sites ?? []).filter(site =>
+    site?.id && !site.paused_at && site.serving_paused_at && !restoreAttempted.has(site.id));
+  if (!stuck.length) return 0;
+  stuck.forEach(site => restoreAttempted.add(site.id));
+  const projects = await Promise.all(
+    stuck.map(site => db.getHostingProject(site.id, site.organization_id).catch(() => null)),
+  );
+  const results = await Promise.all(
+    projects.filter(Boolean).map(project => resumeHostedSite(env, db, project)),
+  );
+  return results.filter(Boolean).length;
 }

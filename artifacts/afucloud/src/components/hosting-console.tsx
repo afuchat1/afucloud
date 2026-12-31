@@ -1,9 +1,10 @@
 import type { LucideIcon } from 'lucide-react';
-import { ExternalLink, Eye, Globe, Monitor, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { ExternalLink, Globe, Monitor, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from '@/lib/navigation';
 import { cn, formatDateTime } from '@/lib/utils';
 import { deploymentStatusLabel, isDeploymentActive, siteUrlFor } from '@/lib/hosting-client';
 import type { HostingProject } from '@/components/hosting-project-panel';
+import { FrameworkLogo, frameworkLabel } from '@/components/framework-logo';
 
 export type ConsoleTab = 'overview' | 'deployments' | 'domains';
 
@@ -168,12 +169,14 @@ export function SiteRows({ projects, ...handlers }: RowHandlers & { projects: Ho
           <div key={project.id} className="border-t border-border px-3 py-3 first:border-t-0">
             <div className="flex flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.3fr)_7rem_12rem_auto] lg:items-center lg:gap-3">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-primary">
-                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted p-1.5">
+                  <FrameworkLogo framework={project.framework} className="h-full w-full" />
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-[15px] font-semibold text-foreground">{project.name}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">Branch {project.productionBranch}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {frameworkLabel(project.framework)} · {project.productionBranch}
+                  </p>
                 </div>
               </div>
               <p className="truncate text-[11px] text-muted-foreground">{project.repositoryFullName}</p>

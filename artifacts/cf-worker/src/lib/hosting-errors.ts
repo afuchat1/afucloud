@@ -78,6 +78,15 @@ export function requestError(error: unknown): { status: number; message: string 
     if (CONFIGURATION_ERROR_PATTERN.test(error.message)) {
       return { status: 503, message: HOSTING_NOT_CONFIGURED_MESSAGE };
     }
+    // The provider only attaches a hostname whose DNS record it owns, and says
+    // so in its own words; the customer is told what to change instead.
+    if (/externally managed DNS records/i.test(error.message)) {
+      return {
+        status: 409,
+        message:
+          "This domain already has DNS records AfuCloud does not manage. Remove or update them, then add the domain again.",
+      };
+    }
     if (error.status === 401 || error.status === 403) {
       return {
         status: 502,

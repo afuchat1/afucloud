@@ -9,6 +9,7 @@ import {
   removeHostingDomainRecords,
   resolvePlatformAddresses,
 } from "./hosting-dns";
+import { PAUSED_PAGE_RETRY_AFTER, PAUSED_PAGE_STATUS } from "./paused-page";
 
 /**
  * Worker runtime support. A server-rendered site (TanStack Start) is deployed as
@@ -154,7 +155,9 @@ export interface WorkerDeployment {
 
 /**
  * The paused page as a Worker module: every request to every hostname of the
- * site answers with the page, whatever path was asked for.
+ * site answers with the page, whatever path was asked for. A paused site is
+ * temporarily unavailable, so it answers 503 with a retry hint instead of 200 —
+ * and is kept out of search results — while never saying why it stopped.
  */
 export function pausedPageWorkerSource(html: string): string {
   return `const PAGE = ${JSON.stringify(html)};
@@ -162,10 +165,12 @@ export function pausedPageWorkerSource(html: string): string {
 export default {
   fetch() {
     return new Response(PAGE, {
-      status: 200,
+      status: ${PAUSED_PAGE_STATUS},
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
+        "retry-after": "${PAUSED_PAGE_RETRY_AFTER}",
+        "x-robots-tag": "noindex, nofollow",
       },
     });
   },

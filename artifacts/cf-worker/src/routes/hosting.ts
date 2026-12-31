@@ -4,6 +4,7 @@ import { createDbClient } from "../lib/db";
 import { hasOrganizationPermission, requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
 import {
+  clearStaleSiteRecords,
   detachHostedSiteDomains,
   ensurePlatformHostingTarget,
   forwardApexToWww,
@@ -16,7 +17,7 @@ import {
   type HostingDnsRecord,
 } from "../lib/hosting-dns";
 import { requestError } from "../lib/hosting-errors";
-import { pauseHostedSite, resumeHostedSite } from "../lib/hosting-pause";
+import { pauseHostedSite, resumeHostedSite, restoreUnpausedSites } from "../lib/hosting-pause";
 import {
   addPagesDomain,
   createPagesDeployment,
@@ -47,7 +48,6 @@ import {
   listGitHubRepositoryBranches,
   listGitHubUserInstallations,
   randomUrlSafeToken,
-  readGitHubRepositoryFile,
   redactSecretValues,
   resumeBlocker,
   siteAddressName,
@@ -65,7 +65,6 @@ import {
   listWorkerDomains,
 } from "../lib/cloudflare-workers";
 import { frameworkCommands, resolveBuildPlan } from "../lib/framework-detect";
-import { hasStaticExport, nextConfigPaths } from "../lib/next-config";
 import {
   finalizeRunnerDeployment,
   processHostingDeploymentById,
@@ -500,32 +499,52 @@ function mapPagesDomain(domain: PagesDomain) {
  * Attaches a customer hostname to whichever provider the project deploys to: a
  * Pages project for a static site, a Worker for a server-rendered one.
  */
+/** The provider's refusal to attach a hostname whose DNS record it does not own. */
+function isExternallyManagedDnsError(error: unknown): boolean {
+  return (
+    error instanceof CloudflareRequestError && /externally managed DNS records/i.test(error.message)
+  );
+}
+
 async function attachProjectDomain(
   env: Env,
   accessToken: string,
   project: any,
   hostname: string,
 ): Promise<{ providerDomainId: string; state: { verificationStatus: string; sslStatus: string } }> {
-  if (project.runtime === "worker") {
-    const domain = await attachWorkerDomain(accessToken, project.provider_account_id, {
+  const attach = async () => {
+    if (project.runtime === "worker") {
+      const domain = await attachWorkerDomain(accessToken, project.provider_account_id, {
+        hostname,
+        service: project.provider_project_name,
+        zoneName: hostingCnameDomain(env),
+      });
+      // Cloudflare issues a Worker custom domain's certificate itself, so an
+      // accepted hostname is already serving.
+      return {
+        providerDomainId: domain.id ?? hostname,
+        state: { verificationStatus: "verified", sslStatus: "active" },
+      };
+    }
+    const domain = await addPagesDomain(
+      accessToken,
+      project.provider_account_id,
+      project.provider_project_name,
       hostname,
-      service: project.provider_project_name,
-      zoneName: hostingCnameDomain(env),
-    });
-    // Cloudflare issues a Worker custom domain's certificate itself, so an
-    // accepted hostname is already serving.
-    return {
-      providerDomainId: domain.id ?? hostname,
-      state: { verificationStatus: "verified", sslStatus: "active" },
-    };
+    );
+    return { providerDomainId: domain.id ?? hostname, state: mapPagesDomain(domain) };
+  };
+  try {
+    return await attach();
+  } catch (error) {
+    // A hostname still carrying the DNS record of the site it was attached to
+    // before is refused. That leftover record is cleared and the attach retried
+    // once, so moving a domain between sites needs no manual DNS work; a record
+    // aimed anywhere else is left alone and reported to the customer.
+    if (!isExternallyManagedDnsError(error)) throw error;
+    if (!(await clearStaleSiteRecords(accessToken, hostname))) throw error;
+    return attach();
   }
-  const domain = await addPagesDomain(
-    accessToken,
-    project.provider_account_id,
-    project.provider_project_name,
-    hostname,
-  );
-  return { providerDomainId: domain.id ?? hostname, state: mapPagesDomain(domain) };
 }
 
 /** The hostnames a project's provider currently serves. */
@@ -629,19 +648,6 @@ async function configurePagesEnvironment(
       preview: { env_vars: values.preview },
     },
   });
-}
-
-/** Reads the first Next config file the app actually ships, wherever it lives. */
-async function readNextConfig(
-  token: string,
-  repositoryFullName: string,
-  rootDirectory: string,
-): Promise<string | null> {
-  for (const path of nextConfigPaths(rootDirectory)) {
-    const contents = await readGitHubRepositoryFile(token, repositoryFullName, path);
-    if (contents !== null) return contents;
-  }
-  return null;
 }
 
 function asGitHubRepository(value: GitHubRepository) {
@@ -932,21 +938,15 @@ hosting.get("/github/installations/:installationId/repositories/:owner/:reposito
     // A monorepo root has no framework of its own, so the plan comes from the
     // workspace app that actually builds instead of the raw repository.
     const plan = await resolveBuildPlan(token, repositoryFullName, rootDirectory);
-    const framework = plan.framework;
-    const appDirectory = plan.directory ?? rootDirectory;
-    let staticExportRequired = false;
-    if (framework === "nextjs") {
-      const nextConfig = await readNextConfig(token, repositoryFullName, appDirectory);
-      staticExportRequired = !hasStaticExport(nextConfig);
-    }
     return c.json({
-      framework,
+      framework: plan.framework,
+      // The runtime the site is actually created with: a server-rendered app
+      // such as Next.js runs as an application, never as a static site.
       runtime: plan.runtime,
       installCommand: plan.installCommand,
       buildCommand: plan.buildCommand,
       outputDirectory: plan.outputDirectory,
       appDirectory: plan.directory,
-      staticExportRequired,
     });
   } catch (error) {
     const result = requestError(error);
@@ -982,13 +982,18 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
     // or a smaller plan pauses the sites it no longer covers before the list is
     // shown.
     const access = await enforceHostingSitePauses(db, c.env, c.get("userId")).catch(() => null);
-    // A site that predates readable addresses is published on the one the list
-    // shows, in the background so opening the dashboard never waits on it.
+    // A site that is no longer paused but still answers with the paused page is
+    // put back, and one that predates readable addresses is published on the
+    // address the list shows. Both run in the background so opening the
+    // dashboard never waits on the provider.
     if (access) {
+      const restore = restoreUnpausedSites(c.env, db, access.sites).catch(() => 0);
       const publish = ensureHostingSiteAddresses(db, c.env, access.sites).catch(() => undefined);
       try {
+        c.executionCtx.waitUntil(restore);
         c.executionCtx.waitUntil(publish);
       } catch {
+        await restore;
         await publish;
       }
     }
@@ -1127,9 +1132,10 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
       };
     const detectedFramework = plan.framework;
     // A server-rendered framework has no static files to publish, so its
-    // runtime decides how the site is deployed: as a Cloudflare Worker.
-    const serverRendered = runtime === "worker" || plan.runtime === "worker" ||
-      detectedFramework === "nextjs" || detectedFramework === "tanstack-start";
+    // runtime decides how the site is deployed: as an application, never as a
+    // static upload. The plan already carries that runtime for the framework it
+    // detected, Next.js included.
+    const serverRendered = runtime === "worker" || plan.runtime === "worker";
     const projectRuntime: "static" | "worker" | "node" | "python" = requestedProvider
       // AfuCloud's server runs server-rendered apps as Node.js containers,
       // Python applications in a Python image, and everything else as a static
@@ -1160,22 +1166,6 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
         runtimeUnavailable: true,
       }, 422);
     }
-    if (detectedFramework === "nextjs" && projectRuntime === "static") {
-      // The app can live in a workspace folder, so its config is read there.
-      const nextConfig = await readNextConfig(
-        token,
-        repository.full_name,
-        plan.directory ?? rootDirectory,
-      );
-      if (!hasStaticExport(nextConfig)) {
-        return c.json({
-          error: "Next.js requires static export configuration (output: 'export') for AfuCloud hosting. Server-rendered Next.js apps need a dedicated runtime.",
-          runtimeUnavailable: true,
-        }, 422);
-      }
-      resolvedOutputDirectory ??= "out";
-    }
-
     const resolvedInstallCommand = installCommand ?? plan.installCommand;
     const resolvedBuildCommand = buildCommand ?? plan.buildCommand;
 
@@ -1431,13 +1421,22 @@ hosting.post("/projects/:projectId/resume", requireAuth, requireAccountAuth, asy
   if (!updated) return c.json({ error: "The site could not be resumed." }, 502);
   // Put back the deployment that was live before the pause, so the site serves
   // again without waiting for a rebuild.
-  await resumeHostedSite(c.env, db, updated);
+  const restored = await resumeHostedSite(c.env, db, updated);
   await db.logActivity({
     user_id: c.get("userId"),
     action: "resume",
     resource: "hosting_project",
     resource_id: project.id,
   });
+  if (!restored) {
+    // The row is unpaused, but the site has not been put back yet. Saying so is
+    // the point: a resume that silently leaves the paused page live is how an
+    // unpaused site keeps answering as paused. The next dashboard load retries.
+    return c.json({
+      error: "The site is unpaused, but it could not be put back online yet. AfuCloud retries automatically, so it will be back shortly.",
+      retrying: true,
+    }, 502);
+  }
   return c.json(publicHostingProject(updated));
 });
 

@@ -42,6 +42,15 @@ function normalizeTarget(value: string): string {
 
 const DNS_LOOKUP_TIMEOUT_MS = 5_000;
 
+/** The hostname suffix of a site AfuCloud published through Cloudflare Pages. */
+const PAGES_HOSTNAME_SUFFIX = ".pages.dev";
+
+/**
+ * The proxied placeholder record a Worker custom domain is published as. The
+ * provider creates it itself, so it is the site's own record, never a conflict.
+ */
+const WORKERS_PLACEHOLDER_ADDRESS = "100::";
+
 export interface HostingDnsRecord {
   type: "A" | "CNAME";
   values: string[];
@@ -224,8 +233,10 @@ export async function pointHostingDomainAtSite(
   }
 
   const matches = (record: DnsRecordRow) =>
-    record.type.toUpperCase() === desired.type &&
-    desired.values.some(value => normalizeTarget(record.content) === normalizeTarget(value));
+    (record.type.toUpperCase() === "AAAA" &&
+      normalizeTarget(record.content) === WORKERS_PLACEHOLDER_ADDRESS) ||
+    (record.type.toUpperCase() === desired.type &&
+      desired.values.some(value => normalizeTarget(record.content) === normalizeTarget(value)));
 
   const conflict = records.find(record => !matches(record));
   if (conflict) {
@@ -344,6 +355,32 @@ export async function removeHostingDomainRecords(
     }
   } catch {
     // A record the connected account cannot reach must not block deletion.
+  }
+}
+
+/**
+ * A hostname can only be attached to a site while the provider owns its DNS
+ * record. Moving a domain between sites leaves the old site's CNAME in place,
+ * which blocks the attach, so that leftover record is cleared first. A record
+ * aimed anywhere else is never touched.
+ */
+export async function clearStaleSiteRecords(accessToken: string, hostname: string): Promise<boolean> {
+  try {
+    const zone = await findZone(accessToken, hostname);
+    if (!zone) return false;
+    const existing = await cloudflareApi<DnsRecordRow[]>(
+      accessToken,
+      `zones/${zone.id}/dns_records?name=${encodeURIComponent(hostname)}&per_page=100`,
+    );
+    let removed = false;
+    for (const record of existing.result ?? []) {
+      if (!normalizeTarget(record.content ?? "").endsWith(PAGES_HOSTNAME_SUFFIX)) continue;
+      await cloudflareApi(accessToken, `zones/${zone.id}/dns_records/${record.id}`, { method: "DELETE" });
+      removed = true;
+    }
+    return removed;
+  } catch {
+    return false;
   }
 }
 

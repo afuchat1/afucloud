@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deployContainer } from "./container.mjs";
@@ -166,12 +166,12 @@ export function parseWorkerUrl(output) {
 }
 
 /**
- * Shown when a repository has no Workers build configuration. A server-rendered
- * TanStack Start app cannot be uploaded as static files, so it has to build for
- * Cloudflare Workers before AfuCloud can publish it.
+ * Shown when a build produced no Worker bundle at all. It names what the
+ * repository can do about it rather than one framework's setup, because a
+ * server-rendered site can reach a Worker through more than one toolchain.
  */
 export const WORKER_CONFIG_MISSING_MESSAGE =
-  "This repository does not build a Cloudflare Worker yet. Server-rendered TanStack Start sites deploy as a Worker: add @cloudflare/vite-plugin and a wrangler.jsonc with \"main\": \"@tanstack/react-start/server-entry\", then deploy again.";
+  "This build produced no Cloudflare Worker bundle, so there was nothing to deploy. A server-rendered site has to build for Workers: add a wrangler config to the app, or for a Next.js app install @opennextjs/cloudflare, then deploy again.";
 
 export async function findWorkerConfig(rootDir) {
   for (const file of WRANGLER_CONFIG_FILES) {
@@ -180,6 +180,187 @@ export async function findWorkerConfig(rootDir) {
     if (info?.isFile()) return candidate;
   }
   return null;
+}
+
+/**
+ * A monorepo keeps its app in a workspace folder, so the Worker config and the
+ * build output live there rather than at the repository root. These are the
+ * folders a Worker build can be in: the root first, then the packages under it.
+ */
+const WORKSPACE_SCAN_DEPTH = 2;
+const MAX_CANDIDATE_DIRECTORIES = 80;
+const SKIP_WORKSPACE_DIRECTORIES = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  "coverage",
+  "public",
+]);
+
+async function childDirectories(dir) {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith(".") && !SKIP_WORKSPACE_DIRECTORIES.has(entry.name))
+    .map(entry => path.join(dir, entry.name));
+}
+
+/** Every folder a Worker build could have written its output into, root first. */
+export async function candidateDirectories(rootDir) {
+  const root = path.resolve(rootDir);
+  const found = [root];
+  let frontier = [root];
+  for (let depth = 0; depth < WORKSPACE_SCAN_DEPTH; depth += 1) {
+    const next = [];
+    for (const dir of frontier) next.push(...(await childDirectories(dir)));
+    for (const dir of next) {
+      if (found.length >= MAX_CANDIDATE_DIRECTORIES) return found;
+      found.push(dir);
+    }
+    frontier = next;
+  }
+  return found;
+}
+
+/** The Worker bundle an OpenNext build writes for a Next.js app. */
+const OPEN_NEXT_OUTPUT = path.join(".open-next", "worker.js");
+/** The config AfuCloud writes when only the OpenNext build output is present. */
+const OPEN_NEXT_WRANGLER_CONFIG = "wrangler.afucloud.jsonc";
+
+/** The OpenNext build output under the workspace, or null when there is none. */
+export async function findOpenNextWorker(rootDir) {
+  for (const dir of await candidateDirectories(rootDir)) {
+    const workerPath = path.join(dir, OPEN_NEXT_OUTPUT);
+    if (await isFile(workerPath)) {
+      return { appDir: dir, workerPath, assetsDir: path.join(dir, ".open-next", "assets") };
+    }
+  }
+  return null;
+}
+
+/** The Next.js app under the workspace, so its OpenNext build can be run. */
+export async function findNextApp(rootDir) {
+  for (const dir of await candidateDirectories(rootDir)) {
+    const manifest = await readFile(path.join(dir, "package.json"), "utf8").catch(() => null);
+    if (!manifest) continue;
+    try {
+      const parsed = JSON.parse(manifest);
+      const dependencies = { ...parsed?.dependencies, ...parsed?.devDependencies };
+      if (dependencies?.next) return dir;
+    } catch {
+      // A manifest that does not parse is not a Next.js app.
+    }
+  }
+  return null;
+}
+
+/**
+ * The Wrangler config for an OpenNext build output. OpenNext writes the Worker
+ * bundle and its static assets into `.open-next`, and Wrangler needs both named
+ * explicitly, so the deploy can run without the repository shipping a config.
+ */
+export function openNextWranglerConfig(projectName) {
+  return `${JSON.stringify({
+    name: projectName,
+    main: ".open-next/worker.js",
+    compatibility_date: "2025-03-01",
+    compatibility_flags: ["nodejs_compat"],
+    assets: { directory: ".open-next/assets", binding: "ASSETS" },
+  }, null, 2)}\n`;
+}
+
+/** The config file an OpenNext Cloudflare build refuses to run without. */
+const OPEN_NEXT_CONFIG_FILE = "open-next.config.ts";
+
+/**
+ * The OpenNext Cloudflare config a Next.js site builds with. OpenNext aborts
+ * without one, and it is written as a plain object rather than through
+ * `defineCloudflareConfig` so a repository that has never installed the package
+ * still builds: this is the same configuration that helper returns.
+ */
+export function openNextConfig() {
+  return `// Written by AfuCloud so a Next.js site can build a Cloudflare Worker.
+// A repository that ships its own open-next.config.ts keeps that one.
+export default {
+  default: {
+    override: {
+      wrapper: "cloudflare-node",
+      converter: "edge",
+      proxyExternalRequest: "fetch",
+      incrementalCache: "dummy",
+      tagCache: "dummy",
+      queue: "dummy",
+      cdnInvalidation: "dummy",
+    },
+    routePreloadingBehavior: "none",
+  },
+  edgeExternals: ["node:crypto"],
+  cloudflare: { useWorkerdCondition: true },
+  dangerous: { enableCacheInterception: false },
+  middleware: {
+    external: true,
+    override: {
+      wrapper: "cloudflare-edge",
+      converter: "edge",
+      proxyExternalRequest: "fetch",
+      incrementalCache: "dummy",
+      tagCache: "dummy",
+      queue: "dummy",
+    },
+  },
+};
+`;
+}
+
+/** The scripts a repository uses to build its OpenNext bundle, most specific first. */
+const OPEN_NEXT_BUILD_SCRIPTS = ["build:cloudflare", "build:worker"];
+
+/** The package manager a project installs with, so its own scripts run with it. */
+export function projectPackageManager(job) {
+  const manager = String(job?.installCommand ?? "").trim().split(/\s+/)[0] ?? "";
+  return ["pnpm", "yarn", "bun", "npm"].includes(manager) ? manager : "npm";
+}
+
+/**
+ * The command that builds a Next.js app's Worker bundle. A repository that
+ * declares its own OpenNext script keeps whatever it needs — a server build
+ * flag, for instance — so that script is preferred over calling the CLI.
+ */
+export async function openNextBuildCommand(appDir, job) {
+  const manifest = await readFile(path.join(appDir, "package.json"), "utf8").catch(() => null);
+  let scripts = {};
+  try {
+    scripts = JSON.parse(manifest ?? "{}")?.scripts ?? {};
+  } catch {
+    // A manifest that does not parse declares no script.
+  }
+  const script = OPEN_NEXT_BUILD_SCRIPTS.find(name => typeof scripts[name] === "string");
+  if (script) return `${projectPackageManager(job)} run ${script}`;
+  const local = path.join(appDir, "node_modules", ".bin", "opennextjs-cloudflare");
+  // The deploy step writes the Wrangler config for the bundle this build makes,
+  // so the build does not need the repository to ship one.
+  const build = "build --skipWranglerConfigCheck";
+  return existsSync(local)
+    ? `${shellQuote(local)} ${build}`
+    : `npx --yes @opennextjs/cloudflare@1 ${build}`;
+}
+
+/**
+ * A Next.js app only produces a Worker through an OpenNext build. When the
+ * project's own build command left no Worker behind, the runner builds one, so
+ * the site deploys instead of failing on a missing Worker config. Returns the
+ * folder it built in, or null when the build already produced a Worker.
+ */
+export async function ensureWorkerOutput({ rootDir, job, run }) {
+  if (await findOpenNextWorker(rootDir)) return null;
+  const appDir = await findNextApp(rootDir);
+  if (!appDir) return null;
+  // An app set up for OpenNext ships open-next.config.ts; a repository that
+  // builds its Worker another way keeps its own build.
+  const openNextProject = await isFile(path.join(appDir, OPEN_NEXT_CONFIG_FILE));
+  if (!openNextProject && (await resolveWorkerDeployConfig(rootDir)).found) return null;
+  if (!openNextProject) await writeFile(path.join(appDir, OPEN_NEXT_CONFIG_FILE), openNextConfig(), "utf8");
+  await run(await openNextBuildCommand(appDir, job), appDir);
+  return appDir;
 }
 
 /**
@@ -214,38 +395,51 @@ export async function findGeneratedWorkerConfig(rootDir) {
 }
 
 /**
- * Deploys the Worker a server-rendered site built. The framework's Cloudflare
- * plugin writes the deployment config, so Wrangler is run in the project root
- * and only the site's name is forced, keeping the address stable across
- * deployments.
- */
-/**
- * The config a Worker deploy runs with. A repository with a root config is
- * deployed with it; otherwise the build's own plugin config is used — Wrangler
- * reads `.wrangler/deploy/config.json` by itself, and a bare build-output config
- * is passed to `--config`. `found: false` means the build produced no Worker at
- * all, which is the only case worth failing for.
+ * The config a Worker deploy runs with, and the folder it runs in. A folder with
+ * its own config is deployed from there; otherwise the build's own plugin config
+ * is used — Wrangler reads `.wrangler/deploy/config.json` by itself, and a bare
+ * build-output config is passed to `--config`. `found: false` means the build
+ * produced no Worker at all, which is the only case worth failing for.
  */
 export async function resolveWorkerDeployConfig(rootDir) {
-  if (await findWorkerConfig(rootDir)) return { configPath: null, found: true };
-  if (await isFile(path.join(rootDir, WRANGLER_DEPLOY_CONFIG))) {
-    return { configPath: null, found: true };
+  for (const dir of await candidateDirectories(rootDir)) {
+    if (await findWorkerConfig(dir)) return { configPath: null, appDir: dir, found: true };
+    if (await isFile(path.join(dir, WRANGLER_DEPLOY_CONFIG))) {
+      return { configPath: null, appDir: dir, found: true };
+    }
+    const generated = await findGeneratedWorkerConfig(dir);
+    if (generated) return { configPath: generated, appDir: dir, found: true };
   }
-  const generated = await findGeneratedWorkerConfig(rootDir);
-  return generated ? { configPath: generated, found: true } : { configPath: null, found: false };
+  return { configPath: null, appDir: null, found: false };
 }
 
+/**
+ * Deploys the Worker a server-rendered site built. Wrangler runs in the folder
+ * that holds the Worker, and only the site's name is forced, keeping the address
+ * stable across deployments. A build that left an OpenNext bundle but no config
+ * is deployed with the config AfuCloud writes for it.
+ */
 export async function deployWorker({ rootDir, job }) {
-  const { configPath, found } = await resolveWorkerDeployConfig(rootDir);
-  if (!found) throw new Error(WORKER_CONFIG_MISSING_MESSAGE);
-  const configFlag = configPath ? ` --config=${shellQuote(configPath)}` : "";
+  let target = await resolveWorkerDeployConfig(rootDir);
+  if (!target.found) {
+    const openNext = await findOpenNextWorker(rootDir);
+    if (openNext) {
+      const configPath = path.join(openNext.appDir, OPEN_NEXT_WRANGLER_CONFIG);
+      await writeFile(configPath, openNextWranglerConfig(job.projectName), "utf8");
+      target = { configPath, appDir: openNext.appDir, found: true };
+    }
+  }
+  if (!target.found) throw new Error(WORKER_CONFIG_MISSING_MESSAGE);
 
-  const localWrangler = path.join(rootDir, "node_modules", ".bin", "wrangler");
+  const appDir = target.appDir ?? rootDir;
+  const configFlag = target.configPath ? ` --config=${shellQuote(target.configPath)}` : "";
+
+  const localWrangler = path.join(appDir, "node_modules", ".bin", "wrangler");
   const wrangler = existsSync(localWrangler) ? shellQuote(localWrangler) : "npx --yes wrangler@4";
   const command = `${wrangler} deploy${configFlag} --name=${shellQuote(job.projectName)}`;
 
   const output = await spawnCommand(command, {
-    cwd: rootDir,
+    cwd: appDir,
     env: {
       ...process.env,
       CI: "true",
@@ -273,6 +467,7 @@ export async function buildSite(job, deps = {}) {
   const runCommand = deps.run ?? run;
   const upload = deps.upload ?? uploadSite;
   const deploy = deps.deploy ?? deployWorker;
+  const ensureWorker = deps.ensureWorker ?? ensureWorkerOutput;
   const onLog = deps.log ?? (() => {});
   const transcript = [];
 
@@ -330,6 +525,14 @@ export async function buildSite(job, deps = {}) {
     // A Worker site renders on the server: its build output is a Worker bundle,
     // not a folder of static files, so it is deployed instead of uploaded.
     if (job.runtime === "worker") {
+      // A Next.js app builds a Worker through OpenNext, which the project's own
+      // build command may not have run. Build it here so the site still deploys.
+      const workerBuildDir = await ensureWorker({
+        rootDir,
+        job,
+        run: (command, cwd) => runCommand(command, cwd, projectEnv),
+      });
+      if (workerBuildDir) append(`Built the Worker bundle in ${path.relative(rootDir, workerBuildDir) || "."}`);
       append(`Deploying the Worker ${job.projectName}`);
       const { deploymentUrl } = await deploy({ rootDir, job });
       append(`Deployed to ${deploymentUrl}`);

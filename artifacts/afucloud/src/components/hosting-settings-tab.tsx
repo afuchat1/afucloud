@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { hostingFetch } from '@/lib/hosting-client';
 import { HostingEnvVars } from '@/components/hosting-env-vars';
+import { FrameworkBadge } from '@/components/framework-logo';
 import { Loader2, Save } from 'lucide-react';
 
 type BuildSettingsProject = {
@@ -72,8 +73,10 @@ export function HostingSettingsTab({ project, onSaved }: Props) {
         }}
       >
         <div className="rounded-md border border-border bg-muted px-3 py-2.5">
-          <p className="text-[12px] font-medium text-muted-foreground">
-            Framework <span className="font-semibold text-foreground">{project.framework ?? 'static'}</span> · root{' '}
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] font-medium text-muted-foreground">
+            <FrameworkBadge framework={project.framework} className="font-semibold text-foreground" />
+            <span aria-hidden="true">·</span>
+            <span>root</span>
             <span className="font-mono text-[11px] text-foreground">{project.rootDirectory ?? '.'}</span>
           </p>
           <p className="mt-1 text-[12px] font-medium leading-snug text-muted-foreground">

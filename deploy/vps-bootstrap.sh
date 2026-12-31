@@ -52,7 +52,9 @@ if ! git clone --depth 1 --branch "$REF" "$REPO" "$work/afucloud" >/dev/null 2>&
   git -C "$work/afucloud" checkout -q "$REF"
 fi
 
-mkdir -p "$ROOT/caddy/sites" "$ROOT/sites" "$ROOT/runner"
+# The paused page lives in Caddy's own config mount, so a paused site is served
+# by Caddy from disk without its container being touched or redeployed.
+mkdir -p "$ROOT/caddy/sites" "$ROOT/caddy/paused" "$ROOT/sites" "$ROOT/runner"
 rm -rf "$ROOT/runner/src"
 cp -r "$work/afucloud/artifacts/build-runner/src" "$ROOT/runner/src"
 cp "$work/afucloud/artifacts/build-runner/package.json" "$ROOT/runner/package.json"
@@ -117,6 +119,8 @@ docker run -d --name afucloud-runner --network host --restart unless-stopped \
   -e BUILD_RUNNER_TOKEN="$TOKEN" \
   -e SITES_DIR=/srv/afucloud/sites \
   -e CADDY_SITES_DIR=/srv/afucloud/caddy/sites \
+  -e CADDY_PAUSED_DIR=/srv/afucloud/caddy/paused \
+  -e CADDY_PAUSED_ROOT=/etc/caddy/paused \
   -e CADDY_CONTAINER=afucloud-caddy \
   -e VPS_SITE_DOMAIN="$DOMAIN" \
   afucloud-runner:1 >/dev/null

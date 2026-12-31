@@ -225,7 +225,8 @@ export async function writeSiteEnvironment({ job, slug, env = process.env }) {
   return [...(lines.length ? [`--env-file ${shellQuote(filePath)}`] : []), ...inline];
 }
 
-function caddyBlock(hostname, port) {
+/** The route a running site answers on: Caddy proxies its hostname to its container. */
+export function caddyBlock(hostname, port) {
   return [
     `${hostname} {`,
     `\tencode gzip`,

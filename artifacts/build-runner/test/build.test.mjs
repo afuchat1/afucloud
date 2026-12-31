@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,7 +8,11 @@ import {
   buildSite,
   deployWorker,
   ensurePackageManager,
+  ensureWorkerOutput,
+  findNextApp,
+  findOpenNextWorker,
   findWorkerConfig,
+  openNextConfig,
   parseWorkerUrl,
   resolveOutputPath,
   resolveWorkerDeployConfig,
@@ -195,8 +199,8 @@ test("deployWorker explains a repository with no Workers build configuration", a
     await assert.rejects(
       deployWorker({ rootDir, job: job({ runtime: "worker" }) }),
       (error) => {
-        assert.match(error.message, /does not build a Cloudflare Worker/);
-        assert.match(error.message, /@cloudflare\/vite-plugin/);
+        assert.match(error.message, /produced no Cloudflare Worker bundle/);
+        assert.match(error.message, /@opennextjs\/cloudflare/);
         return true;
       },
     );
@@ -215,7 +219,7 @@ test("a Worker config the build's plugin wrote is deployed instead of refused", 
       path.join(rootDir, ".wrangler", "deploy", "config.json"),
       JSON.stringify({ configPath: "../../dist/server/wrangler.json" }),
     );
-    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, found: true });
+    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, appDir: rootDir, found: true });
   } finally {
     await rm(rootDir, { recursive: true, force: true });
   }
@@ -240,7 +244,155 @@ test("a Worker config only the build wrote is passed to Wrangler explicitly", as
 test("a build with no Worker config at all is not deployable", async () => {
   const rootDir = await mkdtemp(path.join(tmpdir(), "worker-no-config-"));
   try {
-    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, found: false });
+    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, appDir: null, found: false });
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a monorepo app's Worker config is found in its workspace folder", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-monorepo-"));
+  try {
+    const appDir = path.join(rootDir, "artifacts", "my-app");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(path.join(appDir, "wrangler.toml"), 'name = "my-app"\nmain = ".open-next/worker.js"\n');
+    // The repository root holds no config of its own.
+    assert.equal(await findWorkerConfig(rootDir), null);
+    const resolved = await resolveWorkerDeployConfig(rootDir);
+    assert.equal(resolved.found, true);
+    assert.equal(resolved.appDir, appDir);
+    assert.equal(resolved.configPath, null);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("an OpenNext build output without a config is deployed with one AfuCloud writes", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-opennext-"));
+  try {
+    const appDir = path.join(rootDir, "artifacts", "site");
+    await mkdir(path.join(appDir, ".open-next", "assets"), { recursive: true });
+    await writeFile(path.join(appDir, ".open-next", "worker.js"), "export default {};\n");
+    const found = await findOpenNextWorker(rootDir);
+    assert.equal(found?.appDir, appDir);
+    assert.deepEqual(await resolveWorkerDeployConfig(rootDir), { configPath: null, appDir: null, found: false });
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a Next.js app with no Worker output is built through OpenNext", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-next-app-"));
+  try {
+    const appDir = path.join(rootDir, "artifacts", "site");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      path.join(appDir, "package.json"),
+      JSON.stringify({ name: "site", dependencies: { next: "^15.0.0" } }),
+    );
+    assert.equal(await findNextApp(rootDir), appDir);
+
+    const calls = [];
+    const built = await ensureWorkerOutput({
+      rootDir,
+      job: job({ runtime: "worker" }),
+      run: async (command, cwd) => {
+        calls.push({ command, cwd });
+        await mkdir(path.join(cwd, ".open-next"), { recursive: true });
+        await writeFile(path.join(cwd, ".open-next", "worker.js"), "export default {};\n");
+        return "";
+      },
+    });
+
+    assert.equal(built, appDir);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].command, /opennextjs\/cloudflare/);
+    assert.match(calls[0].command, / build --skipWranglerConfigCheck$/);
+    assert.equal(calls[0].cwd, appDir);
+    // OpenNext refuses to build without a config, so the runner writes one for a
+    // repository that has never set it up.
+    const config = await readFile(path.join(appDir, "open-next.config.ts"), "utf8");
+    assert.equal(config, openNextConfig());
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("an OpenNext app is built with the script its repository declares", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-next-script-"));
+  try {
+    const appDir = path.join(rootDir, "site");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      path.join(appDir, "package.json"),
+      JSON.stringify({
+        name: "site",
+        scripts: { build: "next build", "build:cloudflare": "NEXT_SERVER_BUILD=1 opennextjs-cloudflare build" },
+        dependencies: { next: "^15.0.0" },
+      }),
+    );
+    await writeFile(path.join(appDir, "open-next.config.ts"), "export default { default: {} };\n");
+    // The app ships a Wrangler config for the bundle, which is not built yet.
+    await writeFile(path.join(appDir, "wrangler.toml"), 'name = "site"\nmain = ".open-next/worker.js"\n');
+
+    const calls = [];
+    const built = await ensureWorkerOutput({
+      rootDir,
+      job: job({ runtime: "worker", installCommand: "pnpm install" }),
+      run: async (command, cwd) => {
+        calls.push({ command, cwd });
+        await mkdir(path.join(cwd, ".open-next"), { recursive: true });
+        await writeFile(path.join(cwd, ".open-next", "worker.js"), "export default {};\n");
+        return "";
+      },
+    });
+
+    assert.equal(built, appDir);
+    assert.deepEqual(calls, [{ command: "pnpm run build:cloudflare", cwd: appDir }]);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a Next.js app keeps the OpenNext config it ships", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-next-config-"));
+  try {
+    const appDir = path.join(rootDir, "site");
+    await mkdir(appDir, { recursive: true });
+    await writeFile(
+      path.join(appDir, "package.json"),
+      JSON.stringify({ name: "site", dependencies: { next: "^15.0.0" } }),
+    );
+    const ownConfig = "export default { default: { override: {} } };\n";
+    await writeFile(path.join(appDir, "open-next.config.ts"), ownConfig);
+
+    await ensureWorkerOutput({
+      rootDir,
+      job: job({ runtime: "worker" }),
+      run: async () => "",
+    });
+
+    assert.equal(await readFile(path.join(appDir, "open-next.config.ts"), "utf8"), ownConfig);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("a build that already produced a Worker is not built again", async () => {
+  const rootDir = await mkdtemp(path.join(tmpdir(), "worker-already-built-"));
+  try {
+    await writeFile(path.join(rootDir, "wrangler.toml"), 'name = "site"\n');
+    let ran = false;
+    const built = await ensureWorkerOutput({
+      rootDir,
+      job: job({ runtime: "worker" }),
+      run: async () => {
+        ran = true;
+        return "";
+      },
+    });
+    assert.equal(built, null);
+    assert.equal(ran, false);
   } finally {
     await rm(rootDir, { recursive: true, force: true });
   }
