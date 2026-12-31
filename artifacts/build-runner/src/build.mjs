@@ -268,6 +268,82 @@ export function openNextWranglerConfig(projectName) {
   }, null, 2)}\n`;
 }
 
+/** The config file an OpenNext Cloudflare build refuses to run without. */
+const OPEN_NEXT_CONFIG_FILE = "open-next.config.ts";
+
+/**
+ * The OpenNext Cloudflare config a Next.js site builds with. OpenNext aborts
+ * without one, and it is written as a plain object rather than through
+ * `defineCloudflareConfig` so a repository that has never installed the package
+ * still builds: this is the same configuration that helper returns.
+ */
+export function openNextConfig() {
+  return `// Written by AfuCloud so a Next.js site can build a Cloudflare Worker.
+// A repository that ships its own open-next.config.ts keeps that one.
+export default {
+  default: {
+    override: {
+      wrapper: "cloudflare-node",
+      converter: "edge",
+      proxyExternalRequest: "fetch",
+      incrementalCache: "dummy",
+      tagCache: "dummy",
+      queue: "dummy",
+      cdnInvalidation: "dummy",
+    },
+    routePreloadingBehavior: "none",
+  },
+  edgeExternals: ["node:crypto"],
+  cloudflare: { useWorkerdCondition: true },
+  dangerous: { enableCacheInterception: false },
+  middleware: {
+    external: true,
+    override: {
+      wrapper: "cloudflare-edge",
+      converter: "edge",
+      proxyExternalRequest: "fetch",
+      incrementalCache: "dummy",
+      tagCache: "dummy",
+      queue: "dummy",
+    },
+  },
+};
+`;
+}
+
+/** The scripts a repository uses to build its OpenNext bundle, most specific first. */
+const OPEN_NEXT_BUILD_SCRIPTS = ["build:cloudflare", "build:worker"];
+
+/** The package manager a project installs with, so its own scripts run with it. */
+export function projectPackageManager(job) {
+  const manager = String(job?.installCommand ?? "").trim().split(/\s+/)[0] ?? "";
+  return ["pnpm", "yarn", "bun", "npm"].includes(manager) ? manager : "npm";
+}
+
+/**
+ * The command that builds a Next.js app's Worker bundle. A repository that
+ * declares its own OpenNext script keeps whatever it needs — a server build
+ * flag, for instance — so that script is preferred over calling the CLI.
+ */
+export async function openNextBuildCommand(appDir, job) {
+  const manifest = await readFile(path.join(appDir, "package.json"), "utf8").catch(() => null);
+  let scripts = {};
+  try {
+    scripts = JSON.parse(manifest ?? "{}")?.scripts ?? {};
+  } catch {
+    // A manifest that does not parse declares no script.
+  }
+  const script = OPEN_NEXT_BUILD_SCRIPTS.find(name => typeof scripts[name] === "string");
+  if (script) return `${projectPackageManager(job)} run ${script}`;
+  const local = path.join(appDir, "node_modules", ".bin", "opennextjs-cloudflare");
+  // The deploy step writes the Wrangler config for the bundle this build makes,
+  // so the build does not need the repository to ship one.
+  const build = "build --skipWranglerConfigCheck";
+  return existsSync(local)
+    ? `${shellQuote(local)} ${build}`
+    : `npx --yes @opennextjs/cloudflare@1 ${build}`;
+}
+
 /**
  * A Next.js app only produces a Worker through an OpenNext build. When the
  * project's own build command left no Worker behind, the runner builds one, so
@@ -275,15 +351,15 @@ export function openNextWranglerConfig(projectName) {
  * folder it built in, or null when the build already produced a Worker.
  */
 export async function ensureWorkerOutput({ rootDir, job, run }) {
-  if ((await resolveWorkerDeployConfig(rootDir)).found) return null;
   if (await findOpenNextWorker(rootDir)) return null;
   const appDir = await findNextApp(rootDir);
   if (!appDir) return null;
-  const local = path.join(appDir, "node_modules", ".bin", "opennextjs-cloudflare");
-  const command = existsSync(local)
-    ? `${shellQuote(local)} build`
-    : "npx --yes @opennextjs/cloudflare@1 build";
-  await run(command, appDir);
+  // An app set up for OpenNext ships open-next.config.ts; a repository that
+  // builds its Worker another way keeps its own build.
+  const openNextProject = await isFile(path.join(appDir, OPEN_NEXT_CONFIG_FILE));
+  if (!openNextProject && (await resolveWorkerDeployConfig(rootDir)).found) return null;
+  if (!openNextProject) await writeFile(path.join(appDir, OPEN_NEXT_CONFIG_FILE), openNextConfig(), "utf8");
+  await run(await openNextBuildCommand(appDir, job), appDir);
   return appDir;
 }
 
