@@ -42,8 +42,8 @@ test("a paused site answers with the paused page, not its content", () => {
 
   const html = new TextDecoder().decode(files[0].content);
   // The illustration is decorative and comes from the dashboard, which is never paused.
-  assert.match(html, /class="scene-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration\.webp"/);
-  assert.match(html, /class="scene-image"[\s\S]*?alt=""/);
+  assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v2\.webp"/);
+  assert.match(html, /class="hero-art-image"[\s\S]*?alt=""/);
   assert.match(html, /This website is temporarily unavailable\./);
   assert.match(html, /The website is currently paused and cannot be accessed\. We apologise for any inconvenience\./);
   assert.match(html, /What would you like to do\?/);

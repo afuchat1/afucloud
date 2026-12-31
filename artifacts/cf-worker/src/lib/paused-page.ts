@@ -30,14 +30,15 @@ export type PausedPageOptions = {
 const DASHBOARD_URL = "https://cloud.afuchat.com";
 
 /**
- * The illustration above the message: AfuCloud's own robot taking a break. It
+ * The illustration beside the message: AfuCloud's own robot taking a break. It
  * is served from the dashboard, which is never paused, so every paused site
- * shows the same picture and no paused site has to carry its own copy. It is
- * drawn on white, so it sits directly on the white page with no frame.
+ * shows the same picture and no paused site has to carry its own copy. Its
+ * clouds are feathered away to nothing, so it has no edges and sits on the page
+ * as part of the background rather than as a picture.
  */
-const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration.webp`;
-const ILLUSTRATION_WIDTH = 1440;
-const ILLUSTRATION_HEIGHT = 971;
+const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration-v2.webp`;
+const ILLUSTRATION_WIDTH = 1100;
+const ILLUSTRATION_HEIGHT = 959;
 
 const LOGO_MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" class="brand-mark" aria-hidden="true">
           <path d="M32 100C17 100 8 89 8 75C8 62 18 52 31 50C34 31 49 19 66 19C83 19 96 30 100 46C113 49 121 59 121 73C121 89 110 100 94 100H32Z" fill="#07965B"/>
@@ -75,7 +76,7 @@ function manageUrl(projectId?: string | null): string {
 export function pausedSiteHtml(options: PausedPageOptions = {}): string {
   const email = contactAddress(options.contactEmail);
   const contact = email
-    ? `<a class="button button-secondary" href="mailto:${escapeHtml(email)}?subject=${encodeURIComponent("Website enquiry")}">Contact administrator</a>`
+    ? `<a class="link" href="mailto:${escapeHtml(email)}?subject=${encodeURIComponent("Website enquiry")}">Contact administrator</a>`
     : "";
 
   return `<!doctype html>
@@ -91,9 +92,9 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         color-scheme: light;
         --brand: #07965b;
         --brand-strong: #067a4a;
-        --ink: #0b1210;
-        --muted: #5b6560;
-        --line: #e9ecea;
+        --ink: #0a0f0d;
+        --muted: #5c6661;
+        --line: #e8ebe9;
       }
       * { box-sizing: border-box; }
       html { -webkit-text-size-adjust: 100%; }
@@ -110,12 +111,12 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         -webkit-font-smoothing: antialiased;
       }
       a { color: inherit; }
-      .site-header { border-bottom: 1px solid var(--line); background: #ffffff; }
+      .site-header { border-bottom: 1px solid var(--line); }
       .header-inner {
-        max-width: 72rem;
+        max-width: 76rem;
         margin: 0 auto;
-        padding: 0 20px;
-        min-height: 60px;
+        padding: 0 24px;
+        min-height: 66px;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -124,21 +125,21 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       .brand {
         display: inline-flex;
         align-items: center;
-        gap: 9px;
+        gap: 10px;
         text-decoration: none;
         color: var(--ink);
       }
-      .brand-mark { width: 24px; height: 24px; display: block; }
-      .brand-name { font-size: 0.98rem; font-weight: 600; letter-spacing: -0.01em; }
+      .brand-mark { width: 26px; height: 26px; display: block; }
+      .brand-name { font-size: 1rem; font-weight: 600; letter-spacing: -0.012em; }
       .status {
         display: inline-flex;
         align-items: center;
         gap: 8px;
         margin: 0;
         color: var(--muted);
-        font-size: 0.71rem;
+        font-size: 0.7rem;
         font-weight: 600;
-        letter-spacing: 0.09em;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
         white-space: nowrap;
       }
@@ -152,79 +153,121 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       main {
         flex: 1;
         width: 100%;
-        max-width: 72rem;
+        max-width: 76rem;
         margin: 0 auto;
-        padding: 52px 20px 64px;
+        padding: 32px 24px 64px;
+        background: radial-gradient(52rem 26rem at 76% 4%, #eef7f2 0%, rgba(255, 255, 255, 0) 68%);
       }
-      .intro { max-width: 36rem; margin: 0 auto; text-align: center; }
-      .scene { width: 100%; max-width: 19rem; margin: 0 auto 18px; }
-      .scene-image { display: block; width: 100%; height: auto; }
+      .hero {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 24px;
+        align-items: center;
+      }
+      .hero-art {
+        position: relative;
+        order: -1;
+        margin: 0;
+        display: flex;
+        justify-content: center;
+      }
+      .hero-art-image {
+        display: block;
+        width: 100%;
+        max-width: 17rem;
+        height: auto;
+      }
+      .eyebrow {
+        margin: 0 0 14px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--brand);
+      }
       h1 {
-        margin: 0 0 12px;
-        font-size: clamp(1.5rem, 1.22rem + 1.1vw, 1.9rem);
-        line-height: 1.3;
+        margin: 0 0 16px;
+        max-width: 22ch;
+        font-size: clamp(1.8rem, 1.35rem + 2.1vw, 2.8rem);
+        line-height: 1.14;
         font-weight: 600;
-        letter-spacing: -0.021em;
+        letter-spacing: -0.032em;
       }
       .lede {
-        margin: 0 auto;
-        max-width: 32rem;
-        font-size: 0.97rem;
+        margin: 0;
+        max-width: 34rem;
+        font-size: 1rem;
         line-height: 1.7;
         color: var(--muted);
       }
-      .choices {
-        max-width: 44rem;
-        margin: 44px auto 0;
-        padding-top: 32px;
+      .details {
+        margin-top: 44px;
+        padding-top: 30px;
         border-top: 1px solid var(--line);
       }
-      .choices-title {
-        margin: 0 0 24px;
-        text-align: center;
-        font-size: 0.71rem;
+      .details-title {
+        margin: 0 0 22px;
+        font-size: 0.7rem;
         font-weight: 700;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.12em;
         text-transform: uppercase;
         color: var(--muted);
       }
-      .options {
+      .columns {
         display: grid;
         grid-template-columns: 1fr;
         gap: 26px;
       }
-      .option {
+      .column {
         display: flex;
         flex-direction: column;
         gap: 9px;
       }
-      .option + .option {
+      .column + .column {
         padding-top: 26px;
         border-top: 1px solid var(--line);
       }
-      .option-title {
+      .column-index {
         margin: 0;
-        font-size: 0.97rem;
-        font-weight: 600;
-        letter-spacing: -0.005em;
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        color: #a4aeaa;
+        font-variant-numeric: tabular-nums;
       }
-      .option-body {
+      .column-title {
         margin: 0;
-        font-size: 0.92rem;
+        font-size: 1rem;
+        font-weight: 600;
+        letter-spacing: -0.012em;
+      }
+      .column-body {
+        margin: 0;
+        font-size: 0.93rem;
         line-height: 1.65;
         color: var(--muted);
       }
-      .option .button { margin-top: 5px; align-self: flex-start; }
-      .option .button + .button { margin-top: 0; }
+      .column .button, .column .link { margin-top: 6px; align-self: flex-start; }
+      .link {
+        display: inline-block;
+        padding-bottom: 2px;
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--brand);
+        text-decoration: none;
+        border-bottom: 1px solid rgba(7, 150, 91, 0.35);
+        transition: border-color 120ms ease;
+      }
+      .link:hover { border-bottom-color: var(--brand); }
       .button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-height: 40px;
-        padding: 10px 16px;
-        border-radius: 6px;
+        min-height: 42px;
+        padding: 11px 18px;
+        border-radius: 8px;
         border: 1px solid transparent;
-        font-size: 0.87rem;
+        font-size: 0.88rem;
         font-weight: 600;
         line-height: 1.2;
         text-decoration: none;
@@ -237,20 +280,13 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         color: #ffffff;
       }
       .button-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); }
-      .button-secondary {
-        background: transparent;
-        border-color: #d8ded9;
-        color: var(--ink);
-      }
-      .button-secondary:hover { background: #f6f8f7; border-color: #c2ccc6; }
-      .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+      .link:focus-visible, .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
       footer {
         border-top: 1px solid var(--line);
-        background: #ffffff;
-        padding: 22px 20px;
+        padding: 20px 24px;
       }
       .footer-inner {
-        max-width: 72rem;
+        max-width: 76rem;
         margin: 0 auto;
         display: flex;
         flex-wrap: wrap;
@@ -258,31 +294,28 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         justify-content: space-between;
         gap: 6px 16px;
       }
-      .footer-powered {
-        margin: 0;
-        font-size: 0.8rem;
-        font-weight: 600;
-        color: var(--ink);
-      }
-      .footer-tagline {
-        margin: 0;
-        font-size: 0.8rem;
-        color: var(--muted);
-      }
-      @media (min-width: 48rem) {
-        .header-inner { padding: 0 32px; min-height: 64px; }
-        main { padding: 48px 32px 64px; }
-        .scene { max-width: 20rem; margin-bottom: 18px; }
-        .choices { margin-top: 40px; padding-top: 32px; }
-        .options { grid-template-columns: 1fr 1fr; gap: 0; }
-        .option { padding: 0 34px; }
-        .option:first-child { padding-left: 0; }
-        .option:last-child { padding-right: 0; }
-        .option + .option {
+      .footer-powered { margin: 0; font-size: 0.8rem; font-weight: 600; }
+      .footer-tagline { margin: 0; font-size: 0.8rem; color: var(--muted); }
+      @media (min-width: 52rem) {
+        .header-inner { padding: 0 40px; }
+        main {
+          padding: 56px 40px 88px;
+          background: radial-gradient(64rem 30rem at 78% 0%, #eef7f2 0%, rgba(255, 255, 255, 0) 62%);
+        }
+        .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 23rem); gap: 56px; }
+        .hero-art { order: 0; }
+        .hero-art-image { max-width: 100%; }
+        .details { margin-top: 60px; padding-top: 36px; }
+        .columns { grid-template-columns: 1fr 1fr; gap: 0; }
+        .column { padding: 0 40px; }
+        .column:first-child { padding-left: 0; }
+        .column:last-child { padding-right: 0; }
+        .column + .column {
           padding-top: 0;
           border-top: 0;
           border-left: 1px solid var(--line);
         }
+        footer { padding: 22px 40px; }
       }
     </style>
   </head>
@@ -297,10 +330,15 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       </div>
     </header>
     <main>
-      <section class="intro">
-        <figure class="scene">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Service notice</p>
+          <h1>This website is temporarily unavailable.</h1>
+          <p class="lede">The website is currently paused and cannot be accessed. We apologise for any inconvenience.</p>
+        </div>
+        <figure class="hero-art">
           <img
-            class="scene-image"
+            class="hero-art-image"
             src="${ILLUSTRATION_URL}"
             width="${ILLUSTRATION_WIDTH}"
             height="${ILLUSTRATION_HEIGHT}"
@@ -308,20 +346,20 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
             decoding="async"
           />
         </figure>
-        <h1>This website is temporarily unavailable.</h1>
-        <p class="lede">The website is currently paused and cannot be accessed. We apologise for any inconvenience.</p>
       </section>
-      <section class="choices" aria-labelledby="choices-title">
-        <h2 class="choices-title" id="choices-title">What would you like to do?</h2>
-        <div class="options">
-          <article class="option">
-            <h3 class="option-title">I'm a client or visitor</h3>
-            <p class="option-body">If you're trying to access this website, please contact the website owner or developer for assistance.</p>
+      <section class="details" aria-labelledby="details-title">
+        <h2 class="details-title" id="details-title">What would you like to do?</h2>
+        <div class="columns">
+          <article class="column">
+            <p class="column-index">01</p>
+            <h3 class="column-title">I'm a client or visitor</h3>
+            <p class="column-body">If you're trying to access this website, please contact the website owner or developer for assistance.</p>
             ${contact}
           </article>
-          <article class="option">
-            <h3 class="option-title">I'm the website owner or developer</h3>
-            <p class="option-body">If you manage this website, sign in to your AfuCloud account to review its hosting status and restore access.</p>
+          <article class="column">
+            <p class="column-index">02</p>
+            <h3 class="column-title">I'm the website owner or developer</h3>
+            <p class="column-body">If you manage this website, sign in to your AfuCloud account to review its hosting status and restore access.</p>
             <a class="button button-primary" href="${escapeHtml(manageUrl(options.projectId))}">Manage website on AfuCloud</a>
           </article>
         </div>
