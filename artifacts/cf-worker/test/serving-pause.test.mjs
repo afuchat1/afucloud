@@ -42,7 +42,7 @@ test("a paused site answers with the paused page, not its content", () => {
 
   const html = new TextDecoder().decode(files[0].content);
   // The illustration is decorative and comes from the dashboard, which is never paused.
-  assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v2\.webp"/);
+  assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v3\.webp"/);
   assert.match(html, /class="hero-art-image"[\s\S]*?alt=""/);
   assert.match(html, /This website is temporarily unavailable\./);
   assert.match(html, /The website is currently paused and cannot be accessed\. We apologise for any inconvenience\./);
@@ -117,7 +117,9 @@ test("the owner is sent to their site's hosting panel after signing in", () => {
 test("the paused page carries AfuCloud branding and its footer", () => {
   const html = new TextDecoder().decode(pausedSiteFiles()[0].content);
 
-  assert.match(html, /Website paused/);
+  // Branding lives in the footer only: the illustration opens the page.
+  assert.doesNotMatch(html, /<header/, "the page has no header");
+  assert.match(html, /class="footer-brand"/);
   assert.match(html, /fill="#07965B"/);
   assert.match(html, /Powered by AfuCloud/);
   assert.match(html, /Reliable infrastructure for the web\./);
