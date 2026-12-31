@@ -83,6 +83,16 @@ function buildJob(body) {
     if (value === undefined || value === null) continue;
     job[field] = typeof value === "string" ? value : String(value);
   }
+  // A VPS site runs with its project's own environment variables, so they are
+  // kept as a name/value map instead of being flattened into a string.
+  if (body.envVars && typeof body.envVars === "object" && !Array.isArray(body.envVars)) {
+    const envVars = {};
+    for (const [name, value] of Object.entries(body.envVars)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || value === null || value === undefined) continue;
+      envVars[name] = String(value);
+    }
+    job.envVars = envVars;
+  }
   return job;
 }
 

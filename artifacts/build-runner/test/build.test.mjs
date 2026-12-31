@@ -136,6 +136,30 @@ test("buildSite rejects with the build command error output", async () => {
   );
 });
 
+test("a project's own variables reach its build and stay out of the transcript", async () => {
+  const calls = [];
+  const result = await buildSite(
+    job({ installCommand: "npm install", envVars: { API_URL: "https://api.example.test" } }),
+    {
+      clone: (_incomingJob, destDir) => writeFixture(destDir),
+      run: async (command, cwd, env) => {
+        calls.push({ command, cwd, env });
+        if (command === "npm run build") {
+          await mkdir(path.join(cwd, "dist"), { recursive: true });
+          await writeFile(path.join(cwd, "dist", "index.html"), "<!doctype html><h1>hello</h1>");
+          return "";
+        }
+        return command.startsWith("npm install") ? `installing with ${env?.API_URL ?? "unset"}` : "";
+      },
+      upload: async () => ({ deploymentUrl: "https://abc123.acme-site.pages.dev" }),
+    },
+  );
+  const install = calls.find(call => call.command === "npm install");
+  assert.equal(install.env.API_URL, "https://api.example.test");
+  assert.equal(result.log.includes("https://api.example.test"), false);
+  assert.match(result.log, /installing with \*\*\*/);
+});
+
 test("buildSite removes its temp workspace after a failure", async () => {
   let workspacePath;
 

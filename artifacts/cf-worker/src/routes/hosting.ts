@@ -1079,13 +1079,11 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
   if (input?.framework != null && !frameworkValues.has(input.framework)) {
     return c.json({ error: "Choose a supported static framework." }, 400);
   }
-  // AfuCloud's own server runs Node.js applications; Python has no runtime
-  // image on it yet, and the managed provider cannot run a Node.js server.
-  if (runtime === "python" || (runtime === "node" && !requestedProvider)) {
+  // AfuCloud's own server runs Node.js and Python applications; the managed
+  // provider cannot run either of them.
+  if ((runtime === "python" || runtime === "node") && !requestedProvider) {
     return c.json({
-      error: requestedProvider
-        ? "Python applications cannot be deployed to AfuCloud's server yet."
-        : "Static sites and server-rendered Worker apps can be deployed today. Node.js servers, Python apps, and Docker need a separate isolated runtime.",
+      error: "Static sites and server-rendered Worker apps can be deployed today. Node.js servers, Python apps, and Docker need AfuCloud's own server.",
       runtimeUnavailable: true,
     }, 422);
   }
@@ -1132,14 +1130,21 @@ hosting.post("/projects", requireAuth, requireAccountAuth, async c => {
     // runtime decides how the site is deployed: as a Cloudflare Worker.
     const serverRendered = runtime === "worker" || plan.runtime === "worker" ||
       detectedFramework === "nextjs" || detectedFramework === "tanstack-start";
-    const projectRuntime: "static" | "worker" | "node" = requestedProvider
-      // AfuCloud's server runs server-rendered apps as Node.js containers and
-      // everything else as a static build behind nginx.
-      ? (serverRendered ? "node" : "static")
+    const projectRuntime: "static" | "worker" | "node" | "python" = requestedProvider
+      // AfuCloud's server runs server-rendered apps as Node.js containers,
+      // Python applications in a Python image, and everything else as a static
+      // build behind nginx.
+      // An explicitly requested application runtime wins: a plain Node.js or
+      // Python server has no framework signature to detect it by.
+      ? (runtime === "python" || runtime === "node"
+        ? runtime
+        : serverRendered ? "node" : "static")
       : (serverRendered ? "worker" : "static");
-    let resolvedOutputDirectory = projectRuntime === "worker"
-      ? null
-      : outputDirectory || plan.outputDirectory || null;
+    // Only a static build has output files to publish; an application runs from
+    // the repository itself.
+    let resolvedOutputDirectory = projectRuntime === "static"
+      ? outputDirectory || plan.outputDirectory || null
+      : null;
     // A server-rendered site is built by AfuCloud's own build runner, so without
     // one the project would be created and then fail on its first deployment.
     // Refuse it here with the reason instead of leaving a site that cannot build.

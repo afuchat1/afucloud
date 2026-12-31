@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import crypto from "crypto";
 import { db, domainsTable, hostnamesTable, storageContainersTable } from "@workspace/db";
+import { afuDeleteZone, afuEnsureZone, afuNameservers } from "@workspace/afucloud-dns";
 import { requireAccountAuth, requireAuth, type AuthRequest } from "../middlewares/requireAuth";
 
 const router: IRouter = Router();
@@ -127,7 +128,80 @@ router.post("/v1/domains", requireAuth, async (req: AuthRequest, res): Promise<v
     hostname,
     verificationToken: token,
   }).returning();
+  // AfuCloud DNS takes the zone straight away, so the domain page can show the
+  // AfuCloud nameservers the customer points their registrar at.
+  await afuEnsureZone(process.env, hostname, [{
+    type: "TXT",
+    name: `_afu-verification.${hostname}`,
+    content: token,
+    ttl: 1,
+  }]).catch(() => null);
   res.status(201).json(apiDomain(domain, []));
+});
+
+/**
+ * Where this domain's DNS lives. AfuCloud DNS answers first: when our own
+ * nameservers hold the zone, these are the nameservers the customer sets at
+ * their registrar.
+ */
+router.get("/v1/domains/:id/provider", requireAuth, async (req: AuthRequest, res): Promise<void> => {
+  const domain = await findOwnedDomain(req.params.id as string, req.userId!);
+  if (!domain) { res.status(404).json({ error: "Domain not found" }); return; }
+  const hostname = domain.hostname.toLowerCase();
+
+  // Every domain connected to AfuCloud gets its zone on our own nameservers,
+  // including domains connected before AfuCloud ran its own DNS.
+  const zone = await afuEnsureZone(process.env, hostname, [{
+    type: "TXT",
+    name: `_afu-verification.${hostname}`,
+    content: domain.verificationToken,
+    ttl: 1,
+  }]).catch(error => {
+    console.warn(JSON.stringify({
+      event: "afucloud.dns.zone_provision_failed",
+      hostname,
+      message: error instanceof Error ? error.message : String(error),
+    }));
+    return null;
+  });
+  if (zone) {
+    res.json({
+      provider: "afucloud",
+      providerName: "AfuCloud DNS",
+      nameservers: afuNameservers(process.env),
+      assignedNameservers: afuNameservers(process.env),
+      purchased: false,
+      managed: true,
+      canAutoConfigure: true,
+    });
+    return;
+  }
+
+  let nameservers: string[] = [];
+  try {
+    const url = new URL("https://cloudflare-dns.com/dns-query");
+    url.searchParams.set("name", hostname);
+    url.searchParams.set("type", "NS");
+    const response = await fetch(url, {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(DNS_LOOKUP_TIMEOUT_MS),
+    });
+    const dns = await response.json() as { Answer?: Array<{ data?: string }> };
+    nameservers = (dns.Answer ?? [])
+      .map(answer => String(answer.data ?? "").toLowerCase().replace(/\.$/, ""))
+      .filter(Boolean);
+  } catch {
+    nameservers = [];
+  }
+  res.json({
+    provider: nameservers.some(nameserver => nameserver.endsWith("afuchat.com")) ? "afucloud" : "other",
+    providerName: nameservers[0]?.split(".").slice(-2).join(".") ?? "Unknown",
+    nameservers,
+    assignedNameservers: afuNameservers(process.env),
+    purchased: false,
+    managed: false,
+    canAutoConfigure: false,
+  });
 });
 
 router.post("/v1/domains/:id/verify", requireAuth, async (req: AuthRequest, res): Promise<void> => {
@@ -312,6 +386,8 @@ router.delete("/v1/domains/:id", requireAuth, async (req: AuthRequest, res): Pro
     return;
   }
   await db.delete(domainsTable).where(eq(domainsTable.id, domain.id));
+  // AfuCloud answered for this domain, so the zone goes with it.
+  await afuDeleteZone(process.env, domain.hostname).catch(() => null);
   res.json({ message: "Domain removed" });
 });
 

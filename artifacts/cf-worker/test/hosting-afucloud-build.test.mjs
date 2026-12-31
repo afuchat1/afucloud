@@ -192,6 +192,56 @@ test("dispatchSiteBuild surfaces the runner's HTTP status on any other rejection
   }
 });
 
+test("a site on AfuCloud's own server receives its environment variables", async () => {
+  const stub = stubFetch(async () => new Response("{}", { status: 200 }));
+  try {
+    const env = baseEnv({
+      VPS_RUNNER_URL: "https://vps.afuchat.internal",
+      VPS_RUNNER_TOKEN: "vps-runner-token",
+    });
+    const input = dispatchInput();
+    input.project.provider = "vps";
+    input.project.id = "proj-789";
+    const lookups = [];
+    const result = await dispatchSiteBuild(env, {}, input, {
+      ...deps,
+      getEnvVars: async (projectId, organizationId, environment) => {
+        lookups.push({ projectId, organizationId, environment });
+        return { DATABASE_URL: "postgres://local/db" };
+      },
+    });
+    assert.deepEqual(result, { dispatched: true });
+    const body = JSON.parse(String(stub.calls[0].init.body));
+    assert.deepEqual(body.envVars, { DATABASE_URL: "postgres://local/db" });
+    assert.equal(body.provider, "vps");
+    assert.deepEqual(lookups, [
+      { projectId: "proj-789", organizationId: "org-456", environment: "production" },
+    ]);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("a Cloudflare site keeps its environment variables out of the runner request", async () => {
+  const stub = stubFetch(async () => new Response("{}", { status: 200 }));
+  try {
+    const input = dispatchInput();
+    let asked = false;
+    await dispatchSiteBuild(baseEnv(), {}, input, {
+      ...deps,
+      getEnvVars: async () => {
+        asked = true;
+        return { DATABASE_URL: "postgres://local/db" };
+      },
+    });
+    const body = JSON.parse(String(stub.calls[0].init.body));
+    assert.equal(body.envVars, undefined);
+    assert.equal(asked, false);
+  } finally {
+    stub.restore();
+  }
+});
+
 test("dispatchSiteBuild reports a plain error when the runner is unreachable", async () => {
   const stub = stubFetch(async () => {
     throw new Error("connection refused");

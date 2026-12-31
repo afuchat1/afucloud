@@ -24,6 +24,10 @@ export interface Env {
   DASHBOARD_ALLOWED_ORIGINS?: string;
   NODE_ENV: string;
   AFU_CUSTOM_HOSTNAME_TARGET?: string;
+  // AfuCloud's own authoritative DNS (PowerDNS on the AfuCloud VPS).
+  AFU_DNS_API_URL?: string;
+  AFU_DNS_API_KEY?: string;
+  AFU_DNS_NAMESERVERS?: string;
   // Platform-owned domain hosting sites are published on, e.g. preview-<site>.afuchat.com
   AFU_HOSTING_CNAME_DOMAIN?: string;
   CLOUDFLARE_OAUTH_CLIENT_ID?: string;

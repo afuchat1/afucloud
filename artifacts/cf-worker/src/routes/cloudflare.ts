@@ -5,6 +5,17 @@ import { enqueueDomainEmail } from "../lib/email-outbox";
 import { describeCloudflareConnection, getCloudflareUserAccessToken } from "../lib/cloudflare-account-token";
 import { hasOrganizationPermission, requireAccountAuth, requireAuth } from "../middleware/auth";
 import {
+  afuCreateRecord,
+  afuDeleteRecord,
+  afuListRecords,
+  afuNameservers,
+  afuUpdateRecord,
+  afuZone,
+  AfuDnsError,
+  type AfuDnsRecordInput,
+  type AfuZone,
+} from "@workspace/afucloud-dns";
+import {
   assertCloudflareId,
   buildDnsRecordPayload,
   CLOUDFLARE_DASHBOARD_ORIGIN,
@@ -91,6 +102,7 @@ function oauthConfiguration(env: Env): OAuthEnvironment {
 }
 
 function publicError(error: unknown): { status: number; message: string } {
+  if (error instanceof AfuDnsError) return { status: error.status, message: error.message };
   if (error instanceof CloudflareRequestError) {
     if (error.status === 401 || error.status === 403) {
       return { status: 409, message: "Cloudflare access expired or lacks DNS permissions. Reconnect Cloudflare and approve DNS access." };
@@ -230,9 +242,14 @@ async function dnsContext(
   userId: string,
   domainId: string,
   env: Env,
-): Promise<{ domain: any; token: string | null; zone: CloudflareZone | null }> {
+): Promise<{ domain: any; token: string | null; zone: CloudflareZone | null; afu: AfuZone | null }> {
   const domain = await db.getDomain(domainId, userId);
-  if (!domain) return { domain: null, token: null, zone: null };
+  if (!domain) return { domain: null, token: null, zone: null, afu: null };
+
+  // AfuCloud's own authoritative DNS wins over any third-party zone: when our
+  // nameservers hold the zone, the platform manages the records directly.
+  const afu = await afuZone(env, domain.hostname).catch(() => null);
+  if (afu) return { domain, token: null, zone: null, afu };
 
   const platformToken = env.CLOUDFLARE_API_TOKEN;
   let platformZone: CloudflareZone | null = null;
@@ -240,7 +257,7 @@ async function dnsContext(
     platformZone = await findZoneInAccount(platformToken, env.CLOUDFLARE_ACCOUNT_ID, domain.hostname)
       .catch(() => null);
     if (platformZone && await canReadZoneRecords(platformToken, platformZone.id)) {
-      return { domain, token: platformToken, zone: platformZone };
+      return { domain, token: platformToken, zone: platformZone, afu: null };
     }
   }
 
@@ -248,7 +265,7 @@ async function dnsContext(
   if (token) {
     try {
       const zone = await findZone(token, domain.hostname);
-      if (zone) return { domain, token, zone };
+      if (zone) return { domain, token, zone, afu: null };
     } catch (error) {
       // A zone in the customer's own account keeps its own error; one AfuCloud
       // holds is ours to explain below.
@@ -264,7 +281,18 @@ async function dnsContext(
       503,
     );
   }
-  return { domain, token: null, zone: null };
+  return { domain, token: null, zone: null, afu: null };
+}
+
+/** The record payload the dashboard sends, validated and normalised for AfuCloud DNS. */
+function afuRecordInput(payload: Record<string, unknown>): AfuDnsRecordInput {
+  return {
+    type: String(payload.type ?? ""),
+    name: String(payload.name ?? ""),
+    content: String(payload.content ?? ""),
+    ttl: typeof payload.ttl === "number" ? payload.ttl : undefined,
+    priority: typeof payload.priority === "number" ? payload.priority : null,
+  };
 }
 
 cloudflare.get("/callback", async c => {
@@ -437,8 +465,22 @@ cloudflare.get("/zones", requireAuth, requireAccountAuth, async c => {
 dns.get("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
+    const { domain, token, zone, afu } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
+    if (afu) {
+      const search = (c.req.query("search") ?? "").trim().toLowerCase();
+      const type = (c.req.query("type") ?? "").trim().toUpperCase();
+      const all = await afuListRecords(c.env, afu);
+      const filtered = all.filter(record =>
+        (!type || record.type.toUpperCase() === type) &&
+        (!search || record.name.toLowerCase().includes(search) || record.content.toLowerCase().includes(search)),
+      );
+      return c.json({
+        zone: { ...afu, nameservers: afuNameservers(c.env) },
+        records: filtered,
+        total: filtered.length,
+      });
+    }
     if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
     const records = await listRecords(token, zone.id);
     const search = (c.req.query("search") ?? "").trim().toLowerCase();
@@ -647,9 +689,18 @@ dns.post("/:domainId/hostnames/auto-configure", requireAuth, requireAccountAuth,
 dns.post("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
+    const { domain, token, zone, afu } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
     if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
+    if (afu) {
+      let afuPayload: Record<string, unknown>;
+      try {
+        afuPayload = buildDnsRecordPayload(await c.req.json(), afu.name);
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : "Invalid DNS record" }, 400);
+      }
+      return c.json(await afuCreateRecord(c.env, afu, afuRecordInput(afuPayload)), 201);
+    }
     let payload: Record<string, unknown>;
     try {
       payload = buildDnsRecordPayload(await c.req.json(), zone.name);
@@ -670,9 +721,18 @@ dns.post("/:domainId/dns-records", requireAuth, requireAccountAuth, async c => {
 dns.patch("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
+    const { domain, token, zone, afu } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
     if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
+    if (afu) {
+      let afuPayload: Record<string, unknown>;
+      try {
+        afuPayload = buildDnsRecordPayload(await c.req.json(), afu.name);
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : "Invalid DNS record" }, 400);
+      }
+      return c.json(await afuUpdateRecord(c.env, afu, c.req.param("recordId"), afuRecordInput(afuPayload)));
+    }
     let recordId: string;
     let payload: Record<string, unknown>;
     try {
@@ -696,9 +756,13 @@ dns.patch("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, a
 dns.delete("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
+    const { domain, token, zone, afu } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
     if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
+    if (afu) {
+      await afuDeleteRecord(c.env, afu, c.req.param("recordId"));
+      return c.json({ message: "DNS record deleted" });
+    }
     let recordId: string;
     try {
       recordId = assertCloudflareId(c.req.param("recordId"));
@@ -717,9 +781,21 @@ dns.delete("/:domainId/dns-records/:recordId", requireAuth, requireAccountAuth, 
 dns.post("/:domainId/dns-records/:recordId/verify", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
+    const { domain, token, zone, afu } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
     if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
+    if (afu) {
+      const record = (await afuListRecords(c.env, afu)).find(item => item.id === c.req.param("recordId"));
+      if (!record) return c.json({ error: "DNS record not found in this zone" }, 404);
+      const answers = await publicDnsAnswers(record.name, record.type);
+      return c.json({
+        recordId: record.id,
+        cloudflareVerified: true,
+        publiclyVisible: answers.length > 0,
+        answers,
+        checkedAt: new Date().toISOString(),
+      });
+    }
     let recordId: string;
     try {
       recordId = assertCloudflareId(c.req.param("recordId"));
@@ -744,7 +820,7 @@ dns.post("/:domainId/dns-records/:recordId/verify", requireAuth, requireAccountA
 dns.post("/:domainId/auto-configure", requireAuth, requireAccountAuth, async c => {
   try {
     const db = createDbClient(c.env);
-    const { domain, token, zone } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
+    const { domain, token, zone, afu } = await dnsContext(db, c.get("userId"), c.req.param("domainId"), c.env);
     if (!domain) return c.json({ error: "Domain not found" }, 404);
     if (!token || !zone) return c.json({ error: DNS_NOT_MANAGED }, 409);
 

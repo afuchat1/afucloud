@@ -44,7 +44,7 @@ export function containerHostname(job, env = process.env) {
 
 /** The port the application listens on inside its container. */
 export function containerPort(job) {
-  return job.runtime === "node" ? 3000 : 80;
+  return job.runtime === "node" || job.runtime === "python" ? 3000 : 80;
 }
 
 function hashPort(slug) {
@@ -89,6 +89,23 @@ export async function nodeStartCommand(rootDir, job) {
   return "node server.js";
 }
 
+/** Reads the start command a Python site declares, if it declares one. */
+export async function pythonStartCommand(rootDir, job) {
+  if (typeof job.runCommand === "string" && job.runCommand.trim()) return job.runCommand.trim();
+  try {
+    const procfile = await readFile(path.join(rootDir, "Procfile"), "utf8");
+    const line = procfile
+      .split("\n")
+      .map(entry => entry.trim())
+      .find(entry => entry.toLowerCase().startsWith("web:"));
+    const command = line?.slice("web:".length).trim();
+    if (command) return command;
+  } catch {
+    // A repository without a Procfile falls through to the default.
+  }
+  return "python main.py";
+}
+
 /**
  * A Dockerfile for a site that does not ship one. Static sites are served by
  * nginx from the build output; Node sites keep the dependencies the build
@@ -110,6 +127,23 @@ export async function generateDockerfile({ rootDir, job, outputDirectory }) {
     ].join("\n");
   }
 
+  if (job.runtime === "python") {
+    const start = await pythonStartCommand(rootDir, job);
+    const port = containerPort(job);
+    const requirements = existsSync(path.join(rootDir, "requirements.txt"));
+    return [
+      "FROM python:3.12-slim",
+      "ENV PYTHONUNBUFFERED=1",
+      "WORKDIR /app",
+      "COPY . .",
+      ...(requirements ? ["RUN pip install --no-cache-dir -r requirements.txt"] : []),
+      `ENV PORT=${port}`,
+      `EXPOSE ${port}`,
+      `CMD ["sh", "-c", ${JSON.stringify(start)}]`,
+      "",
+    ].join("\n");
+  }
+
   const contextPath = path.resolve(rootDir, outputDirectory || ".");
   if (!contextPath.startsWith(path.resolve(rootDir))) {
     throw new Error("Invalid output directory");
@@ -121,6 +155,74 @@ export async function generateDockerfile({ rootDir, job, outputDirectory }) {
     "RUN printf 'server {\\n  listen 80;\\n  root /usr/share/nginx/html;\\n  index index.html;\\n  location / { try_files $uri $uri/ /index.html; }\\n}\\n' > /etc/nginx/conf.d/default.conf",
     "",
   ].join("\n");
+}
+
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+/**
+ * The port a repository's own Dockerfile publishes, from its last EXPOSE line.
+ * The image's own metadata also carries the ports its base image declares, so
+ * the file is the only place that says which port this application listens on.
+ */
+export async function dockerfileExposedPort(dockerfilePath) {
+  try {
+    const text = await readFile(dockerfilePath, "utf8");
+    let port = null;
+    for (const raw of text.split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const match = /^EXPOSE\s+(.+)$/i.exec(line);
+      if (!match) continue;
+      for (const entry of match[1].trim().split(/\s+/)) {
+        const value = Number(entry.split("/")[0]);
+        if (Number.isInteger(value) && value > 0) port = value;
+      }
+    }
+    return port;
+  } catch {
+    return null;
+  }
+}
+
+/** The port a repository's own image listens on, read from its EXPOSE lines. */
+export async function imageExposedPort(image, run) {
+  try {
+    const output = String(
+      await run(`docker image inspect --format '{{json .Config.ExposedPorts}}' ${image}`),
+    ).trim();
+    const exposed = JSON.parse(output || "null") ?? {};
+    for (const entry of Object.keys(exposed)) {
+      const port = Number(entry.split("/")[0]);
+      if (Number.isInteger(port) && port > 0) return port;
+    }
+  } catch {
+    // An image without EXPOSE keeps the runtime's default port.
+  }
+  return null;
+}
+
+/**
+ * The project's environment variables for the running container. Values are
+ * written to a 0600 file beside the site's Caddy route so they never show up in
+ * a process list or the deployment log; a value spanning lines is passed with
+ * `-e` instead, because Docker's env-file format cannot hold one.
+ */
+export async function writeSiteEnvironment({ job, slug, env = process.env }) {
+  const sites = sitesDir(env);
+  await mkdir(sites, { recursive: true });
+  const filePath = path.join(sites, `${slug}.env`);
+  const lines = [];
+  const inline = [];
+  for (const [name, value] of Object.entries(job.envVars ?? {})) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+    const text = String(value ?? "");
+    if (text.includes("\n")) inline.push(`-e ${name}=${shellQuote(text)}`);
+    else lines.push(`${name}=${text}`);
+  }
+  await writeFile(filePath, lines.length ? `${lines.join("\n")}\n` : "", { mode: 0o600 });
+  return [...(lines.length ? [`--env-file ${shellQuote(filePath)}`] : []), ...inline];
 }
 
 function caddyBlock(hostname, port) {
@@ -156,13 +258,13 @@ async function waitForHealthy(port, url) {
 export async function deployContainer({ rootDir, job, run, env = process.env }) {
   const slug = siteSlug(job.projectName);
   const hostname = containerHostname(job, env);
-  const port = containerPort(job);
   const image = `afucloud/site-${slug}:${String(job.commitSha || "latest").slice(0, 12)}`;
   const containerName = `afu-site-${slug}`;
 
   const declared = path.join(rootDir, "Dockerfile");
+  const shipsDockerfile = existsSync(declared);
   let dockerfilePath = declared;
-  if (!existsSync(declared)) {
+  if (!shipsDockerfile) {
     dockerfilePath = path.join(rootDir, "Dockerfile.afucloud");
     const outputDirectory = job.buildCommand ? job.outputDirectory || "." : ".";
     await writeFile(dockerfilePath, await generateDockerfile({ rootDir, job, outputDirectory }), "utf8");
@@ -170,6 +272,13 @@ export async function deployContainer({ rootDir, job, run, env = process.env }) 
 
   await run(`docker build --pull -t ${image} -f ${dockerfilePath} ${rootDir}`);
   await run(`docker rm -f ${containerName} >/dev/null 2>&1 || true`);
+
+  // A repository that ships its own Dockerfile decides the port it listens on:
+  // its own EXPOSE line first, then the image metadata, then the runtime default.
+  const port = (shipsDockerfile
+    ? (await dockerfileExposedPort(declared)) ?? (await imageExposedPort(image, run))
+    : null) ?? containerPort(job);
+  const envArgs = await writeSiteEnvironment({ job, slug, env });
 
   const publishedPort = allocatePort(slug);
   await run(
@@ -180,6 +289,7 @@ export async function deployContainer({ rootDir, job, run, env = process.env }) 
       `-p 127.0.0.1:${publishedPort}:${port}`,
       `-e PORT=${port}`,
       "-e NODE_ENV=production",
+      ...envArgs,
       "--label afucloud.site=" + slug,
       image,
     ].join(" "),

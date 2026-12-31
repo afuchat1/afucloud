@@ -21,7 +21,10 @@ export function resolveOutputPath(workspaceDir, outputDirectory) {
 
 export function redactSecrets(text, job) {
   let result = String(text ?? "");
-  for (const secret of [job?.gitToken, job?.providerToken, job?.callbackToken]) {
+  // A project's own environment variables can hold credentials too, so their
+  // values never reach the transcript.
+  const projectSecrets = Object.values(job?.envVars ?? {});
+  for (const secret of [job?.gitToken, job?.providerToken, job?.callbackToken, ...projectSecrets]) {
     if (typeof secret === "string" && secret.length > 0) {
       result = result.split(secret).join("***");
     }
@@ -107,8 +110,8 @@ function spawnCommand(command, { cwd, env }) {
   });
 }
 
-export function run(command, cwd) {
-  return spawnCommand(command, { cwd, env: process.env });
+export function run(command, cwd, extraEnv = {}) {
+  return spawnCommand(command, { cwd, env: { ...process.env, ...extraEnv } });
 }
 
 export async function cloneRepository(job, destDir) {
@@ -296,14 +299,18 @@ export async function buildSite(job, deps = {}) {
       if (manager) append(`Installed ${manager} for this build`);
     }
 
+    // A project's own variables are visible to its install and build commands
+    // too, so a front end that reads one at build time bakes in the right value.
+    const projectEnv = job.envVars ?? {};
+
     if (job.installCommand) {
       append(`Installing dependencies: ${job.installCommand}`);
-      append(await runCommand(job.installCommand, rootDir));
+      append(await runCommand(job.installCommand, rootDir, projectEnv));
     }
 
     if (job.buildCommand) {
       append(`Building: ${job.buildCommand}`);
-      append(await runCommand(job.buildCommand, rootDir));
+      append(await runCommand(job.buildCommand, rootDir, projectEnv));
     }
 
     // A VPS site runs on AfuCloud's own server: the build output becomes a

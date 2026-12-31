@@ -14,6 +14,9 @@ export interface DnsProviderInfo {
 
 /** Nameserver suffixes of the DNS providers customers most often use. */
 const NAMESERVER_PROVIDERS: Array<{ suffix: string; name: string; kind: DnsProviderKind }> = [
+  // AfuCloud's own authoritative nameservers come first: a domain delegated to
+  // them is served by AfuCloud DNS, not by any third party.
+  { suffix: "afuchat.com", name: "AfuCloud DNS", kind: "afucloud" },
   { suffix: "ns.cloudflare.com", name: "Cloudflare", kind: "cloudflare" },
   { suffix: "cloudflare.com", name: "Cloudflare", kind: "cloudflare" },
   { suffix: "registrar-servers.com", name: "Namecheap", kind: "other" },

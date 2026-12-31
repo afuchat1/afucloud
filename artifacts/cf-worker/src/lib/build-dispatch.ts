@@ -1,5 +1,5 @@
 import type { DbClient, Env } from "../types";
-import { createGitHubInstallationToken } from "@workspace/hosting-core";
+import { createGitHubInstallationToken, decryptHostingSecret } from "@workspace/hosting-core";
 // The explicit ".ts" extension lets Node's test runner load this module
 // directly; wrangler's bundler accepts it just the same.
 // @ts-ignore TypeScript needs allowImportingTsExtensions to accept it.
@@ -17,6 +17,15 @@ import { getCloudflarePlatformAccessToken } from "./cloudflare-account-token.ts"
 export interface BuildDispatchDeps {
   getGitToken(installationId: string): Promise<string>;
   getProviderToken(organizationId: string): Promise<string>;
+  /**
+   * A VPS site runs with its project's own environment variables, so they are
+   * decrypted here and handed to the runner that starts the container.
+   */
+  getEnvVars?(
+    projectId: string,
+    organizationId: string,
+    environment: "production" | "preview",
+  ): Promise<Record<string, string>>;
 }
 
 /**
@@ -68,6 +77,22 @@ function defaultDeps(env: Env, db: DbClient): BuildDispatchDeps {
       createGitHubInstallationToken(env.GITHUB_APP_ID!, env.GITHUB_APP_PRIVATE_KEY!, installationId)
         .then(result => result.token),
     getProviderToken: async () => getCloudflarePlatformAccessToken(env),
+    getEnvVars: async (projectId, organizationId, environment) => {
+      const stored = await db.getHostingEnvironmentVariables(projectId, organizationId, environment);
+      if (!stored.length) return {};
+      // Running a site without the values it needs would look like an
+      // application crash, so a missing key fails the deployment instead.
+      if (!env.HOSTING_ENCRYPTION_KEY) {
+        throw new Error("AfuCloud cannot read this site's environment variables: hosting secret encryption is not configured.");
+      }
+      const entries = await Promise.all(
+        stored.map(async item => [
+          String(item.name),
+          await decryptHostingSecret(item.encrypted_value, env.HOSTING_ENCRYPTION_KEY!),
+        ] as const),
+      );
+      return Object.fromEntries(entries);
+    },
   };
 }
 
@@ -84,9 +109,16 @@ export async function dispatchSiteBuild(
   const runnerToken = target.token;
 
   const resolved = deps ?? defaultDeps(env, db);
-  const [gitToken, providerToken] = await Promise.all([
+  const onOwnServer = input.project.provider === "vps";
+  const environment = input.deployment.environment === "preview" ? "preview" : "production";
+  const [gitToken, providerToken, envVars] = await Promise.all([
     resolved.getGitToken(input.installation.installation_id),
     resolved.getProviderToken(input.project.organization_id),
+    // Cloudflare projects get their variables through the Pages project, while
+    // a site on AfuCloud's own server receives them with its container.
+    onOwnServer && resolved.getEnvVars
+      ? resolved.getEnvVars(input.project.id, input.deployment.organization_id, environment)
+      : Promise.resolve({}),
   ]);
   // A preview build of a Worker site deploys to its own Worker: the production
   // Worker keeps the site's address and any custom domain pointed at it, so a
@@ -114,6 +146,7 @@ export async function dispatchSiteBuild(
     buildCommand: input.project.build_command ?? null,
     outputDirectory: input.project.output_directory ?? null,
     runCommand: input.project.run_command ?? null,
+    ...(onOwnServer ? { envVars } : {}),
     gitToken,
     providerToken,
     callbackUrl,
