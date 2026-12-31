@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PAUSED_SITE_HTML, pauseHostedSite, pausedSiteFiles, resumeHostedSite } from "../src/lib/hosting-pause.ts";
+import { pauseHostedSite, resumeHostedSite } from "../src/lib/hosting-pause.ts";
+import { pausedSiteFiles } from "../src/lib/paused-page.ts";
 import { setProjectPauseMarker, pausedMarkerKey } from "../src/lib/project-pause-marker.ts";
 
 function site(overrides = {}) {
@@ -36,47 +37,89 @@ function fakeDb() {
 }
 
 test("a paused site answers with the paused page, not its content", () => {
-  const files = pausedSiteFiles();
-  assert.equal(files.length, 1);
-  assert.equal(files[0].path, "index.html");
+  const files = pausedSiteFiles({ contactEmail: "owner@example.com", projectId: "11111111-2222-3333-4444-555555555555" });
+  assert.deepEqual(files.map(file => file.path), ["index.html", "_headers"]);
 
   const html = new TextDecoder().decode(files[0].content);
-  assert.equal(html, PAUSED_SITE_HTML);
-  assert.match(html, /This site is paused/);
-  assert.match(html, /resumed from the AfuCloud dashboard/);
+  assert.match(html, /This website is temporarily unavailable\./);
+  assert.match(html, /The website is currently paused and cannot be accessed\. We apologise for any inconvenience\./);
+  assert.match(html, /What would you like to do\?/);
+  // Search engines are kept off the page, and it is not cached as the site.
+  assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
+  const headers = new TextDecoder().decode(files[1].content);
+  assert.match(headers, /X-Robots-Tag: noindex, nofollow/);
 });
 
-test("a billing pause blames the unpaid hosting fees, not the owner or a quota", () => {
-  const decode = reason => new TextDecoder().decode(pausedSiteFiles(reason)[0].content);
+test("the page never says who paused the site or why", () => {
+  // A manual pause and a billing pause have to be indistinguishable, so the page
+  // is built from the same inputs for both and never carries the stored reason.
+  const html = new TextDecoder().decode(
+    pausedSiteFiles({ contactEmail: "owner@example.com", projectId: "11111111-2222-3333-4444-555555555555" })[0].content,
+  );
 
-  for (const reason of ["plan_expired", "plan_limit", "usage_limit"]) {
-    const html = decode(reason);
-    assert.match(html, /hosting fees that keep it online are not paid/);
-    assert.doesNotMatch(html, /owner paused this site/);
-    // The visitor is told to contact the developer, the developer to upgrade.
-    assert.match(html, /If you are the client or customer:[\s\S]*contact the developer/);
-    assert.match(html, /If you are the developer:[\s\S]*renew or upgrade to a paid hosting plan/);
+  for (const leak of [
+    /manual/i,
+    /plan_expired/,
+    /plan_limit/,
+    /usage_limit/,
+    /billing/i,
+    /subscription/i,
+    /payment/i,
+    /invoice/i,
+    /expired/i,
+    /downgrad/i,
+    /upgrade/i,
+    /quota/i,
+    /unpaid/i,
+    /fees/i,
+    /storage/i,
+  ]) {
+    assert.doesNotMatch(html, leak, `the paused page must not disclose ${leak}`);
   }
-
-  assert.match(decode("plan_expired"), /hosting plan that paid for this site ended and was not renewed/);
-  assert.match(decode("plan_limit"), /does not cover every site it hosts/);
-  assert.match(decode("usage_limit"), /more storage than its hosting plan pays for/);
-
-  // Only a pause a person made by hand blames the owner, and it has no billing steps.
-  const manual = decode("manual");
-  assert.match(manual, /The owner paused this site on AfuCloud/);
-  assert.doesNotMatch(manual, /What happens next/);
 });
 
-test("the paused page carries AfuCloud's real product footer", () => {
-  const html = new TextDecoder().decode(pausedSiteFiles("plan_expired")[0].content);
+test("a visitor can contact the site's owner, and only when there is an address", () => {
+  const withContact = new TextDecoder().decode(pausedSiteFiles({ contactEmail: "owner@example.com" })[0].content);
+  assert.match(withContact, /I'm a client or visitor/);
+  assert.match(withContact, /please contact the website owner or developer for assistance/);
+  assert.match(withContact, /href="mailto:owner@example\.com\?subject=Website%20enquiry"[^>]*>Contact administrator</);
 
-  assert.match(html, /https:\/\/cloud\.afuchat\.com\/docs/);
-  assert.match(html, /https:\/\/www\.afuchat\.com\//);
-  assert.match(html, /https:\/\/engagera\.afuchat\.com\//);
-  assert.match(html, /https:\/\/email\.afuchat\.com\//);
-  assert.match(html, /AfuChat Technologies Limited/);
-  assert.match(html, /legal\/privacy/);
+  // No address, no broken link: the option keeps its explanation and loses the button.
+  const withoutContact = new TextDecoder().decode(pausedSiteFiles()[0].content);
+  assert.match(withoutContact, /please contact the website owner or developer for assistance/);
+  assert.doesNotMatch(withoutContact, /mailto:/);
+  assert.doesNotMatch(withoutContact, /Contact administrator/);
+
+  // Anything that is not an address is dropped rather than rendered.
+  const unsafe = new TextDecoder().decode(pausedSiteFiles({ contactEmail: 'x"><script>' })[0].content);
+  assert.doesNotMatch(unsafe, /<script>/);
+  assert.doesNotMatch(unsafe, /mailto:/);
+});
+
+test("the owner is sent to their site's hosting panel after signing in", () => {
+  const projectId = "11111111-2222-3333-4444-555555555555";
+  const html = new TextDecoder().decode(pausedSiteFiles({ projectId })[0].content);
+
+  assert.match(html, /I'm the website owner or developer/);
+  assert.match(html, /sign in to your AfuCloud account to review its hosting status and restore access/);
+  assert.match(html, /Manage website on AfuCloud/);
+  const expected = `https://cloud.afuchat.com/login?returnTo=${encodeURIComponent(`/hosting?project=${projectId}`)}`;
+  assert.ok(html.includes(`href="${expected}"`), "the sign-in carries the site");
+
+  // Without a site the sign-in still works, it just cannot open one.
+  const generic = new TextDecoder().decode(pausedSiteFiles()[0].content);
+  assert.match(generic, /href="https:\/\/cloud\.afuchat\.com\/login"/);
+});
+
+test("the paused page carries AfuCloud branding and its footer", () => {
+  const html = new TextDecoder().decode(pausedSiteFiles()[0].content);
+
+  assert.match(html, /Website paused/);
+  assert.match(html, /fill="#07965B"/);
+  assert.match(html, /Powered by AfuCloud/);
+  assert.match(html, /Reliable infrastructure for the web\./);
+  // Nothing from the paused site itself, and no internal error text.
+  assert.doesNotMatch(html, /Traceback|stack|error|exception/i);
 });
 
 test("an active site is never taken down", async () => {
@@ -119,12 +162,18 @@ test("a paused Worker site keeps its DNS and answers with the paused page", asyn
     });
   };
 
-  const db = fakeDb();
+  const db = {
+    ...fakeDb(),
+    // The owner's sign-up address is what the page offers as the contact.
+    getUserById: async () => ({ email: "owner@example.com" }),
+  };
   try {
     await pauseHostedSite(
       { CLOUDFLARE_API_TOKEN: "token", CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de" },
       db,
       site({
+        id: "11111111-2222-3333-4444-555555555555",
+        user_id: "user-1",
         runtime: "worker",
         pause_reason: "plan_limit",
         platform_hostname: "preview-afu-site-1.afuchat.com",
@@ -154,8 +203,16 @@ test("a paused Worker site keeps its DNS and answers with the paused page", asyn
   assert.ok(uploaded, "the site's own Worker serves the paused page");
   assert.match(uploaded.url, /\/workers\/scripts\/afu-site-1$/);
   const module = await uploaded.body.get("worker.js").text();
-  assert.match(module, /This site is paused/);
-  assert.match(module, /hosting fees that keep it online are not paid/);
+  assert.match(module, /This website is temporarily unavailable/);
+  // The billing reason is stored on the row, never published with the page.
+  assert.doesNotMatch(module, /plan_limit|billing|plan|upgrade/i);
+  // A temporarily unavailable site answers 503 and stays out of search results.
+  assert.match(module, /status: 503/);
+  assert.match(module, /"retry-after": "3600"/);
+  assert.match(module, /"x-robots-tag": "noindex, nofollow"/);
+  // The page offers the owner's address and the site to restore.
+  assert.match(module, /mailto:owner@example\.com/);
+  assert.match(module, /hosting%3Fproject%3D11111111-2222-3333-4444-555555555555/);
 });
 
 test("resuming a Worker site deploys the version from before the pause", async () => {

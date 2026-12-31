@@ -319,6 +319,15 @@ export default function HostingPage() {
     },
   });
 
+  // A paused site's page sends its owner here after signing in, naming the site
+  // to open, so they land on the hosting panel they have to restore.
+  useEffect(() => {
+    const requested = typeof router.query.project === 'string' ? router.query.project : null;
+    if (!requested) return;
+    setActiveProjectId(requested);
+    void router.replace('/hosting', undefined, { shallow: true });
+  }, [router]);
+
   useEffect(() => {
     const status = typeof router.query.github === 'string' ? router.query.github : null;
     if (!status) return;
