@@ -29,6 +29,15 @@ export type PausedPageOptions = {
 /** Where AfuCloud's dashboard and sign-in live. */
 const DASHBOARD_URL = "https://cloud.afuchat.com";
 
+/**
+ * The illustration above the message: AfuCloud's own robot taking a break. It
+ * is served from the dashboard, which is never paused, so every paused site
+ * shows the same picture and no paused site has to carry its own copy.
+ */
+const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration.webp`;
+const ILLUSTRATION_WIDTH = 1440;
+const ILLUSTRATION_HEIGHT = 971;
+
 const LOGO_MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" class="brand-mark" aria-hidden="true">
           <path d="M32 100C17 100 8 89 8 75C8 62 18 52 31 50C34 31 49 19 66 19C83 19 96 30 100 46C113 49 121 59 121 73C121 89 110 100 94 100H32Z" fill="#07965B"/>
           <g stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"><path d="M45 72L64 54L83 72"/></g>
@@ -154,6 +163,16 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         padding: 48px 20px 64px;
       }
       .intro { max-width: 40rem; margin: 0 auto; text-align: center; }
+      .scene {
+        width: 100%;
+        max-width: 20rem;
+        margin: 0 auto 26px;
+        border-radius: 22px;
+        overflow: hidden;
+        background: linear-gradient(180deg, #eef7f2, #e4f2ea);
+        box-shadow: 0 1px 2px rgba(14, 21, 18, 0.06), 0 26px 50px -30px rgba(14, 21, 18, 0.45);
+      }
+      .scene-image { display: block; width: 100%; height: auto; }
       h1 {
         margin: 0 0 14px;
         font-size: clamp(1.55rem, 1.15rem + 1.5vw, 2.1rem);
@@ -254,6 +273,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       @media (min-width: 48rem) {
         .header-inner { padding: 16px 32px; }
         main { padding: 72px 32px 88px; }
+        .scene { max-width: 26rem; margin-bottom: 32px; }
         .choices { margin-top: 52px; }
         .options { grid-template-columns: 1fr 1fr; gap: 20px; }
         .option { padding: 28px; }
@@ -273,6 +293,16 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
     </header>
     <main>
       <section class="intro">
+        <figure class="scene">
+          <img
+            class="scene-image"
+            src="${ILLUSTRATION_URL}"
+            width="${ILLUSTRATION_WIDTH}"
+            height="${ILLUSTRATION_HEIGHT}"
+            alt=""
+            decoding="async"
+          />
+        </figure>
         <h1>This website is temporarily unavailable.</h1>
         <p class="lede">The website is currently paused and cannot be accessed. We apologise for any inconvenience.</p>
       </section>
