@@ -5,19 +5,21 @@
  * paused it because the hosting plan no longer pays for it (an expired plan, a
  * downgrade, or more sites than the plan covers). Visitors see this page in
  * every one of those cases, and the page says the same thing every time: the
- * site is temporarily unavailable. It never says who paused it, or why — the
- * reason stays in `hosting_projects.pause_reason`, where the dashboard reads it.
+ * site is paused and temporarily unavailable. It never says who paused it, or
+ * why — the reason stays in `hosting_projects.pause_reason`, where the dashboard
+ * reads it.
  *
  * The page is a single template, rendered once per pause by the code that
  * replaces the site with it (see `hosting-pause.ts`), so every paused site on
  * AfuCloud shares one implementation.
  *
- * It opens on the AfuCloud illustration, then the message, then the two things
- * a visitor can actually do: contact whoever runs the site (the owner's sign-up
- * address, when known) or, as the owner, sign in to AfuCloud and land on the
- * site's own hosting panel to restore it. AfuCloud branding lives in the footer
- * so nothing competes with the illustration. The palette follows the reader's
- * light or dark setting.
+ * It opens on the AfuCloud illustration — a robot holding a pause button — then
+ * a warning, the message, and the two things a visitor can actually do: contact
+ * whoever runs the site (the owner's sign-up address, when known) or, as the
+ * owner, sign in to AfuCloud and land on the site's own hosting panel to restore
+ * it. The layout is flat: no cards, no rules, only type, space and the
+ * illustration. AfuCloud branding lives in the footer so nothing competes with
+ * the illustration. The palette follows the reader's light or dark setting.
  */
 
 import type { PagesFile } from "./pages-upload-form";
@@ -33,21 +35,27 @@ export type PausedPageOptions = {
 const DASHBOARD_URL = "https://cloud.afuchat.com";
 
 /**
- * The illustration above the message: AfuCloud's robot servicing the servers.
+ * The illustration above the message: AfuCloud's robot holding a pause button.
  * It is served from the dashboard, which is never paused, so every paused site
  * shows the same picture and no paused site has to carry its own copy. Its
  * clouds are feathered away to nothing, so it has no edges and sits on the page
  * as part of the background rather than as a picture.
  */
-const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration-v3.webp`;
+const ILLUSTRATION_URL = `${DASHBOARD_URL}/paused-illustration-v4.webp`;
 const ILLUSTRATION_WIDTH = 1400;
-const ILLUSTRATION_HEIGHT = 978;
+const ILLUSTRATION_HEIGHT = 1340;
 
 const LOGO_MARK = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" class="brand-mark" aria-hidden="true">
           <path d="M32 100C17 100 8 89 8 75C8 62 18 52 31 50C34 31 49 19 66 19C83 19 96 30 100 46C113 49 121 59 121 73C121 89 110 100 94 100H32Z" fill="#07965B"/>
           <g stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"><path d="M45 72L64 54L83 72"/></g>
           <g fill="#FFFFFF"><circle cx="45" cy="75" r="9"/><circle cx="64" cy="51" r="9"/><circle cx="83" cy="75" r="9"/></g>
         </svg>`;
+
+const WARNING_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="warning-icon" aria-hidden="true">
+            <path d="M12 3.4 2.9 19.1A1.7 1.7 0 0 0 4.4 21.6h15.2a1.7 1.7 0 0 0 1.5-2.5Z" />
+            <path d="M12 9.2v4.6" />
+            <path d="M12 17.3h.01" />
+          </svg>`;
 
 function escapeHtml(value: string): string {
   return value
@@ -90,7 +98,7 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
     <meta name="robots" content="noindex, nofollow" />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b0f0d" media="(prefers-color-scheme: dark)" />
-    <title>Website temporarily unavailable · AfuCloud</title>
+    <title>Website paused · AfuCloud</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -98,23 +106,23 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         --brand-strong: #067a4a;
         --brand-ink: #ffffff;
         --ink: #0a0f0d;
-        --muted: #5c6661;
-        --line: #e8ebe9;
+        --muted: #55605a;
+        --warn: #b45309;
         --page: #ffffff;
-        --glow: rgba(7, 150, 91, 0.1);
-        --faint: #a4aeaa;
+        --glow: rgba(7, 150, 91, 0.12);
+        --faint: #9aa5a0;
       }
       @media (prefers-color-scheme: dark) {
         :root {
           --brand: #2fbf87;
           --brand-strong: #28a976;
           --brand-ink: #06231a;
-          --ink: #eef3f0;
-          --muted: #98a69f;
-          --line: #232b27;
+          --ink: #f2f6f3;
+          --muted: #a5b2ab;
+          --warn: #f5b458;
           --page: #0b0f0d;
-          --glow: rgba(47, 191, 135, 0.14);
-          --faint: #6d7b74;
+          --glow: rgba(47, 191, 135, 0.16);
+          --faint: #74827b;
         }
       }
       * { box-sizing: border-box; }
@@ -135,14 +143,14 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       main {
         flex: 1;
         width: 100%;
-        max-width: 76rem;
+        max-width: 78rem;
         margin: 0 auto;
-        padding: 24px 22px 56px;
-        background: radial-gradient(46rem 26rem at 50% 0%, var(--glow) 0%, rgba(0, 0, 0, 0) 70%);
+        padding: 20px 20px 60px;
+        background: radial-gradient(52rem 30rem at 50% 0%, var(--glow) 0%, rgba(0, 0, 0, 0) 70%);
       }
       .hero { text-align: center; }
       .hero-art {
-        margin: 0 auto 4px;
+        margin: 0 auto;
         display: flex;
         justify-content: center;
       }
@@ -152,87 +160,78 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         max-width: 21rem;
         height: auto;
       }
-      .eyebrow {
-        margin: 0 0 14px;
-        font-size: 0.7rem;
-        font-weight: 700;
-        letter-spacing: 0.12em;
+      .warning {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin: 10px 0 18px;
+        font-size: 0.8rem;
+        font-weight: 800;
+        letter-spacing: 0.14em;
         text-transform: uppercase;
-        color: var(--brand);
+        color: var(--warn);
       }
+      .warning-icon { width: 19px; height: 19px; flex: none; }
       h1 {
-        margin: 0 auto 16px;
-        max-width: 20ch;
-        font-size: clamp(1.9rem, 1.4rem + 2.3vw, 2.9rem);
-        line-height: 1.12;
-        font-weight: 600;
-        letter-spacing: -0.032em;
+        margin: 0 auto 20px;
+        max-width: 16ch;
+        font-size: clamp(2.4rem, 1.55rem + 3.6vw, 4.1rem);
+        line-height: 1.04;
+        font-weight: 800;
+        letter-spacing: -0.042em;
       }
       .lede {
         margin: 0 auto;
-        max-width: 32rem;
-        font-size: 1rem;
-        line-height: 1.7;
+        max-width: 34rem;
+        font-size: clamp(1.06rem, 0.99rem + 0.36vw, 1.3rem);
+        line-height: 1.6;
+        font-weight: 450;
         color: var(--muted);
       }
       .details {
-        max-width: 46rem;
-        margin: 44px auto 0;
-        padding-top: 30px;
-        border-top: 1px solid var(--line);
+        max-width: 54rem;
+        margin: 52px auto 0;
       }
       .details-title {
-        margin: 0 0 22px;
+        margin: 0 0 30px;
         text-align: center;
-        font-size: 0.7rem;
-        font-weight: 700;
-        letter-spacing: 0.12em;
+        font-size: 0.82rem;
+        font-weight: 800;
+        letter-spacing: 0.14em;
         text-transform: uppercase;
-        color: var(--muted);
+        color: var(--faint);
       }
       .columns {
         display: grid;
         grid-template-columns: 1fr;
-        gap: 26px;
+        gap: 40px;
       }
       .column {
         display: flex;
         flex-direction: column;
-        gap: 9px;
-      }
-      .column + .column {
-        padding-top: 26px;
-        border-top: 1px solid var(--line);
-      }
-      .column-index {
-        margin: 0;
-        font-size: 0.7rem;
-        font-weight: 700;
-        letter-spacing: 0.1em;
-        color: var(--faint);
-        font-variant-numeric: tabular-nums;
+        gap: 12px;
       }
       .column-title {
         margin: 0;
-        font-size: 1rem;
-        font-weight: 600;
-        letter-spacing: -0.012em;
+        font-size: clamp(1.15rem, 1.08rem + 0.3vw, 1.32rem);
+        font-weight: 700;
+        letter-spacing: -0.022em;
       }
       .column-body {
         margin: 0;
-        font-size: 0.93rem;
+        font-size: 1.02rem;
         line-height: 1.65;
         color: var(--muted);
       }
-      .column .button, .column .link { margin-top: 6px; align-self: flex-start; }
+      .column .button, .column .link { margin-top: 8px; align-self: flex-start; }
       .link {
         display: inline-block;
-        padding-bottom: 2px;
-        font-size: 0.9rem;
-        font-weight: 600;
+        font-size: 1rem;
+        font-weight: 700;
         color: var(--brand);
-        text-decoration: none;
-        border-bottom: 1px solid currentColor;
+        text-decoration: underline;
+        text-decoration-thickness: 2px;
+        text-underline-offset: 4px;
         transition: opacity 120ms ease;
       }
       .link:hover { opacity: 0.75; }
@@ -240,35 +239,31 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-height: 42px;
-        padding: 11px 18px;
-        border-radius: 8px;
-        border: 1px solid transparent;
-        font-size: 0.88rem;
-        font-weight: 600;
+        min-height: 50px;
+        padding: 14px 22px;
+        border-radius: 10px;
+        border: 0;
+        font-size: 0.98rem;
+        font-weight: 700;
         line-height: 1.2;
         text-decoration: none;
         text-align: center;
-        transition: background-color 120ms ease, border-color 120ms ease;
+        transition: background-color 120ms ease;
       }
-      .button-primary {
-        background: var(--brand);
-        border-color: var(--brand);
-        color: var(--brand-ink);
+      .button-primary { background: var(--brand); color: var(--brand-ink); }
+      .button-primary:hover { background: var(--brand-strong); }
+      .link:focus-visible, .button:focus-visible, .footer-brand:focus-visible {
+        outline: 3px solid var(--brand);
+        outline-offset: 3px;
       }
-      .button-primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); }
-      .link:focus-visible, .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
-      footer {
-        border-top: 1px solid var(--line);
-        padding: 22px 22px;
-      }
+      footer { padding: 26px 20px 34px; }
       .footer-inner {
-        max-width: 76rem;
+        max-width: 78rem;
         margin: 0 auto;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         text-align: center;
       }
       .footer-brand {
@@ -278,28 +273,19 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         text-decoration: none;
         color: var(--ink);
       }
-      .brand-mark { width: 24px; height: 24px; display: block; }
-      .footer-name { margin: 0; font-size: 0.92rem; font-weight: 600; letter-spacing: -0.01em; }
-      .footer-tagline { margin: 0; font-size: 0.82rem; color: var(--muted); }
-      .footer-powered { margin: 0; font-size: 0.78rem; color: var(--faint); }
+      .brand-mark { width: 26px; height: 26px; display: block; }
+      .footer-name { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: -0.015em; }
+      .footer-tagline { margin: 0; font-size: 0.88rem; color: var(--muted); }
+      .footer-powered { margin: 0; font-size: 0.82rem; color: var(--faint); }
       @media (min-width: 52rem) {
         main {
-          padding: 40px 40px 72px;
-          background: radial-gradient(64rem 32rem at 50% 0%, var(--glow) 0%, rgba(0, 0, 0, 0) 66%);
+          padding: 34px 40px 76px;
+          background: radial-gradient(70rem 36rem at 50% 0%, var(--glow) 0%, rgba(0, 0, 0, 0) 66%);
         }
-        .hero-art { margin-bottom: 10px; }
-        .hero-art-image { max-width: 34rem; }
-        .details { margin-top: 56px; padding-top: 34px; }
-        .columns { grid-template-columns: 1fr 1fr; gap: 0; }
-        .column { padding: 0 36px; }
-        .column:first-child { padding-left: 0; }
-        .column:last-child { padding-right: 0; }
-        .column + .column {
-          padding-top: 0;
-          border-top: 0;
-          border-left: 1px solid var(--line);
-        }
-        footer { padding: 24px 40px; }
+        .hero-art-image { max-width: 30rem; }
+        .details { margin-top: 64px; }
+        .columns { grid-template-columns: 1fr 1fr; gap: 56px; }
+        footer { padding: 30px 40px 38px; }
         .footer-inner {
           flex-direction: row;
           justify-content: space-between;
@@ -322,7 +308,10 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
             decoding="async"
           />
         </figure>
-        <p class="eyebrow">Service notice</p>
+        <p class="warning">
+          ${WARNING_ICON}
+          <span>Website paused</span>
+        </p>
         <h1>This website is temporarily unavailable.</h1>
         <p class="lede">The website is currently paused and cannot be accessed. We apologise for any inconvenience.</p>
       </section>
@@ -330,13 +319,11 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
         <h2 class="details-title" id="details-title">What would you like to do?</h2>
         <div class="columns">
           <article class="column">
-            <p class="column-index">01</p>
             <h3 class="column-title">I'm a client or visitor</h3>
             <p class="column-body">If you're trying to access this website, please contact the website owner or developer for assistance.</p>
             ${contact}
           </article>
           <article class="column">
-            <p class="column-index">02</p>
             <h3 class="column-title">I'm the website owner or developer</h3>
             <p class="column-body">If you manage this website, sign in to your AfuCloud account to review its hosting status and restore access.</p>
             <a class="button button-primary" href="${escapeHtml(manageUrl(options.projectId))}">Manage website on AfuCloud</a>

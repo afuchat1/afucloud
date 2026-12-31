@@ -42,7 +42,7 @@ test("a paused site answers with the paused page, not its content", () => {
 
   const html = new TextDecoder().decode(files[0].content);
   // The illustration is decorative and comes from the dashboard, which is never paused.
-  assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v3\.webp"/);
+  assert.match(html, /class="hero-art-image"\s+src="https:\/\/cloud\.afuchat\.com\/paused-illustration-v4\.webp"/);
   assert.match(html, /class="hero-art-image"[\s\S]*?alt=""/);
   assert.match(html, /This website is temporarily unavailable\./);
   assert.match(html, /The website is currently paused and cannot be accessed\. We apologise for any inconvenience\./);
@@ -117,8 +117,12 @@ test("the owner is sent to their site's hosting panel after signing in", () => {
 test("the paused page carries AfuCloud branding and its footer", () => {
   const html = new TextDecoder().decode(pausedSiteFiles()[0].content);
 
-  // Branding lives in the footer only: the illustration opens the page.
+  // Branding lives in the footer only: the illustration opens the page, under
+  // a warning that says the site is paused.
   assert.doesNotMatch(html, /<header/, "the page has no header");
+  assert.match(html, /class="warning"[\s\S]*?Website paused/);
+  // Flat layout: no rules or card surfaces between the sections.
+  assert.doesNotMatch(html, /border-top|border-bottom|box-shadow/, "the page carries no dividing rules or card surfaces");
   assert.match(html, /class="footer-brand"/);
   assert.match(html, /fill="#07965B"/);
   assert.match(html, /Powered by AfuCloud/);
