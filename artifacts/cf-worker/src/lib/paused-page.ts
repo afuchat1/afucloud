@@ -277,6 +277,28 @@ export function pausedSiteHtml(options: PausedPageOptions = {}): string {
       .footer-name { margin: 0; font-size: 1rem; font-weight: 700; letter-spacing: -0.015em; }
       .footer-tagline { margin: 0; font-size: 0.88rem; color: var(--muted); }
       .footer-powered { margin: 0; font-size: 0.82rem; color: var(--faint); }
+      /* Entrance: the illustration settles in first, then each line of the page
+         rises a beat after the one above it. Once only, and never for a reader
+         who has asked their system to reduce motion. */
+      @keyframes page-rise {
+        from { opacity: 0; transform: translateY(16px); }
+        to { opacity: 1; transform: none; }
+      }
+      @keyframes art-arrive {
+        from { opacity: 0; transform: translateY(22px) scale(0.975); }
+        to { opacity: 1; transform: none; }
+      }
+      .hero-art { animation: art-arrive 820ms cubic-bezier(0.16, 0.84, 0.3, 1) both; }
+      .warning { animation: page-rise 620ms cubic-bezier(0.16, 0.84, 0.3, 1) 130ms both; }
+      h1 { animation: page-rise 680ms cubic-bezier(0.16, 0.84, 0.3, 1) 210ms both; }
+      .lede { animation: page-rise 680ms cubic-bezier(0.16, 0.84, 0.3, 1) 300ms both; }
+      .details-title { animation: page-rise 620ms cubic-bezier(0.16, 0.84, 0.3, 1) 380ms both; }
+      .column:nth-child(1) { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 450ms both; }
+      .column:nth-child(2) { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 530ms both; }
+      footer { animation: page-rise 660ms cubic-bezier(0.16, 0.84, 0.3, 1) 620ms both; }
+      @media (prefers-reduced-motion: reduce) {
+        .hero-art, .warning, h1, .lede, .details-title, .column, footer { animation: none; }
+      }
       @media (min-width: 52rem) {
         main {
           padding: 34px 40px 76px;

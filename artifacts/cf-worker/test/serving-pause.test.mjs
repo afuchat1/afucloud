@@ -123,6 +123,9 @@ test("the paused page carries AfuCloud branding and its footer", () => {
   assert.match(html, /class="warning"[\s\S]*?Website paused/);
   // Flat layout: no rules or card surfaces between the sections.
   assert.doesNotMatch(html, /border-top|border-bottom|box-shadow/, "the page carries no dividing rules or card surfaces");
+  // A one-off entrance, switched off for readers who reduce motion.
+  assert.match(html, /@keyframes page-rise/);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{/);
   assert.match(html, /class="footer-brand"/);
   assert.match(html, /fill="#07965B"/);
   assert.match(html, /Powered by AfuCloud/);
