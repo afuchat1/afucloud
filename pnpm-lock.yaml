@@ -378,6 +378,9 @@ importers:
       '@afuchat1/engagera':
         specifier: ^0.3.1
         version: 0.3.1
+      '@workspace/afucloud-dns':
+        specifier: workspace:*
+        version: link:../../lib/afucloud-dns
       '@workspace/api-zod':
         specifier: workspace:*
         version: link:../../lib/api-zod
@@ -451,6 +454,9 @@ importers:
       '@afuchat1/engagera':
         specifier: ^0.3.1
         version: 0.3.1
+      '@workspace/afucloud-dns':
+        specifier: workspace:*
+        version: link:../../lib/afucloud-dns
       '@workspace/cloudflare-integration':
         specifier: workspace:*
         version: link:../../lib/cloudflare-integration
@@ -662,6 +668,8 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 3.25.76
+
+  lib/afucloud-dns: {}
 
   lib/api-client-react:
     dependencies:
