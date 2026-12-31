@@ -23,26 +23,27 @@ function markerUrl(env: Env, key: string): string {
 export async function setProjectPauseMarker(env: Env, projectId: string, paused: boolean): Promise<boolean> {
   if (!projectId) return false;
   const url = markerUrl(env, pausedMarkerKey(projectId));
-  try {
-    // The client itself throws when the bucket is not configured, and that must
-    // never fail the pause that is already stored in the database.
-    const aws = getStorageClient(env);
-    // aws4fetch resolves with the response even for a rejected write, so the
-    // status is what says whether the CDN will actually see the change.
-    const response = paused
-      ? await aws.fetch(url, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ projectId, pausedAt: new Date().toISOString() }),
-        })
-      : await aws.fetch(url, { method: "DELETE" });
-    if (!response.ok) {
-      console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, status: response.status });
-      return false;
+  // A resume that leaves the marker behind keeps every image of the project
+  // blocked, so a rejected write is tried once more before it is given up on.
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      // The client itself throws when the bucket is not configured, and that must
+      // never fail the pause that is already stored in the database.
+      const aws = getStorageClient(env);
+      // aws4fetch resolves with the response even for a rejected write, so the
+      // status is what says whether the CDN will actually see the change.
+      const response = paused
+        ? await aws.fetch(url, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ projectId, pausedAt: new Date().toISOString() }),
+          })
+        : await aws.fetch(url, { method: "DELETE" });
+      if (response.ok) return true;
+      console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, status: response.status, attempt });
+    } catch (error) {
+      console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, attempt, error });
     }
-    return true;
-  } catch (error) {
-    console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, error });
-    return false;
   }
+  return false;
 }

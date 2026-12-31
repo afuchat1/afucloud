@@ -16,7 +16,7 @@ import {
   type HostingDnsRecord,
 } from "../lib/hosting-dns";
 import { requestError } from "../lib/hosting-errors";
-import { pauseHostedSite, resumeHostedSite } from "../lib/hosting-pause";
+import { pauseHostedSite, resumeHostedSite, restoreUnpausedSites } from "../lib/hosting-pause";
 import {
   addPagesDomain,
   createPagesDeployment,
@@ -982,13 +982,18 @@ hosting.get("/projects", requireAuth, requireAccountAuth, async c => {
     // or a smaller plan pauses the sites it no longer covers before the list is
     // shown.
     const access = await enforceHostingSitePauses(db, c.env, c.get("userId")).catch(() => null);
-    // A site that predates readable addresses is published on the one the list
-    // shows, in the background so opening the dashboard never waits on it.
+    // A site that is no longer paused but still answers with the paused page is
+    // put back, and one that predates readable addresses is published on the
+    // address the list shows. Both run in the background so opening the
+    // dashboard never waits on the provider.
     if (access) {
+      const restore = restoreUnpausedSites(c.env, db, access.sites).catch(() => 0);
       const publish = ensureHostingSiteAddresses(db, c.env, access.sites).catch(() => undefined);
       try {
+        c.executionCtx.waitUntil(restore);
         c.executionCtx.waitUntil(publish);
       } catch {
+        await restore;
         await publish;
       }
     }
@@ -1431,13 +1436,22 @@ hosting.post("/projects/:projectId/resume", requireAuth, requireAccountAuth, asy
   if (!updated) return c.json({ error: "The site could not be resumed." }, 502);
   // Put back the deployment that was live before the pause, so the site serves
   // again without waiting for a rebuild.
-  await resumeHostedSite(c.env, db, updated);
+  const restored = await resumeHostedSite(c.env, db, updated);
   await db.logActivity({
     user_id: c.get("userId"),
     action: "resume",
     resource: "hosting_project",
     resource_id: project.id,
   });
+  if (!restored) {
+    // The row is unpaused, but the site has not been put back yet. Saying so is
+    // the point: a resume that silently leaves the paused page live is how an
+    // unpaused site keeps answering as paused. The next dashboard load retries.
+    return c.json({
+      error: "The site is unpaused, but it could not be put back online yet. AfuCloud retries automatically, so it will be back shortly.",
+      retrying: true,
+    }, 502);
+  }
   return c.json(publicHostingProject(updated));
 });
 

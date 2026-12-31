@@ -14,18 +14,23 @@ export function pausedMarkerKey(projectId: string): string {
 
 export async function setProjectPauseMarker(projectId: string, paused: boolean): Promise<void> {
   if (!projectId) return;
-  try {
-    if (paused) {
-      await putDevObject(
-        pausedMarkerKey(projectId),
-        Buffer.from(JSON.stringify({ projectId, pausedAt: new Date().toISOString() })),
-      );
-    } else {
-      await deleteObject(pausedMarkerKey(projectId));
+  // A resume that leaves the marker behind keeps every image of the project
+  // blocked, so a failed write is tried once more before it is given up on.
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      if (paused) {
+        await putDevObject(
+          pausedMarkerKey(projectId),
+          Buffer.from(JSON.stringify({ projectId, pausedAt: new Date().toISOString() })),
+        );
+      } else {
+        await deleteObject(pausedMarkerKey(projectId));
+      }
+      return;
+    } catch (error) {
+      // The pause is stored in the database already; a missing marker only means
+      // the CDN keeps serving until the next attempt.
+      console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, attempt, error });
     }
-  } catch (error) {
-    // The pause is stored in the database already; a missing marker only means
-    // the CDN keeps serving until the next attempt.
-    console.error("[AfuCloud CDN] pause marker update failed", { projectId, paused, error });
   }
 }

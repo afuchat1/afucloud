@@ -382,6 +382,12 @@ export function pausedSiteFiles(options: PausedPageOptions = {}): PagesFile[] {
   ];
 }
 
+/**
+ * Stamped on the deployment that carries the paused page, so a resume can tell
+ * the paused page apart from the site it replaced and never roll back to it.
+ */
+export const PAUSED_PAGE_DEPLOYMENT_MESSAGE = "AfuCloud: paused website page";
+
 /** The status a paused site answers with: temporarily unavailable, not gone. */
 export const PAUSED_PAGE_STATUS = 503;
 

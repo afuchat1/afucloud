@@ -33,7 +33,11 @@ import { siteLabel } from "@workspace/hosting-core";
 import type { Env } from "../types";
 import type { createDbClient } from "./db";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "./cloudflare-account-token";
-import { createDirectUploadPagesDeployment, rollbackPagesDeployment } from "./cloudflare-pages";
+import {
+  createDirectUploadPagesDeployment,
+  listPagesDeployments,
+  rollbackPagesDeployment,
+} from "./cloudflare-pages";
 import {
   attachWorkerDomain,
   currentWorkerVersionId,
@@ -44,7 +48,12 @@ import {
 } from "./cloudflare-workers";
 import { hostingCnameDomain } from "./hosting-dns";
 import { enqueueEmailForUser } from "./email-outbox";
-import { pausedSiteFiles, pausedSiteHtml, type PausedPageOptions } from "./paused-page";
+import {
+  PAUSED_PAGE_DEPLOYMENT_MESSAGE,
+  pausedSiteFiles,
+  pausedSiteHtml,
+  type PausedPageOptions,
+} from "./paused-page";
 
 type Db = ReturnType<typeof createDbClient>;
 
@@ -105,6 +114,20 @@ async function notifyBillingPause(env: Env, db: Db, project: any): Promise<void>
   }
 }
 
+/** Cloudflare's identifier for a Pages deployment, whichever field carries it. */
+function pagesDeploymentId(deployment: any): string {
+  if (typeof deployment?.id === "string" && deployment.id) return deployment.id;
+  return typeof deployment?.deployment_uuid === "string" ? deployment.deployment_uuid : "";
+}
+
+/** True for the deployment that carries the paused page, never for the site's own. */
+function isPausedPagesDeployment(deployment: any, pausedDeploymentId: string): boolean {
+  const id = pagesDeploymentId(deployment);
+  if (!id) return true;
+  if (pausedDeploymentId && id === pausedDeploymentId) return true;
+  return deployment?.deployment_trigger?.metadata?.commit_message === PAUSED_PAGE_DEPLOYMENT_MESSAGE;
+}
+
 function providerAccountId(env: Env, project: any): string {
   return project.provider_account_id || cloudflarePlatformAccountId(env);
 }
@@ -121,6 +144,7 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
   // page only says the site is unavailable.
   const page = await pausedPageFor(db, project);
   let pausedVersionId: string | null = null;
+  let pausedDeploymentId: string | null = null;
   try {
     if (project.runtime === "worker") {
       // The version serving now is the one a resume has to bring back, so it is
@@ -139,16 +163,24 @@ export async function pauseHostedSite(env: Env, db: Db, project: any): Promise<v
         pausedSiteHtml(page),
       );
     } else {
-      await createDirectUploadPagesDeployment(
+      const deployment = await createDirectUploadPagesDeployment(
         token,
         providerAccountId(env, project),
         project.provider_project_name,
-        { branch: project.production_branch || "main", files: pausedSiteFiles(page) },
+        {
+          branch: project.production_branch || "main",
+          files: pausedSiteFiles(page),
+          // The message is what a resume reads to tell the paused page from the
+          // site, however many times the site has been paused.
+          commitMessage: PAUSED_PAGE_DEPLOYMENT_MESSAGE,
+        },
       );
+      pausedDeploymentId = pagesDeploymentId(deployment) || null;
     }
     await db.updateHostingProject(project.id, project.organization_id, {
       serving_paused_at: new Date().toISOString(),
       ...(pausedVersionId ? { paused_worker_version_id: pausedVersionId } : {}),
+      ...(pausedDeploymentId ? { paused_pages_deployment_id: pausedDeploymentId } : {}),
     });
   } catch (error) {
     console.error("[AfuCloud Hosting] paused site is still serving", {
@@ -221,6 +253,48 @@ async function restoreWorkerSiteVersion(env: Env, project: any, token: string): 
     throw new Error("the paused page is the only version of this site");
   }
   await deployWorkerVersion(token, accountId, project.provider_project_name, versionId);
+  // The site is only back once that version is the one serving. A deploy the
+  // provider accepted without putting it in front of traffic leaves the paused
+  // page live, which is exactly what a resume must never report as done.
+  const serving = await currentWorkerVersionId(token, accountId, project.provider_project_name).catch(() => null);
+  if (serving && serving !== versionId) {
+    throw new Error("the paused page is still the live version of this site");
+  }
+}
+
+/**
+ * Rolls a Pages site back to the deployment that was live before the pause.
+ * Cloudflare keeps the site's own deployment next to the paused page, so this
+ * works from the provider's own list: a site whose deploys AfuCloud never
+ * recorded still comes back. The paused page is skipped wherever it appears.
+ */
+async function restorePagesSiteVersion(env: Env, db: Db, project: any, token: string): Promise<void> {
+  const accountId = providerAccountId(env, project);
+  const projectName = project.provider_project_name;
+  const pausedDeploymentId =
+    typeof project.paused_pages_deployment_id === "string" ? project.paused_pages_deployment_id : "";
+  const live = await listPagesDeployments(token, accountId, projectName, "production").catch(() => [] as any[]);
+  let targetId = pagesDeploymentId((live ?? []).find(deployment => !isPausedPagesDeployment(deployment, pausedDeploymentId)));
+  if (!targetId) {
+    // Cloudflare kept nothing: fall back to the deployments AfuCloud recorded.
+    const recorded = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);
+    targetId = (recorded ?? [])
+      .filter((deployment: any) =>
+        deployment?.environment === "production" &&
+        deployment?.status === "ready" &&
+        typeof deployment?.provider_deployment_id === "string" &&
+        deployment.provider_deployment_id !== pausedDeploymentId)
+      .map((deployment: any) => deployment.provider_deployment_id)[0] ?? "";
+  }
+  if (!targetId) throw new Error("this site has no earlier deployment to restore");
+  await rollbackPagesDeployment(token, accountId, projectName, targetId);
+  // A rollback that did not take leaves the site on the paused page, so the
+  // live deployment is read back instead of being assumed.
+  const after = await listPagesDeployments(token, accountId, projectName, "production").catch(() => [] as any[]);
+  const current = (after ?? [])[0];
+  if (current && isPausedPagesDeployment(current, pausedDeploymentId)) {
+    throw new Error("the paused page is still the live deployment of this site");
+  }
 }
 
 /**
@@ -228,8 +302,12 @@ async function restoreWorkerSiteVersion(env: Env, project: any, token: string): 
  * The paused page is the newest deployment, so the previous ready production
  * deployment is the one to roll back to.
  */
-export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<void> {
-  if (!project?.provider_project_name || !project.serving_paused_at) return;
+export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<boolean> {
+  // Nothing to put back: a pause whose provider call never took the site down
+  // left it serving, so it is already live. A site with no provider project has
+  // nothing to restore either.
+  if (!project?.provider_project_name) return false;
+  if (!project.serving_paused_at) return true;
   const token = getCloudflarePlatformAccessToken(env);
   try {
     if (project.runtime === "worker") {
@@ -251,29 +329,47 @@ export async function resumeHostedSite(env: Env, db: Db, project: any): Promise<
         await restoreWorkerCustomDomains(env, db, project, token);
       }
     } else {
-      const deployments = await db.getHostingDeployments(project.id, project.organization_id).catch(() => [] as any[]);
-      const previous = (deployments ?? []).find((deployment: any) =>
-        deployment.environment === "production" &&
-        deployment.status === "ready" &&
-        deployment.provider_deployment_id,
-      );
-      if (previous) {
-        await rollbackPagesDeployment(
-          token,
-          providerAccountId(env, project),
-          project.provider_project_name,
-          previous.provider_deployment_id,
-        );
-      }
+      await restorePagesSiteVersion(env, db, project, token);
     }
+    // Only a site that is actually serving again is recorded as serving again.
     await db.updateHostingProject(project.id, project.organization_id, {
       serving_paused_at: null,
       paused_worker_version_id: null,
+      paused_pages_deployment_id: null,
     });
+    return true;
   } catch (error) {
+    // The row keeps saying the site answers with the paused page, so the next
+    // attempt restores it. A resume that fails must never look like one that
+    // worked: that is how an unpaused site stays paused behind a dashboard that
+    // says it is active.
     console.error("[AfuCloud Hosting] resumed site did not restore", {
       projectId: project.id,
       error,
     });
+    return false;
   }
+}
+
+/** Sites this worker instance already tried to restore, so a failure retries once per instance. */
+const restoreAttempted = new Set<string>();
+
+/**
+ * Puts back every site that is no longer paused but still answers with the
+ * paused page. A resume can fail on the provider side after the row already
+ * says the site is active, and nobody should have to pause and resume a second
+ * time to fix that, so opening the dashboard retries it.
+ */
+export async function restoreUnpausedSites(env: Env, db: Db, sites: any[]): Promise<number> {
+  const stuck = (sites ?? []).filter(site =>
+    site?.id && !site.paused_at && site.serving_paused_at && !restoreAttempted.has(site.id));
+  if (!stuck.length) return 0;
+  stuck.forEach(site => restoreAttempted.add(site.id));
+  const projects = await Promise.all(
+    stuck.map(site => db.getHostingProject(site.id, site.organization_id).catch(() => null)),
+  );
+  const results = await Promise.all(
+    projects.filter(Boolean).map(project => resumeHostedSite(env, db, project)),
+  );
+  return results.filter(Boolean).length;
 }

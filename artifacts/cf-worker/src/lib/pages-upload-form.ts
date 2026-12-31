@@ -82,9 +82,13 @@ export function pagesDeploymentForm(
   branch: string,
   manifest: Record<string, string>,
   files: PagesFile[],
+  commitMessage?: string,
 ): FormData {
   const form = new FormData();
   form.set("branch", branch);
+  // A message is what later tells one deployment from another, e.g. the paused
+  // page from the site it replaced.
+  if (commitMessage) form.set("commit_message", commitMessage);
   // A manifest attached as a file part is rejected with HTTP 400 (8000096).
   form.set("manifest", JSON.stringify(manifest));
   for (const file of files) {

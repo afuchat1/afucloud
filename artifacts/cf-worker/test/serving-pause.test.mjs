@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { pauseHostedSite, resumeHostedSite } from "../src/lib/hosting-pause.ts";
+import { pauseHostedSite, resumeHostedSite, restoreUnpausedSites } from "../src/lib/hosting-pause.ts";
 import { pausedSiteFiles } from "../src/lib/paused-page.ts";
 import { setProjectPauseMarker, pausedMarkerKey } from "../src/lib/project-pause-marker.ts";
 
@@ -233,11 +233,17 @@ test("resuming a Worker site deploys the version from before the pause", async (
   const originalFetch = globalThis.fetch;
   const requests = [];
   const bodies = [];
+  // Cloudflare puts a deployed version in front of traffic, so the mock does too.
+  let servingVersion = "11111111-1111-1111-1111-111111111111";
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     const method = (init.method ?? "GET").toUpperCase();
     requests.push(`${method} ${url}`);
-    if (method === "POST" && url.includes("/deployments")) bodies.push(JSON.parse(init.body));
+    if (method === "POST" && url.includes("/deployments")) {
+      const body = JSON.parse(init.body);
+      bodies.push(body);
+      servingVersion = body.versions?.[0]?.version_id ?? servingVersion;
+    }
     const reply = result =>
       new Response(JSON.stringify({ success: true, result }), {
         status: 200,
@@ -246,7 +252,7 @@ test("resuming a Worker site deploys the version from before the pause", async (
     if (url.includes("/deployments") && method === "GET") {
       return reply({
         deployments: [
-          { id: "deployment-paused-2", versions: [{ version_id: "11111111-1111-1111-1111-111111111111", percentage: 100 }] },
+          { id: "deployment-current", versions: [{ version_id: servingVersion, percentage: 100 }] },
           { id: "deployment-paused-1", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] },
           { id: "deployment-site", versions: [{ version_id: "99999999-9999-9999-9999-999999999999", percentage: 100 }] },
         ],
@@ -297,6 +303,7 @@ test("resuming a Worker site attaches the customer's domains again", async () =>
   // the platform address back leaves the site unreachable on its own domain.
   const originalFetch = globalThis.fetch;
   const requests = [];
+  let servingVersion = "11111111-1111-1111-1111-111111111111";
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
     const method = (init.method ?? "GET").toUpperCase();
@@ -306,10 +313,15 @@ test("resuming a Worker site attaches the customer's domains again", async () =>
         status: 200,
         headers: { "content-type": "application/json" },
       });
+    if (url.includes("/deployments") && method === "POST") {
+      const body = JSON.parse(init.body);
+      servingVersion = body.versions?.[0]?.version_id ?? servingVersion;
+      return reply({ id: "deployment-restored" });
+    }
     if (url.includes("/deployments") && method === "GET") {
       return reply({
         deployments: [
-          { id: "deployment-paused", versions: [{ version_id: "11111111-1111-1111-1111-111111111111", percentage: 100 }] },
+          { id: "deployment-current", versions: [{ version_id: servingVersion, percentage: 100 }] },
           { id: "deployment-site", versions: [{ version_id: "22222222-2222-2222-2222-222222222222", percentage: 100 }] },
         ],
       });
@@ -360,6 +372,191 @@ test("resuming a Worker site attaches the customer's domains again", async () =>
     [["dom-1", "verified"]],
     "the customer domain is recorded as serving again",
   );
+});
+
+test("resuming a Pages site brings it back even when no deployment was recorded", async () => {
+  // The reported failure: the dashboard showed the site resumed while it still
+  // answered with the paused page, because the rollback found nothing to roll
+  // back to and the resume was recorded as done anyway. Cloudflare still holds
+  // the site's own deployment, so that is what a resume rolls back to.
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    calls.push(`${method} ${url}`);
+    const reply = result =>
+      new Response(JSON.stringify({ success: true, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    if (method === "GET" && url.includes("/deployments")) {
+      const deployments = [
+        { id: "paused-page", environment: "production", deployment_trigger: { type: "ad_hoc", metadata: { commit_message: "AfuCloud: paused website page" } } },
+        { id: "site-live", environment: "production", deployment_trigger: { type: "ad_hoc", metadata: { commit_message: "Deploy from AfuCloud" } } },
+      ];
+      // A rollback puts the site's deployment back in front of traffic.
+      const rolledBack = calls.some(call => call.includes("/rollback"));
+      return reply(rolledBack
+        ? [{ id: "rollback-1", environment: "production", deployment_trigger: { type: "ad_hoc", metadata: { commit_message: "Deploy from AfuCloud" } } }, ...deployments]
+        : deployments);
+    }
+    if (method === "POST" && url.includes("/rollback")) return reply({ id: "rollback-1" });
+    return reply({});
+  };
+  const writes = [];
+  const db = {
+    updateHostingProject: async (id, organizationId, data) => {
+      writes.push({ id, organizationId, data });
+      return { id, ...data };
+    },
+    getHostingDeployments: async () => [],
+  };
+  let restored;
+  try {
+    restored = await resumeHostedSite(
+      {
+        CLOUDFLARE_API_TOKEN: "token",
+        CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de",
+      },
+      db,
+      site({
+        runtime: "static",
+        serving_paused_at: "2026-12-28T10:05:00.000Z",
+        paused_pages_deployment_id: "paused-page",
+        provider_account_id: "42e79186125e8ff83e51f15816e074de",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(restored, true, "the resume reports that the site is back");
+  assert.ok(
+    calls.some(call => call.includes("/deployments/site-live/rollback")),
+    "the site's own deployment is the one rolled back to, never the paused page",
+  );
+  assert.equal(writes.at(-1)?.data.serving_paused_at, null, "only a restored site is recorded as serving again");
+});
+
+test("a resume that cannot bring the site back leaves it marked so it is retried", async () => {
+  // Nothing to restore from: the site must keep saying it serves the paused
+  // page, so the next attempt puts it back instead of it staying paused for
+  // good behind a dashboard that says otherwise.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    const reply = result =>
+      new Response(JSON.stringify({ success: true, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    if (method === "GET" && url.includes("/deployments")) {
+      return reply([{ id: "paused-page", environment: "production" }]);
+    }
+    return reply({});
+  };
+  const writes = [];
+  const db = {
+    updateHostingProject: async (id, organizationId, data) => {
+      writes.push({ id, organizationId, data });
+      return { id, ...data };
+    },
+    getHostingDeployments: async () => [],
+  };
+  let restored;
+  try {
+    restored = await resumeHostedSite(
+      {
+        CLOUDFLARE_API_TOKEN: "token",
+        CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de",
+      },
+      db,
+      site({
+        runtime: "static",
+        serving_paused_at: "2026-12-28T10:05:00.000Z",
+        paused_pages_deployment_id: "paused-page",
+        provider_account_id: "42e79186125e8ff83e51f15816e074de",
+      }),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(restored, false, "the resume reports that the site is not back yet");
+  assert.deepEqual(writes, [], "the site stays marked as serving the paused page for the next attempt");
+});
+
+test("a site that is active but still shows the paused page is put back on the next load", async () => {
+  // The reported symptom: the dashboard said the site was resumed and it kept
+  // answering with the paused page. Opening the dashboard now retries the
+  // restore instead of leaving it to a second pause and resume.
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    calls.push(`${method} ${url}`);
+    const reply = result =>
+      new Response(JSON.stringify({ success: true, result }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    if (method === "GET" && url.includes("/deployments")) {
+      const deployments = [
+        { id: "paused-page", environment: "production", deployment_trigger: { type: "ad_hoc", metadata: { commit_message: "AfuCloud: paused website page" } } },
+        { id: "site-live", environment: "production", deployment_trigger: { type: "ad_hoc", metadata: { commit_message: "Deploy from AfuCloud" } } },
+      ];
+      // A rollback puts the site's deployment back in front of traffic.
+      const rolledBack = calls.some(call => call.includes("/rollback"));
+      return reply(rolledBack
+        ? [{ id: "rollback-1", environment: "production", deployment_trigger: { type: "ad_hoc", metadata: { commit_message: "Deploy from AfuCloud" } } }, ...deployments]
+        : deployments);
+    }
+    if (method === "POST" && url.includes("/rollback")) return reply({ id: "rollback-1" });
+    return reply({});
+  };
+  const writes = [];
+  const db = {
+    updateHostingProject: async (id, organizationId, data) => {
+      writes.push({ id, organizationId, data });
+      return { id, ...data };
+    },
+    getHostingDeployments: async () => [],
+    getHostingProject: async id => site({
+      id,
+      runtime: "static",
+      paused_at: null,
+      serving_paused_at: "2026-12-29T09:00:00.000Z",
+      paused_pages_deployment_id: "paused-page",
+      provider_account_id: "42e79186125e8ff83e51f15816e074de",
+    }),
+  };
+  let restored;
+  try {
+    restored = await restoreUnpausedSites(
+      {
+        CLOUDFLARE_API_TOKEN: "token",
+        CLOUDFLARE_ACCOUNT_ID: "42e79186125e8ff83e51f15816e074de",
+      },
+      db,
+      [
+        { id: "site-stuck-1", organization_id: "org-1", paused_at: null, serving_paused_at: "2026-12-29T09:00:00.000Z" },
+        { id: "site-serving-1", organization_id: "org-1", paused_at: null, serving_paused_at: null },
+        { id: "site-paused-1", organization_id: "org-1", paused_at: "2026-12-29T09:00:00.000Z", serving_paused_at: "2026-12-29T09:00:00.000Z" },
+      ],
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(restored, 1, "only the site that is active but still paused is put back");
+  assert.ok(
+    calls.some(call => call.includes("/deployments/site-live/rollback")),
+    "the site's own deployment is restored",
+  );
+  assert.equal(writes.at(-1)?.data.serving_paused_at, null, "the site is recorded as serving again");
 });
 
 test("the CDN marker is written beside the project's images", () => {

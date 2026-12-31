@@ -301,6 +301,10 @@ export default function HostingPage() {
       });
     },
     onError: (error: Error) => {
+      // A resume that could not put the site back leaves the row unpaused and
+      // AfuCloud retrying, so the list is refreshed to show what actually
+      // happened instead of the stale paused state.
+      void queryClient.invalidateQueries({ queryKey: ['hosting', 'projects'] });
       toast({ title: 'Could not change the site', description: error.message, variant: 'destructive' });
     },
   });
