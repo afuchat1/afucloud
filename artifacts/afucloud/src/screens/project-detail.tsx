@@ -771,7 +771,7 @@ export default function ProjectDetailPage() {
           {/* Toolbar */}
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+              <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search files"
@@ -802,7 +802,7 @@ export default function ProjectDetailPage() {
                 className="h-10 shrink-0 gap-2 px-4"
               >
                 <Upload className="h-4 w-4" />
-                <span className="hidden sm:inline">Upload</span>
+                <span>Upload</span>
               </Button>
               <input
                 ref={fileInputRef}

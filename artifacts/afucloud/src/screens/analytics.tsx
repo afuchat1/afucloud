@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { getGetAnalyticsOverviewQueryKey, useGetAnalyticsOverview } from '@workspace/api-client-react';
+import {
+  getGetAnalyticsOverviewQueryKey,
+  getGetBillingSummaryQueryKey,
+  useGetAnalyticsOverview,
+  useGetBillingSummary,
+} from '@workspace/api-client-react';
 import { PageHeader } from '@/components/page-header';
 import { StatCard } from '@/components/stat-card';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
@@ -7,6 +12,13 @@ import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'rec
 import { formatBytes, formatNumber, formatDate } from '@/lib/utils';
 import { liveQueryOptions } from '@/lib/live-query';
 import { Database, HardDrive, Zap, FolderOpen, Upload, TrendingUp } from 'lucide-react';
+
+const TIER_LABELS = {
+  free: 'Free',
+  standard: 'Standard',
+  pro: 'Pro',
+  platinum: 'Platinum',
+} as const;
 
 const chartConfig = {
   uploads: { label: 'Uploads', color: 'hsl(155.245, 91.083%, 30.784%)' },
@@ -17,6 +29,14 @@ export default function AnalyticsPage() {
   const { data: overview, isLoading } = useGetAnalyticsOverview({
     query: liveQueryOptions(getGetAnalyticsOverviewQueryKey()),
   });
+
+  // The storage ceiling belongs to the plan the account is actually on, so the
+  // bar measures against the allowance the API enforces — never a fixed number.
+  const { data: billing } = useGetBillingSummary({
+    query: liveQueryOptions(getGetBillingSummaryQueryKey()),
+  });
+  const storageLimit = billing?.limits?.storageBytes ?? 0;
+  const planLabel = billing?.currentTier ? TIER_LABELS[billing.currentTier] : null;
 
   // Build a simple sparkline for recent uploads using recentUploads
   const recentUploads = overview?.recentUploads ?? 0;
@@ -40,7 +60,14 @@ export default function AnalyticsPage() {
         ) : (
           <>
             <StatCard label="Total Images" value={formatNumber(overview?.totalImages ?? 0)} icon={Database} />
-            <StatCard label="Storage Used" value={formatBytes(overview?.totalStorageUsed ?? 0)} icon={HardDrive} />
+            <StatCard
+              label="Storage Used"
+              value={formatBytes(overview?.totalStorageUsed ?? 0)}
+              icon={HardDrive}
+              description={
+                storageLimit > 0 ? `of ${formatBytes(storageLimit)} on the ${planLabel ?? 'current'} plan` : undefined
+              }
+            />
             <StatCard label="API Requests" value="—" description="Tracking not enabled" icon={Zap} />
             <StatCard label="Projects" value={overview?.totalProjects ?? 0} icon={FolderOpen} />
           </>
@@ -81,7 +108,9 @@ export default function AnalyticsPage() {
         <div className="rounded-lg border border-card-border bg-card p-6 space-y-4">
           <div>
             <h3 className="text-sm font-semibold text-foreground">Storage Overview</h3>
-            <p className="text-xs text-muted-foreground mt-0.5">Total storage consumed across all projects</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {planLabel ? `${planLabel} plan · ` : ''}Total storage consumed across all projects
+            </p>
           </div>
           <div className="flex items-end gap-3">
             <span className="text-4xl font-bold tracking-tight text-foreground">
@@ -92,16 +121,21 @@ export default function AnalyticsPage() {
             <div className="space-y-2">
               <div className="flex justify-between text-xs text-muted-foreground">
                 <span>Used</span>
-                <span>{formatBytes(overview?.totalStorageUsed ?? 0)} / 5 GB</span>
+                <span>
+                  {formatBytes(overview?.totalStorageUsed ?? 0)}
+                  {storageLimit > 0 ? ` / ${formatBytes(storageLimit)}` : ''}
+                </span>
               </div>
-              <div className="h-2 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-primary transition-all"
-                  style={{
-                    width: `${Math.min(100, ((overview?.totalStorageUsed ?? 0) / (5 * 1024 * 1024 * 1024)) * 100)}%`,
-                  }}
-                />
-              </div>
+              {storageLimit > 0 && (
+                <div className="h-2 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{
+                      width: `${Math.min(100, ((overview?.totalStorageUsed ?? 0) / storageLimit) * 100)}%`,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
