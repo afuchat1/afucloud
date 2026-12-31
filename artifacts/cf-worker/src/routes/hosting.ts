@@ -4,6 +4,7 @@ import { createDbClient } from "../lib/db";
 import { hasOrganizationPermission, requireAccountAuth, requireAuth } from "../middleware/auth";
 import { cloudflarePlatformAccountId, getCloudflarePlatformAccessToken } from "../lib/cloudflare-account-token";
 import {
+  clearStaleSiteRecords,
   detachHostedSiteDomains,
   ensurePlatformHostingTarget,
   forwardApexToWww,
@@ -498,32 +499,52 @@ function mapPagesDomain(domain: PagesDomain) {
  * Attaches a customer hostname to whichever provider the project deploys to: a
  * Pages project for a static site, a Worker for a server-rendered one.
  */
+/** The provider's refusal to attach a hostname whose DNS record it does not own. */
+function isExternallyManagedDnsError(error: unknown): boolean {
+  return (
+    error instanceof CloudflareRequestError && /externally managed DNS records/i.test(error.message)
+  );
+}
+
 async function attachProjectDomain(
   env: Env,
   accessToken: string,
   project: any,
   hostname: string,
 ): Promise<{ providerDomainId: string; state: { verificationStatus: string; sslStatus: string } }> {
-  if (project.runtime === "worker") {
-    const domain = await attachWorkerDomain(accessToken, project.provider_account_id, {
+  const attach = async () => {
+    if (project.runtime === "worker") {
+      const domain = await attachWorkerDomain(accessToken, project.provider_account_id, {
+        hostname,
+        service: project.provider_project_name,
+        zoneName: hostingCnameDomain(env),
+      });
+      // Cloudflare issues a Worker custom domain's certificate itself, so an
+      // accepted hostname is already serving.
+      return {
+        providerDomainId: domain.id ?? hostname,
+        state: { verificationStatus: "verified", sslStatus: "active" },
+      };
+    }
+    const domain = await addPagesDomain(
+      accessToken,
+      project.provider_account_id,
+      project.provider_project_name,
       hostname,
-      service: project.provider_project_name,
-      zoneName: hostingCnameDomain(env),
-    });
-    // Cloudflare issues a Worker custom domain's certificate itself, so an
-    // accepted hostname is already serving.
-    return {
-      providerDomainId: domain.id ?? hostname,
-      state: { verificationStatus: "verified", sslStatus: "active" },
-    };
+    );
+    return { providerDomainId: domain.id ?? hostname, state: mapPagesDomain(domain) };
+  };
+  try {
+    return await attach();
+  } catch (error) {
+    // A hostname still carrying the DNS record of the site it was attached to
+    // before is refused. That leftover record is cleared and the attach retried
+    // once, so moving a domain between sites needs no manual DNS work; a record
+    // aimed anywhere else is left alone and reported to the customer.
+    if (!isExternallyManagedDnsError(error)) throw error;
+    if (!(await clearStaleSiteRecords(accessToken, hostname))) throw error;
+    return attach();
   }
-  const domain = await addPagesDomain(
-    accessToken,
-    project.provider_account_id,
-    project.provider_project_name,
-    hostname,
-  );
-  return { providerDomainId: domain.id ?? hostname, state: mapPagesDomain(domain) };
 }
 
 /** The hostnames a project's provider currently serves. */
